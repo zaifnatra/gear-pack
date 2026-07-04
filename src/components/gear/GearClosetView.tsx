@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { GearGrid } from '@/components/gear/GearGrid'
 import { Modal } from '@/components/ui/Modal'
@@ -41,10 +42,12 @@ export function GearClosetView({ initialItems, userId, initialAddIntent = false,
             {/* Header Banner */}
             <div className="relative overflow-hidden rounded-3xl bg-neutral-900 p-8 sm:p-12 text-white shadow-2xl shadow-black/20 min-h-[250px] flex flex-col justify-end group">
                 <div className="absolute inset-0 z-0">
-                    <img
+                    <Image
                         src="/header4.jpg"
                         alt="Gear Background"
-                        className="w-full h-full object-cover opacity-90 transition-transform duration-700 group-hover:scale-105"
+                        fill
+                        sizes="100vw"
+                        className="object-cover opacity-90 transition-transform duration-700 group-hover:scale-105"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-black/10" />
                 </div>

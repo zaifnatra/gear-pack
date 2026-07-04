@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
+import Image from 'next/image'
 import { getGearItems } from '@/app/actions/gear'
 import { addMultipleGearToTrip } from '@/app/actions/tripGear'
 import { useRouter } from 'next/navigation'
@@ -144,7 +145,15 @@ export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGea
                                     {selectedIds.has(item.id) && <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="text-white"><polyline points="20 6 9 17 4 12" /></svg>}
                                 </div>
                                 <div className="h-10 w-10 flex-shrink-0 overflow-hidden rounded-md bg-neutral-200 object-cover dark:bg-neutral-700">
-                                    {item.imageUrl ? <img src={item.imageUrl} alt="" className="h-full w-full object-cover" /> : null}
+                                    {item.imageUrl ? (
+                                        <Image
+                                            src={item.imageUrl}
+                                            alt=""
+                                            width={40}
+                                            height={40}
+                                            className="h-full w-full object-cover"
+                                        />
+                                    ) : null}
                                 </div>
                                 <div className="flex-1">
                                     <div className="font-medium text-neutral-900 dark:text-neutral-100">{item.name}</div>
