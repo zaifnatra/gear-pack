@@ -28,9 +28,11 @@ for a shared store (§5.8, needs an Upstash/KV account) and web UI for report/bl
 
 ### Screens (13 route pages today; everything under `/dashboard` plus login is in iOS scope)
 - `/dashboard` — home overview
-- `/dashboard/gear` — gear closet (CRUD, categories, conditions)
+- `/dashboard/gear` — gear closet (CRUD, categories, conditions; can open directly into the
+  add-item modal from trip planning with a requested category)
 - `/dashboard/trips` + `/dashboard/trips/[id]` — trips list, trip detail (stats, group gear,
-  recommended gear, weather widget, participants, invites, trip chat)
+  recommended gear with closet-missing add actions, weather widget, participants, invites,
+  trip chat)
 - `/dashboard/messages` — DMs + trip group chats (send/edit/delete, reactions, read receipts,
   unread counts — all via **10s polling**, no realtime)
 - `/dashboard/social` + `/dashboard/social/[userId]/closet` — friends, requests, user search,
@@ -277,9 +279,9 @@ Build order (each slice = screens + API wiring + tests, shippable to TestFlight 
 | # | Slice | Screens / components ported | Key parity notes |
 |---|---|---|---|
 | 1 | Shell + Home | Tab bar, header, dashboard overview | Badges poll every 10s like web (`UnreadMessageBadge`, `NotificationDropdown`) |
-| 2 | Gear closet | `GearClosetView`, `GearGrid`, `GearCard`, `GearForm` | Categories hierarchy, conditions; image upload via `expo-image-picker` → Supabase Storage (same bucket/path scheme as `ImageUpload.tsx`) |
+| 2 | Gear closet | `GearClosetView`, `GearGrid`, `GearCard`, `GearForm` | Categories hierarchy, conditions; support trip-planning deep links that open the add-item form with the requested category; image upload via `expo-image-picker` → Supabase Storage (same bucket/path scheme as `ImageUpload.tsx`) |
 | 3 | Trips | `TripDashboardView`, `TripCard`, `CreateTripModal`, trip detail (stats/participants/about), `InviteFriendModal`, invites accept/decline | Popular trails data (`src/data/popularTrails.ts`) ships in-app |
-| 4 | Packing lists + weather | `TripGearList`, `AddTripGearModal`, `RecommendedGear`, `WeatherWidget` | Toggle-packed uses optimistic updates; weather via `GET /trips/:id/weather` |
+| 4 | Packing lists + weather | `TripGearList`, `AddTripGearModal`, `RecommendedGear`, `WeatherWidget` | Toggle-packed uses optimistic updates; empty group gear and missing recommended gear states link users to add closet items first; weather via `GET /trips/:id/weather` |
 | 5 | Social | `FriendList`, `FriendRequests`, `SentRequests`, `UserSearch`, friend closet | Plus **Block/Report** UI (new, guideline 1.2) |
 | 6 | Messages | `ChatInterface`, `MessageBubble`, conversations list, trip chat entry (`TripChatButton`) | Polling parity (web polls in `ChatInterface`); reactions, edit/delete, read receipts |
 | 7 | Notifications + global search | Notification list, `SearchDialog` equivalent | Deep-link taps to trips/friends/messages |
