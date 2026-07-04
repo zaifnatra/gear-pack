@@ -1,9 +1,19 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import Link from 'next/link'
 import { getGearItems } from '@/app/actions/gear'
 import { addMultipleGearToTrip } from '@/app/actions/tripGear'
 import { useRouter } from 'next/navigation'
+import { Plus } from 'lucide-react'
+
+type ClosetGearItem = {
+    id: string
+    name: string
+    brand?: string | null
+    weightGrams?: number | null
+    imageUrl?: string | null
+}
 
 interface AddTripGearModalProps {
     isOpen: boolean
@@ -14,26 +24,36 @@ interface AddTripGearModalProps {
 
 export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGearModalProps) {
     const router = useRouter()
-    const [gear, setGear] = useState<any[]>([])
+    const [gear, setGear] = useState<ClosetGearItem[]>([])
     const [loading, setLoading] = useState(true)
     const [search, setSearch] = useState('')
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
     const [adding, setAdding] = useState(false)
 
     useEffect(() => {
-        if (isOpen) {
-            loadGear()
-            setSelectedIds(new Set())
-        }
-    }, [isOpen])
+        let isMounted = true
 
-    async function loadGear() {
-        setLoading(true)
-        const res = await getGearItems(userId)
-        if (res.success && res.data) {
-            setGear(res.data)
+        if (isOpen) {
+            getGearItems(userId).then((res) => {
+                if (!isMounted) return
+
+                if (res.success && res.data) {
+                    setGear(res.data)
+                }
+                setLoading(false)
+            })
         }
-        setLoading(false)
+
+        return () => {
+            isMounted = false
+        }
+    }, [isOpen, userId])
+
+    const handleClose = () => {
+        setSelectedIds(new Set())
+        setSearch('')
+        setLoading(true)
+        onClose()
     }
 
     const filteredGear = gear.filter(item =>
@@ -55,28 +75,11 @@ export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGea
         if (selectedIds.size === 0) return
 
         setAdding(true)
-        // Import this function at the top (I'll do it in next edit or assume it's there? No I must import it)
-        // For now let's assume I can import it. I'll need to update imports in a separate edit or here if I catch it.
-        // Wait, I can't easily change imports here without replacing the whole file or top. 
-        // I will replace the whole file content to be safe and clean.
-
-        // Dynamic import or separate step? I'll use the imported function.
-        // wait, I need to update the imports first. 
-        // Let's just use the existing addGearToTrip for now in a loop? NO, that's inefficient.
-        // I will update the imports in a separate step or Replace the WHOLE file.
-        // Let's replace only the body for now, and I'll update imports in next step.
-        // Actually, I should just use `import { addMultipleGearToTrip } ...`
-
-        // I will do a subsequent edit to fix the import.
-
-        // Temporary: I'll just use the new function name, assuming I'll fix imports.
-
         const res = await addMultipleGearToTrip(tripId, Array.from(selectedIds), userId, true)
 
         if (res.success) {
             router.refresh()
-            onClose()
-            setSelectedIds(new Set())
+            handleClose()
         } else {
             alert(res.error || 'Failed to add gear')
         }
@@ -90,7 +93,7 @@ export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGea
             <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800">
                 <div className="mb-4 flex items-center justify-between">
                     <h2 className="text-xl font-bold">Add Group Gear</h2>
-                    <button onClick={onClose} className="rounded-full p-1 hover:bg-neutral-100 dark:hover:bg-neutral-800">
+                    <button onClick={handleClose} className="rounded-full p-1 hover:bg-neutral-100 dark:hover:bg-neutral-800">
                         <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
                     </button>
                 </div>
@@ -110,7 +113,23 @@ export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGea
                     {loading ? (
                         <div className="flex h-full items-center justify-center text-sm text-neutral-500 animate-pulse">Loading closet...</div>
                     ) : filteredGear.length === 0 ? (
-                        <div className="flex h-full items-center justify-center text-sm text-neutral-500">No items found matching "{search}"</div>
+                        <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+                            <div>
+                                <p className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
+                                    {search ? `No closet items match "${search}"` : 'Your closet is empty'}
+                                </p>
+                                <p className="mt-1 text-xs text-neutral-500">
+                                    Add it to your closet first, then attach it to this trip.
+                                </p>
+                            </div>
+                            <Link
+                                href={`/dashboard/gear?intent=add${search ? `&category=${encodeURIComponent(search)}` : ''}`}
+                                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
+                            >
+                                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                                Add Closet Item
+                            </Link>
+                        </div>
                     ) : (
                         filteredGear.map(item => (
                             <button
@@ -140,7 +159,7 @@ export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGea
                 </div>
 
                 <div className="flex justify-end gap-3">
-                    <button onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800">
+                    <button onClick={handleClose} className="rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800">
                         Cancel
                     </button>
                     <button

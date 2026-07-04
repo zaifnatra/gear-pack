@@ -5,17 +5,33 @@ import { AddTripGearModal } from './AddTripGearModal'
 import { togglePacked, removeGearFromTrip } from '@/app/actions/tripGear'
 import { useRouter } from 'next/navigation'
 
+type TripGearItem = {
+    id: string
+    isPacked: boolean
+    isShared: boolean
+    carriedById?: string | null
+    carrier?: {
+        fullName?: string | null
+        avatarUrl?: string | null
+    } | null
+    gear: {
+        name: string
+        brand?: string | null
+        weightGrams?: number | null
+    }
+}
+
 interface TripGearListProps {
     tripId: string
     currentUserId: string
-    gearList: any[]
+    gearList: TripGearItem[]
 }
 
 export function TripGearList({ tripId, currentUserId, gearList }: TripGearListProps) {
     const [isAddModalOpen, setIsAddModalOpen] = useState(false)
     const [pendingIds, setPendingIds] = useState<Set<string>>(new Set())
     const router = useRouter()
-    const [isPending, startTransition] = useTransition()
+    const [, startTransition] = useTransition()
 
     // STRICTLY FILTER FOR SHARED ITEMS
     const filteredList = gearList.filter(item => item.isShared)
@@ -70,10 +86,17 @@ export function TripGearList({ tripId, currentUserId, gearList }: TripGearListPr
 
             <div className="space-y-2">
                 {filteredList.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-10 text-neutral-400 border-2 border-dashed border-neutral-100 rounded-xl dark:border-neutral-800">
+                    <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-neutral-100 px-4 py-10 text-center text-neutral-400 dark:border-neutral-800">
                         <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mb-2 opacity-20"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg>
                         <p className="text-sm">No group gear added yet.</p>
                         <p className="text-xs text-neutral-400">Add tents, stoves, or shared items.</p>
+                        <button
+                            onClick={() => setIsAddModalOpen(true)}
+                            className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/40"
+                        >
+                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14" /><path d="M12 5v14" /></svg>
+                            Add Group Item
+                        </button>
                     </div>
                 ) : (
                     filteredList.map((item) => (

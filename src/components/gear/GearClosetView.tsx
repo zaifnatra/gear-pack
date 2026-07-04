@@ -5,18 +5,22 @@ import { useRouter } from 'next/navigation'
 import { GearGrid } from '@/components/gear/GearGrid'
 import { Modal } from '@/components/ui/Modal'
 import { GearForm } from '@/components/gear/GearForm'
+import type { GearItemData } from '@/types/gear'
 
 interface GearClosetViewProps {
-    initialItems: any[]
+    initialItems: GearItemData[]
     userId: string
+    initialAddIntent?: boolean
+    initialRequestedCategory?: string | null
 }
 
-export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
-    const [isAddModalOpen, setIsAddModalOpen] = useState(false)
-    const [editingItem, setEditingItem] = useState<any>(null)
+export function GearClosetView({ initialItems, userId, initialAddIntent = false, initialRequestedCategory = null }: GearClosetViewProps) {
+    const [isAddModalOpen, setIsAddModalOpen] = useState(initialAddIntent)
+    const [editingItem, setEditingItem] = useState<GearItemData | null>(null)
+    const [requestedCategory] = useState<string | null>(initialRequestedCategory)
     const router = useRouter()
 
-    const handleEdit = (item: any) => {
+    const handleEdit = (item: GearItemData | null) => {
         setEditingItem(item)
         setIsAddModalOpen(true)
     }
@@ -70,9 +74,9 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
             <Modal
                 isOpen={isAddModalOpen}
                 onClose={handleClose}
-                title={editingItem ? "Edit Gear" : "Add New Gear"}
+                title={editingItem ? "Edit Gear" : requestedCategory ? `Add ${requestedCategory}` : "Add New Gear"}
             >
-                <GearForm userId={userId} onSuccess={handleSuccess} initialData={editingItem} />
+                <GearForm userId={userId} onSuccess={handleSuccess} initialData={editingItem ?? undefined} />
             </Modal>
         </div>
     )
