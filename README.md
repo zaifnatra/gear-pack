@@ -1,6 +1,6 @@
 # GearPack
 
-GearPack is a web application for hikers and backpackers to manage their gear closets, plan trips, and share lists with friends. Trip planning surfaces missing recommended and group gear with quick links to add those items to the closet first.
+GearPack is a web application for hikers and backpackers to manage their gear closets, plan trips, and share lists with friends. 
 
 ## Live Demo
 gear-pack.vercel.app

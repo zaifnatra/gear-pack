@@ -180,7 +180,7 @@ function RecommendationRow({ item }: { item: RecommendationItem }) {
                         ))}
                     </div>
                 ) : (
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <div className="mt-2 flex flex-col items-start gap-2">
                         <div className="flex items-center gap-1.5 text-sm text-amber-600 dark:text-amber-500">
                             <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
                             <span>Missing from closet</span>
