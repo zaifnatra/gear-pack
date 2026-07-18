@@ -6,6 +6,8 @@ import { signIn, signUp, resetPassword } from '@/app/actions/auth'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Typewriter } from '@/components/ui/typewriter-text'
+import HeroBackground from '@/components/landing/HeroBackground'
+import FloatingLeaves from '@/components/landing/FloatingLeaves'
 
 const appOrigin = process.env.NEXT_PUBLIC_APP_ORIGIN!.replace(/\/$/, '')
 
@@ -46,21 +48,19 @@ export default function LoginPage() {
   return (
     <div className="w-full min-h-screen flex relative">
       <div className="absolute inset-0 z-0 lg:hidden">
-        <img
-          src="/signinpicture.jpeg"
-          alt="Hiking Adventure"
-          className="w-full h-full object-cover opacity-30" // Low opacity to make text readable
-        />
+        <div className="absolute inset-0 opacity-25">
+          <HeroBackground intervalMs={9000} />
+        </div>
+        <FloatingLeaves count={10} className="opacity-70" />
         <div className="absolute inset-0 bg-neutral-900/10 backdrop-blur-[2px]" />
       </div>
 
       {/* Left side - Hero section */}
       <div className="hidden lg:flex flex-1 relative bg-neutral-900 items-center justify-center overflow-hidden">
-        <img
-          src="/signinpicture.jpeg"
-          alt="Hiking Adventure"
-          className="absolute inset-0 w-full h-full object-cover opacity-60"
-        />
+        <HeroBackground />
+        <div className="absolute inset-0 bg-gradient-to-t from-neutral-950/85 via-neutral-900/35 to-neutral-900/10" />
+        <div className="absolute inset-0 bg-gradient-to-r from-neutral-950/40 via-transparent to-transparent" />
+        <FloatingLeaves count={18} />
         <div className="relative z-10 text-white max-w-lg p-12">
           <h1 className="text-6xl font-bold mb-8 leading-tight">
             <Typewriter
