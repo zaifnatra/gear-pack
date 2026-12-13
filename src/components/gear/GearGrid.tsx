@@ -2,18 +2,9 @@
 
 import { GearCard } from './GearCard'
 
-// Define the type here or import from Prisma types if generated
-interface GearItem {
-    id: string
-    name: string
-    brand: string | null
-    weightGrams: number
-    imageUrl: string | null
-    condition: string // Simplified for now
-    category: { id: string; name: string } | null
-}
+import type { ClosetItem } from '@/lib/gear'
 
-export function GearGrid({ items, onEdit, showWeight = true, readOnly = false }: { items: any[]; onEdit?: (item: any) => void; showWeight?: boolean; readOnly?: boolean }) {
+export function GearGrid({ items, onEdit, showWeight = true, readOnly = false }: { items: ClosetItem[]; onEdit?: (item: ClosetItem | null) => void; showWeight?: boolean; readOnly?: boolean }) {
     if (!items || items.length === 0) {
         return (
             <div className="flex h-64 flex-col items-center justify-center rounded-xl border border-dashed border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900/50">

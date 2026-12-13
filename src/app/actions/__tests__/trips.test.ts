@@ -6,7 +6,7 @@ import {
   respondToTripInvite,
   deleteTrip,
   getTrips,
-} from '@/app/actions/trips'
+} from '@/lib/services/trips'
 import { cleanDatabase, createTestUser } from '@/test/db'
 
 const baseTripData = {
@@ -49,7 +49,7 @@ describe('trips actions', () => {
     it('returns success:false when trip type is invalid', async () => {
       const result = await createTrip(organizer.id, {
         ...baseTripData,
-        type: 'INVALID_TYPE' as any,
+        type: 'INVALID_TYPE' as unknown as import('@prisma/client').TripType,
       })
       expect(result.success).toBe(false)
     })
@@ -114,6 +114,18 @@ describe('trips actions', () => {
         where: { userId_tripId: { userId: friend.id, tripId } },
       })
       expect(participant).toBeNull()
+    })
+  })
+
+  describe('getTrips', () => {
+    it('keeps unaccepted invitations out of joined trips, then includes them after acceptance', async () => {
+      const created = await createTrip(organizer.id, baseTripData)
+      const tripId = created.data!.id
+      await inviteUserToTrip(tripId, friend.id, organizer.id)
+      expect((await getTrips(friend.id)).data).toEqual([])
+      expect((await getTrips(organizer.id)).data?.map((trip) => trip.id)).toEqual([tripId])
+      await respondToTripInvite(tripId, friend.id, 'ACCEPTED')
+      expect((await getTrips(friend.id)).data?.map((trip) => trip.id)).toEqual([tripId])
     })
   })
 

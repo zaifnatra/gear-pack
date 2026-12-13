@@ -1,11 +1,17 @@
 'use client'
 
+import Image from 'next/image'
+import { canOptimizeImage } from '@/lib/images'
+
+
+import type { TripDetails } from '@/types/entities'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { Modal } from '@/components/ui/Modal'
 import { ImageUpload } from '@/components/ui/ImageUpload'
 import { updateTripImage } from '@/app/actions/trips'
 
-export function TripDetailsHeader({ trip, currentUserId }: { trip: any; currentUserId: string }) {
+export function TripDetailsHeader({ trip, currentUserId }: { trip: TripDetails; currentUserId: string }) {
     const router = useRouter()
     const [isEditImageOpen, setIsEditImageOpen] = useState(false)
 
@@ -33,7 +39,7 @@ export function TripDetailsHeader({ trip, currentUserId }: { trip: any; currentU
             {isOrganizer && (
                 <button
                     onClick={() => setIsEditImageOpen(true)}
-                    className="absolute top-4 right-4 z-30 rounded-full bg-black/40 p-2 text-white hover:bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-md"
+                    className="absolute top-4 right-4 z-30 rounded-full bg-black/40 p-2 text-white hover:bg-black/60 opacity-0 group-hover:opacity-100 focus:opacity-100 max-md:opacity-100 transition-opacity backdrop-blur-md"
                     title="Change Cover Image"
                 >
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>
@@ -44,9 +50,9 @@ export function TripDetailsHeader({ trip, currentUserId }: { trip: any; currentU
 
             {/* Image */}
             {trip.imageUrl ? (
-                <img src={trip.imageUrl} alt={trip.name} className="absolute inset-0 h-full w-full object-cover" />
+                <Image width={1280} height={600} unoptimized={!canOptimizeImage(trip.imageUrl)} src={trip.imageUrl} alt={trip.name} className="absolute inset-0 h-full w-full object-cover" />
             ) : (
-                <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1551632811-561732d1e306?q=80&w=2070&auto=format&fit=crop')] bg-cover bg-center opacity-50 block"></div>
+                <div className="absolute inset-0 bg-[url('/header2.jpg')] bg-cover bg-center opacity-50 block"></div>
             )}
 
             <div className="absolute bottom-6 left-6 z-20 text-white">
@@ -74,29 +80,16 @@ export function TripDetailsHeader({ trip, currentUserId }: { trip: any; currentU
                 </div>
             </div>
 
-            {/* Edit Modal */}
-            {isEditImageOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-                    <div className="w-full max-w-md rounded-2xl bg-white p-6 dark:bg-neutral-900 shadow-xl relative z-50">
-                        <h3 className="text-lg font-bold mb-4 text-neutral-900 dark:text-white">Change Trip Cover</h3>
-                        <div className="flex justify-center mb-6">
-                            <ImageUpload onUploadComplete={async (url) => {
-                                if (url) {
-                                    await updateTripImage(trip.id, url, currentUserId)
-                                    setIsEditImageOpen(false)
-                                    router.refresh()
-                                }
-                            }} />
-                        </div>
-                        <button
-                            onClick={() => setIsEditImageOpen(false)}
-                            className="w-full rounded-md border border-neutral-200 py-2 font-medium hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-800 dark:text-white text-neutral-900"
-                        >
-                            Cancel
-                        </button>
-                    </div>
+            <Modal isOpen={isEditImageOpen} onClose={() => setIsEditImageOpen(false)} title="Change trip cover">
+                <div className="flex justify-center">
+                    <ImageUpload initialUrl={trip.imageUrl} onUploadComplete={async url => {
+                        const result = await updateTripImage(trip.id, url, currentUserId)
+                        if (!result.success) throw new Error(result.error || 'Could not update the cover image.')
+                        setIsEditImageOpen(false)
+                        router.refresh()
+                    }} />
                 </div>
-            )}
+            </Modal>
         </div>
     )
 }

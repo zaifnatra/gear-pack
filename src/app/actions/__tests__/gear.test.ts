@@ -1,11 +1,6 @@
 import { describe, it, expect, beforeEach, afterAll } from 'vitest'
 import { prisma } from '@/lib/prisma'
-import {
-  getGearItems,
-  createGearItem,
-  updateGearItem,
-  deleteGearItem,
-} from '@/app/actions/gear'
+import { getGearItems, createGearItem, updateGearItem, deleteGearItem } from '@/lib/services/gear'
 import { cleanDatabase, createTestUser, createTestCategory } from '@/test/db'
 
 describe('gear actions', () => {
@@ -63,8 +58,8 @@ describe('gear actions', () => {
 
       const result = await getGearItems(user.id)
       expect(result.success).toBe(true)
-      expect(result.data?.every(item => item.userId === user.id)).toBe(true)
-      expect(result.data?.find(item => item.name === 'Their Tent')).toBeUndefined()
+      expect(result.data?.every((item) => item.userId === user.id)).toBe(true)
+      expect(result.data?.find((item) => item.name === 'Their Tent')).toBeUndefined()
     })
   })
 

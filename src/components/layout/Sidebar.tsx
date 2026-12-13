@@ -1,96 +1,42 @@
-'use client';
+'use client'
 
-import React, { useState } from "react";
-import { Sidebar as SidebarPrimitive, SidebarBody, SidebarLink } from "@/components/ui/sidebar";
-import Link from 'next/link';
-import { motion } from "framer-motion";
-import { Home, Map, Users, Backpack, Bot, LogOut } from "lucide-react";
-import { cn } from "@/lib/utils";
+import Image from 'next/image'
+import Link from 'next/link'
+import { useState } from 'react'
+import { usePathname } from 'next/navigation'
+import { Bot } from 'lucide-react'
+import { Sidebar as SidebarPrimitive, SidebarBody, SidebarLink } from '@/components/ui/sidebar'
+import { navigation, settingsLink, isNavigationActive } from './navigation'
 
-export function Sidebar() {
-    const links = [
-        {
-            label: "Home",
-            href: "/dashboard",
-            icon: (
-                <Home className="text-neutral-700 dark:text-neutral-200 h-5 w-5 flex-shrink-0" />
-            ),
-        },
-        {
-            label: "Trips",
-            href: "/dashboard/trips",
-            icon: (
-                <Map className="text-neutral-700 dark:text-neutral-200 h-5 w-5 flex-shrink-0" />
-            ),
-        },
-        {
-            label: "Social",
-            href: "/dashboard/social",
-            icon: (
-                <Users className="text-neutral-700 dark:text-neutral-200 h-5 w-5 flex-shrink-0" />
-            ),
-        },
-        {
-            label: "Gear Closet",
-            href: "/dashboard/gear",
-            icon: (
-                <Backpack className="text-neutral-700 dark:text-neutral-200 h-5 w-5 flex-shrink-0" />
-            ),
-        },
-        {
-            label: "AI Assistant",
-            href: "?chat=open",
-            icon: (
-                <Bot className="text-neutral-700 dark:text-neutral-200 h-5 w-5 flex-shrink-0" />
-            ),
-        },
-    ];
-    const [open, setOpen] = useState(false);
-
-    return (
-        <div className={cn(
-            "rounded-md flex flex-col md:flex-row w-full flex-1 max-w-7xl mx-auto overflow-hidden",
-            "h-screen" // Needs fixed height for sidebar to work properly
-        )}>
-            <SidebarPrimitive open={open} setOpen={setOpen}>
-                <SidebarBody className="justify-between gap-10 bg-emerald-50/20 bg-gradient-to-b from-emerald-50/90 via-white/90 to-emerald-50/50 backdrop-blur-xl border-r border-emerald-100/60 dark:bg-neutral-900 dark:from-neutral-900 dark:to-neutral-900 dark:border-neutral-800">
-                    <div className="flex flex-col flex-1 overflow-y-auto overflow-x-hidden">
-                        <div className="mt-8 flex flex-col gap-6">
-                            {links.map((link, idx) => (
-                                <SidebarLink key={idx} link={link} />
-                            ))}
-                        </div>
-                    </div>
-                </SidebarBody>
-            </SidebarPrimitive>
-        </div>
-    );
+export function Sidebar({ preview = false }: { preview?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const pathname = usePathname()
+  const destination = (href: string) => !preview ? href : href === '/dashboard' ? '/preview' : href === '/dashboard/gear' ? '#gear-preview' : href === '/dashboard/trips' ? '#upcoming-trips' : '#friends-activity'
+  return (
+    <aside className="h-dvh">
+      <SidebarPrimitive open={open} setOpen={setOpen}>
+        <SidebarBody
+          className="justify-between border-r border-emerald-100/60 bg-gradient-to-b from-emerald-50/90 via-white/90 to-emerald-50/50 backdrop-blur-xl dark:border-neutral-800 dark:from-neutral-900 dark:via-neutral-900 dark:to-neutral-900"
+          onFocusCapture={() => setOpen(true)}
+          onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false) }}
+        >
+          <div>
+            <Link href={destination("/dashboard")} aria-label="GearPack home" className="mb-9 mt-2 flex h-10 items-center gap-3 overflow-hidden px-1.5">
+              <Image src="/logo-light.svg" alt="" width={30} height={30} className="shrink-0 dark:hidden" />
+              <Image src="/logo-dark.svg" alt="" width={30} height={30} className="hidden shrink-0 dark:block" />
+              {open && <span className="whitespace-nowrap font-heading text-xl font-bold text-neutral-900 dark:text-white">GearPack</span>}
+            </Link>
+            <nav aria-label="Dashboard navigation" className="space-y-2">
+              {navigation.filter(item => !preview || item.label !== 'Messages').map(({ label, href, icon: Icon }) => {
+                const active = preview ? href === "/dashboard" : isNavigationActive(pathname, href)
+                return <SidebarLink key={href} aria-label={label} aria-current={active ? 'page' : undefined} link={{ label, href: destination(href), icon: <Icon size={21} className={`shrink-0 ${active ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-600 dark:text-neutral-300'}`} /> }} className={active ? 'bg-emerald-100/70 dark:bg-emerald-900/30' : 'hover:bg-emerald-50 dark:hover:bg-neutral-800'} />
+              })}
+              {!preview && <SidebarLink aria-label="AI Assistant" link={{ label: 'AI Assistant', href: '?chat=open', icon: <Bot size={21} className="shrink-0 text-neutral-600 dark:text-neutral-300" /> }} className="hover:bg-emerald-50 dark:hover:bg-neutral-800" />}
+            </nav>
+          </div>
+          <SidebarLink aria-label={preview ? "Sign in" : "Settings"} aria-current={isNavigationActive(pathname, settingsLink.href) ? 'page' : undefined} link={{ label: preview ? 'Sign in' : 'Settings', href: preview ? '/login' : settingsLink.href, icon: <settingsLink.icon size={21} className="shrink-0 text-neutral-500" /> }} className="hover:bg-emerald-50 dark:hover:bg-neutral-800" />
+        </SidebarBody>
+      </SidebarPrimitive>
+    </aside>
+  )
 }
-
-export const Logo = () => {
-    return (
-        <Link
-            href="#"
-            className="font-normal flex space-x-2 items-center text-sm text-black py-1 relative z-20"
-        >
-            <div className="h-5 w-6 bg-black dark:bg-white rounded-br-lg rounded-tr-sm rounded-tl-lg rounded-bl-sm flex-shrink-0" />
-            <motion.span
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                className="font-medium text-black dark:text-white whitespace-pre"
-            >
-                Gear Pack
-            </motion.span>
-        </Link>
-    );
-};
-export const LogoIcon = () => {
-    return (
-        <Link
-            href="#"
-            className="font-normal flex space-x-2 items-center text-sm text-black py-1 relative z-20"
-        >
-            <div className="h-5 w-6 bg-black dark:bg-white rounded-br-lg rounded-tr-sm rounded-tl-lg rounded-bl-sm flex-shrink-0" />
-        </Link>
-    );
-};

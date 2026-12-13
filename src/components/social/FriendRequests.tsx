@@ -1,11 +1,14 @@
 'use client'
 
+import { toast } from 'sonner'
+
+import type { FriendRequest } from '@/types/entities'
 import { useTransition } from 'react'
 import { respondToFriendRequest } from '@/app/actions/social'
 import { useRouter } from 'next/navigation'
 
 interface FriendRequestsProps {
-    requests: any[]
+    requests: FriendRequest[]
 }
 
 export function FriendRequests({ requests }: FriendRequestsProps) {
@@ -22,12 +25,15 @@ export function FriendRequests({ requests }: FriendRequestsProps) {
 
     const handleRespond = (requestId: string, status: 'ACCEPTED' | 'DECLINED') => {
         startTransition(async () => {
+            try {
             const res = await respondToFriendRequest(requestId, status)
             if (res.success) {
                 router.refresh()
             } else {
-                alert('Failed to respond')
+                toast.error(res.error || 'Failed to respond')
             }
+
+            } catch { toast.error('Could not complete this request. Please try again.') }
         })
     }
 

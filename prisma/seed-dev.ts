@@ -1,7 +1,6 @@
 import 'dotenv/config'
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, Condition } from '@prisma/client'
 import { PrismaPg } from '@prisma/adapter-pg'
-// @ts-ignore
 import pg from 'pg'
 
 const connectionString = `${process.env.DATABASE_URL}`
@@ -69,7 +68,7 @@ async function main() {
                     name: item.name,
                     brand: item.brand,
                     weightGrams: item.weightGrams,
-                    condition: item.condition as any,
+                    condition: item.condition as Condition,
                     userId: user.id,
                     categoryId: item.categoryId
                 }
@@ -82,7 +81,7 @@ async function main() {
                     name: item.name,
                     brand: item.brand,
                     weightGrams: item.weightGrams,
-                    condition: item.condition as any,
+                    condition: item.condition as Condition,
                     userId: user.id,
                     categoryId: misc!.id
                 }

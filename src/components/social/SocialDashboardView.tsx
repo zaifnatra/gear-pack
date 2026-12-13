@@ -1,5 +1,7 @@
 'use client'
 
+import type { Friend, FriendRequest, SentRequest } from '@/types/entities'
+import { PageBanner } from '@/components/layout/PageBanner'
 import { useState } from 'react'
 import { UserSearch } from './UserSearch'
 import { FriendRequests } from './FriendRequests'
@@ -7,9 +9,9 @@ import { FriendList } from './FriendList'
 import { SentRequests } from './SentRequests'
 
 interface SocialDashboardViewProps {
-    friends: any[]
-    requests: any[]
-    sentRequests: any[]
+    friends: Friend[]
+    requests: FriendRequest[]
+    sentRequests: SentRequest[]
     userId: string
 }
 
@@ -19,25 +21,7 @@ export function SocialDashboardView({ friends, requests, sentRequests, userId }:
 
     return (
         <div className="space-y-6">
-            {/* ... Header ... */}
-            {/* Header Banner */}
-            <div className="relative overflow-hidden rounded-3xl bg-neutral-900 p-8 sm:p-12 text-white shadow-2xl shadow-black/20 min-h-[200px] flex flex-col justify-end group">
-                <div className="absolute inset-0 z-0">
-                    <img
-                        src="/header3.jpg"
-                        alt="Social Background"
-                        className="w-full h-full object-cover opacity-90 transition-transform duration-700 group-hover:scale-105"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-black/10" />
-                </div>
-
-                <div className="relative z-10">
-                    <h1 className="text-4xl font-black font-heading tracking-tight drop-shadow-sm mb-2">Social Hub</h1>
-                    <p className="text-neutral-200 text-lg font-medium drop-shadow-sm max-w-xl">
-                        Connect with other hikers, share gear lists, and coordinate group trips.
-                    </p>
-                </div>
-            </div>
+            <PageBanner title="Friends" description="Find hiking friends, share gear lists, and plan trips together." image="/header3.jpg" />
 
             {/* Tabs */}
             <div className="flex border-b border-neutral-200 dark:border-neutral-800">

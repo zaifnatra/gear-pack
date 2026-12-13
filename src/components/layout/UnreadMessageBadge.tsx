@@ -13,25 +13,19 @@ export function UnreadMessageBadge({ userId }: UnreadMessageBadgeProps) {
     const [unreadCount, setUnreadCount] = useState(0)
     const pathname = usePathname()
 
-    const fetchCount = async () => {
-        const res = await getUnreadMessageCount(userId)
-        if (res.success) {
-            setUnreadCount(res.count)
+    useEffect(() => {
+        let active = true
+        const refresh = () => {
+            if (document.visibilityState !== 'visible') return
+            getUnreadMessageCount(userId).then(res => {
+                if (active && res.success) setUnreadCount(res.count || 0)
+            })
         }
-    }
-
-    // Initial load and polling
-    useEffect(() => {
-        fetchCount()
-        const interval = setInterval(fetchCount, 10000) // Poll every 10s
-        return () => clearInterval(interval)
-    }, [userId])
-
-    // Refresh on navigation (e.g. going to messages should eventually clear it, 
-    // but the clear logic happens inside the chat page)
-    useEffect(() => {
-        fetchCount()
-    }, [pathname])
+        refresh()
+        const interval = setInterval(refresh, 30000)
+        document.addEventListener('visibilitychange', refresh)
+        return () => { active = false; clearInterval(interval); document.removeEventListener('visibilitychange', refresh) }
+    }, [userId, pathname])
 
     return (
         <Link

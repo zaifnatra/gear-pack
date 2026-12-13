@@ -1,30 +1,22 @@
 'use client'
 
+import Image from 'next/image'
+import { canOptimizeImage } from '@/lib/images'
+
+
 import { InviteFriendModal } from './InviteFriendModal'
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { getTripWeather, TripWeather } from '@/app/actions/weather'
+import { Modal } from '@/components/ui/Modal'
 import { ImageUpload } from '@/components/ui/ImageUpload'
 import { updateTripImage } from '@/app/actions/trips'
 
+import { TripSummary, tripDayCount } from '@/lib/trips'
+
 interface TripCardProps {
-    trip: {
-        id: string
-        name: string
-        location: string | null
-        startDate: Date | string
-        endDate: Date | string | null
-        type: string
-        difficulty: string
-        distance: number | null
-        elevationGain: number | null
-        organizerId: string
-        participants: { user: { id: string; fullName: string | null; avatarUrl: string | null } }[]
-        _count: {
-            gearList: number
-        }
-    }
+    trip: TripSummary
     currentUserId: string
 }
 
@@ -51,17 +43,16 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
             }
         }
 
-        fetchWeather()
+        void fetchWeather().catch(() => setWeather({ error: 'Forecast unavailable' }))
     }, [trip.location, trip.startDate, trip.endDate])
 
-    const isSingleDay = !endDate || (startDate.toDateString() === endDate.toDateString())
+    const isSingleDay = !endDate || (tripDayCount(trip.startDate, trip.endDate) === 1)
 
     const dateRange = isSingleDay
-        ? startDate.toLocaleDateString(undefined, { dateStyle: 'medium' })
-        : `${startDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} - ${endDate!.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+        ? startDate.toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
+        : `${startDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })} - ${endDate!.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC', year: 'numeric' })}`
 
-    const durationMs = endDate ? endDate.getTime() - startDate.getTime() : 0
-    const days = Math.max(1, Math.ceil(durationMs / (1000 * 60 * 60 * 24)) + (isSingleDay ? 0 : 1))
+    const days = tripDayCount(trip.startDate, trip.endDate)
 
     return (
         <>
@@ -69,8 +60,8 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
                 <Link href={`/dashboard/trips/${trip.id}`} className="block">
                     <div className="h-32 w-full bg-neutral-100 dark:bg-neutral-800 relative overflow-hidden group-hover:opacity-90 transition-opacity">
                         {/* Custom Image or Placeholder Gradient */}
-                        {(trip as any).imageUrl ? (
-                            <img src={(trip as any).imageUrl} alt={trip.name} className="h-full w-full object-cover" />
+                        {trip.imageUrl ? (
+                            <Image width={1280} height={600} unoptimized={!canOptimizeImage(trip.imageUrl)} src={trip.imageUrl} alt={trip.name} className="h-full w-full object-cover" />
                         ) : (
                             <div className={`absolute inset-0 bg-gradient-to-br from-emerald-500/10 to-blue-500/10 dark:from-emerald-900/20 dark:to-blue-900/20`}></div>
                         )}
@@ -90,7 +81,7 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
                                     e.stopPropagation();
                                     setIsEditImageOpen(true)
                                 }}
-                                className="absolute top-2 right-2 z-20 rounded-full bg-white/80 p-1.5 text-neutral-700 hover:bg-white hover:text-emerald-600 shadow-sm backdrop-blur-sm transition-all opacity-0 group-hover:opacity-100"
+                                className="absolute top-2 right-2 z-20 rounded-full bg-white/80 p-1.5 text-neutral-700 hover:bg-white hover:text-emerald-600 shadow-sm backdrop-blur-sm transition-all opacity-0 group-hover:opacity-100 focus:opacity-100 max-md:opacity-100"
                                 title="Change Cover Image"
                             >
                                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>
@@ -129,11 +120,11 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
                             <div className="flex items-center gap-3 text-xs text-neutral-500">
                                 <div title="Distance" className="flex items-center">
                                     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-1"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" /><path d="M12 12v9" /><path d="m16 16-4-4-4 4" /></svg>
-                                    {trip.distance ? `${trip.distance}km` : '-'}
+                                    {trip.distance != null ? `${trip.distance}km` : '-'}
                                 </div>
                                 <div title="Elevation" className="flex items-center">
                                     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-1"><path d="m8 3 4 8 5-5 5 15H2L8 3z" /></svg>
-                                    {trip.elevationGain ? `${trip.elevationGain}m` : '-'}
+                                    {trip.elevationGain != null ? `${trip.elevationGain}m` : '-'}
                                 </div>
                             </div>
 
@@ -169,30 +160,16 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
                 currentUserId={currentUserId}
             />
 
-            {
-                isEditImageOpen && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-                        <div className="w-full max-w-md rounded-2xl bg-white p-6 dark:bg-neutral-900 shadow-xl">
-                            <h3 className="text-lg font-bold mb-4">Change Trip Image</h3>
-                            <div className="flex justify-center mb-6">
-                                <ImageUpload onUploadComplete={async (url) => {
-                                    if (url) {
-                                        await updateTripImage(trip.id, url, currentUserId)
-                                        setIsEditImageOpen(false)
-                                        router.refresh()
-                                    }
-                                }} />
-                            </div>
-                            <button
-                                onClick={() => setIsEditImageOpen(false)}
-                                className="w-full rounded-md border border-neutral-200 py-2 font-medium hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-800"
-                            >
-                                Cancel
-                            </button>
-                        </div>
-                    </div>
-                )
-            }
+            <Modal isOpen={isEditImageOpen} onClose={() => setIsEditImageOpen(false)} title="Change trip cover">
+                <div className="flex justify-center">
+                    <ImageUpload initialUrl={trip.imageUrl} onUploadComplete={async url => {
+                        const result = await updateTripImage(trip.id, url, currentUserId)
+                        if (!result.success) throw new Error(result.error || 'Could not update the cover image.')
+                        setIsEditImageOpen(false)
+                        router.refresh()
+                    }} />
+                </div>
+            </Modal>
         </>
     )
 }

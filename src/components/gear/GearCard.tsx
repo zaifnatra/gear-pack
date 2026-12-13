@@ -1,33 +1,32 @@
+import Image from 'next/image'
+import { canOptimizeImage } from '@/lib/images'
 import { getCategoryDefaultImage } from '@/lib/constants/category-images'
-import Link from 'next/link'
+import type { ClosetItem } from '@/lib/gear'
 
-interface GearItem {
-    id: string
-    name: string
-    brand: string | null
-    weightGrams: number
-    imageUrl: string | null
-    condition: string
-    category: { id: string; name: string } | null
-}
-
-// ... existing code ...
-
-export function GearCard({ item, onEdit, showWeight = true, readOnly = false }: { item: GearItem; onEdit?: (item: GearItem) => void; showWeight?: boolean; readOnly?: boolean }) {
+export function GearCard({ item, onEdit, showWeight = true, readOnly = false }: { item: ClosetItem; onEdit?: (item: ClosetItem) => void; showWeight?: boolean; readOnly?: boolean }) {
     const displayImage = item.imageUrl || getCategoryDefaultImage(item.category?.name)
 
     return (
         <div
+            role={!readOnly && onEdit ? 'button' : undefined}
+            tabIndex={!readOnly && onEdit ? 0 : undefined}
+            aria-label={!readOnly && onEdit ? `Edit ${item.name}` : undefined}
+            onKeyDown={(event) => {
+                if (!readOnly && onEdit && (event.key === 'Enter' || event.key === ' ')) {
+                    event.preventDefault()
+                    onEdit(item)
+                }
+            }}
             onClick={() => !readOnly && onEdit?.(item)}
             className={`group relative block overflow-hidden rounded-xl border border-neutral-200 bg-white transition-shadow hover:shadow-md dark:border-neutral-800 dark:bg-neutral-900 ${readOnly ? '' : 'cursor-pointer'}`}
         >
             <div className="aspect-square w-full overflow-hidden bg-neutral-100 dark:bg-neutral-800">
-                <img src={displayImage} alt={item.name} className="h-full w-full object-cover transition-transform group-hover:scale-105" />
+                <Image width={512} height={512} unoptimized={!canOptimizeImage(displayImage)} src={displayImage} alt={item.name} loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105" />
 
                 {showWeight && (
                     <div className="absolute top-2 right-2 flex gap-1">
                         <div className="flex h-6 items-center justify-center rounded-full bg-black/60 px-2 text-[10px] font-medium text-white backdrop-blur-sm">
-                            {item.weightGrams}g
+                            {item.weightGrams === null ? 'Weight not set' : `${item.weightGrams}g`}
                         </div>
                     </div>
                 )}

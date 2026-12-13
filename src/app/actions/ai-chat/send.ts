@@ -6,20 +6,23 @@ import { sendAIMessage as sendAIMessageService } from '@/lib/services/aiChat'
 import type { ChatResponse } from '@/lib/ai/chat/types'
 
 export async function sendAIMessage(userMessage: string): Promise<ChatResponse> {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
 
-    if (!user) throw new Error("Unauthorized")
+  if (!user) throw new Error('Unauthorized')
 
-    const result = await sendAIMessageService(user.id, userMessage)
+  const result = await sendAIMessageService(user.id, userMessage)
 
-    if (result.status === 'not_paid') {
-        return {
-            role: 'assistant',
-            isJSON: false,
-            message: "PackBot is a paid feature. Upgrade your plan to chat with PackBot about trails, trips, and gear.",
-        }
+  if (result.status === 'not_paid') {
+    return {
+      role: 'assistant',
+      isJSON: false,
+      message:
+        'PackBot is a paid feature. Upgrade your plan to chat with PackBot about trails, trips, and gear.',
     }
+  }
 
-    return result.response
+  return result.response
 }

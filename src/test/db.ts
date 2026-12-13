@@ -1,6 +1,8 @@
 import { prisma } from '@/lib/prisma'
 
 export async function cleanDatabase() {
+  const connection = new URL(process.env.DATABASE_URL || '')
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(connection.hostname) || !connection.pathname.endsWith('_test')) throw new Error('Database tests require a local database named *_test.')
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
       "Report",

@@ -1,6 +1,6 @@
 'use client'
 
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
@@ -37,7 +37,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
         register,
         handleSubmit,
         setValue,
-        watch,
+        control,
         formState: { errors },
     } = useForm<ProfileFormValues>({
         resolver: zodResolver(ProfileSchema),
@@ -49,11 +49,12 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
         },
     })
 
-    const avatarUrl = watch('avatarUrl')
+    const avatarUrl = useWatch({ control, name: 'avatarUrl' })
 
     async function onImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
         const file = event.target.files?.[0]
-        if (!file) return
+        if (!file || isUploading) return
+        if (!['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(file.type) || file.size > 5 * 1024 * 1024) { toast.error('Choose a JPG, PNG, WebP, or AVIF image under 5 MB.'); event.target.value = ''; return }
 
         setIsUploading(true)
         try {
@@ -81,6 +82,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
             toast.error('Failed to upload image')
         } finally {
             setIsUploading(false)
+            event.target.value = ''
         }
     }
 
@@ -94,7 +96,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                 toast.success('Profile updated successfully')
                 router.refresh()
             }
-        } catch (error) {
+        } catch {
             toast.error('Something went wrong')
         } finally {
             setIsPending(false)
@@ -129,13 +131,13 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                         <input
                             id="avatar-upload"
                             type="file"
-                            accept="image/*"
+                            accept="image/jpeg,image/png,image/webp,image/avif"
                             className="hidden"
                             onChange={onImageUpload}
                             disabled={isUploading}
                         />
                     </label>
-                    <p className="text-xs text-neutral-500">JPG, GIF or PNG. Max 2MB.</p>
+                    <p className="text-xs text-neutral-500">JPG, PNG, WebP, or AVIF. Max 5 MB.</p>
                 </div>
             </div>
 
@@ -144,6 +146,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                     Username
                 </label>
                 <input
+                    id="username"
                     value={initialData.username}
                     readOnly
                     className="flex h-10 w-full rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-500 cursor-not-allowed focus:outline-none dark:border-gray-800 dark:bg-gray-900/50 dark:text-gray-400"
@@ -156,6 +159,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                     Display Name
                 </label>
                 <input
+                    id="fullName"
                     {...register('fullName')}
                     className="flex h-10 w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"
                     placeholder="Your Name"
@@ -170,6 +174,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                     Location
                 </label>
                 <input
+                    id="location"
                     {...register('location')}
                     className="flex h-10 w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"
                     placeholder="e.g. Seattle, WA"
@@ -184,6 +189,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                     Bio
                 </label>
                 <textarea
+                    id="bio"
                     {...register('bio')}
                     className="flex min-h-[80px] w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"
                     placeholder="Tell us about yourself..."

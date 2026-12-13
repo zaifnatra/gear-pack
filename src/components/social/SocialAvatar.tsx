@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Users } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -36,12 +36,8 @@ function getInitials(name?: string | null) {
 }
 
 export function SocialAvatar({ src, name, isGroup = false, size = 'md', className }: SocialAvatarProps) {
-    const [imageFailed, setImageFailed] = useState(false)
-    const showImage = !!src && !imageFailed
-
-    useEffect(() => {
-        setImageFailed(false)
-    }, [src])
+    const [failedImage, setFailedImage] = useState<string | null>(null)
+    const showImage = !!src && failedImage !== src
 
     return (
         <div
@@ -57,7 +53,7 @@ export function SocialAvatar({ src, name, isGroup = false, size = 'md', classNam
                     alt={name || 'User avatar'}
                     className="h-full w-full object-cover"
                     referrerPolicy="no-referrer"
-                    onError={() => setImageFailed(true)}
+                    onError={() => setFailedImage(src ?? null)}
                 />
             ) : (
                 <div className="flex h-full w-full items-center justify-center bg-emerald-100 font-bold text-emerald-600 dark:bg-emerald-900/30">

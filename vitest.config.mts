@@ -7,6 +7,14 @@ export default defineConfig({
     projects: [
       {
         test: {
+          name: 'unit',
+          environment: 'node',
+          include: ['src/lib/__tests__/**/*.test.ts'],
+        },
+        resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
+      },
+      {
+        test: {
           name: 'server',
           environment: 'node',
           include: [
@@ -19,7 +27,7 @@ export default defineConfig({
         },
         resolve: {
           alias: {
-            '@': path.resolve(__dirname, './src'),
+            '@': path.resolve(import.meta.dirname, './src'),
           },
         },
       },
@@ -34,7 +42,7 @@ export default defineConfig({
         },
         resolve: {
           alias: {
-            '@': path.resolve(__dirname, './src'),
+            '@': path.resolve(import.meta.dirname, './src'),
           },
         },
       },

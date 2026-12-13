@@ -11,7 +11,7 @@ interface Reaction {
     user: { id: string, username: string }
 }
 
-interface Message {
+export interface Message {
     id: string
     content: string
     senderId: string
@@ -139,7 +139,6 @@ export function MessageBubble({
                         {Object.keys(reactionMap).length > 0 && (
                             <div className={cn("mt-1 flex flex-wrap gap-1", isMe ? "justify-end" : "justify-start")}>
                                 {Object.entries(reactionMap).map(([emoji, count]) => {
-                                    const hasReacted = message.reactions.some(r => r.emoji === emoji && r.user.id === message.senderId) // Checks if sender reacted? No, check if *I* reacted needs currentUserId in prop. 
                                     // For now just show counts.
                                     return (
                                         <button

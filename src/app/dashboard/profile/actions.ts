@@ -43,6 +43,9 @@ export async function updatePassword(password: string) {
     const supabase = await createClient()
 
     try {
+        if (!z.string().min(8).max(128).safeParse(password).success) return { error: 'Use a password between 8 and 128 characters.' }
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) return { error: 'Unauthorized' }
         const { error } = await supabase.auth.updateUser({
             password: password
         })

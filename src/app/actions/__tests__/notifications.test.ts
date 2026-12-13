@@ -6,7 +6,7 @@ import {
   markAsRead,
   markAllAsRead,
   getUnreadCount,
-} from '@/app/actions/notifications'
+} from '@/lib/services/notifications'
 import { cleanDatabase, createTestUser } from '@/test/db'
 
 describe('notifications actions', () => {
@@ -22,7 +22,12 @@ describe('notifications actions', () => {
   })
 
   it('creates a notification for the user', async () => {
-    const result = await createNotification(user.id, 'SYSTEM', 'Welcome to gear-pack!', '/dashboard')
+    const result = await createNotification(
+      user.id,
+      'SYSTEM',
+      'Welcome to gear-pack!',
+      '/dashboard',
+    )
     expect(result.success).toBe(true)
 
     const notifications = await prisma.notification.findMany({ where: { userId: user.id } })

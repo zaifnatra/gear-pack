@@ -3,16 +3,17 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 
-const appOrigin = process.env.NEXT_PUBLIC_APP_ORIGIN!.replace(/\/$/, '')
+import { getAppOrigin, safeRedirectPath } from '@/lib/urls'
 
 export async function GET(request: Request) {
+    const appOrigin = getAppOrigin(new URL(request.url).origin)
     const { searchParams } = new URL(request.url)
     const code = searchParams.get('code')
     // if "next" is in param, use it as the redirect URL
-    const next = searchParams.get('next') ?? '/dashboard'
+    const next = safeRedirectPath(searchParams.get('next'))
 
     if (!code) {
-        return NextResponse.redirect(`${appOrigin}/auth/auth-code-error`)
+        return NextResponse.redirect(`${appOrigin}/login?error=auth`)
     }
 
     const cookieStore = await cookies()
@@ -41,7 +42,7 @@ export async function GET(request: Request) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code)
 
     if (error || !data?.session?.user) {
-        return NextResponse.redirect(`${appOrigin}/auth/auth-code-error`)
+        return NextResponse.redirect(`${appOrigin}/login?error=auth`)
     }
 
     const user = data.session.user

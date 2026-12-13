@@ -72,10 +72,14 @@ export async function geocodeLocationName(name: string, limit = 5): Promise<Geoc
     }
 
     const data = await res.json()
-    const results = Array.isArray(data?.results) ? data.results : []
+    const results: unknown[] = Array.isArray(data?.results) ? data.results : []
     return results
-        .filter((r: unknown) => isFiniteNumber((r as any).latitude) && isFiniteNumber((r as any).longitude) && typeof (r as any).name === "string")
-        .map((r: any) => ({
+        .filter((r): r is { name: string; latitude: number; longitude: number; country?: unknown; admin1?: unknown; timezone?: unknown } => {
+            if (!r || typeof r !== 'object') return false
+            const record = r as Record<string, unknown>
+            return isFiniteNumber(record.latitude) && isFiniteNumber(record.longitude) && typeof record.name === 'string'
+        })
+        .map((r) => ({
             name: r.name,
             latitude: r.latitude,
             longitude: r.longitude,

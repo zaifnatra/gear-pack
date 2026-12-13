@@ -11,7 +11,9 @@ export default async function GearPage() {
         redirect('/login')
     }
 
-    const { data: gearItems } = await getGearItems(user.id)
+    const result = await getGearItems(user.id)
+    if (!result.success) throw new Error('Gear closet could not be loaded')
+    const gearItems = result.data
 
     return (
         <GearClosetView

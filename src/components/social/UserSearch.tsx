@@ -1,20 +1,24 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { toast } from 'sonner'
+
+import type { UserSearchResult } from '@/types/entities'
+import { useState, useTransition, useRef } from 'react'
 import { searchUsers, sendFriendRequest } from '@/app/actions/social'
-import { ImageUpload } from '@/components/ui/ImageUpload' // Not actually using this here, but ensuring imports are clean
 
 interface UserSearchProps {
     currentUserId: string
 }
 
 export function UserSearch({ currentUserId }: UserSearchProps) {
+    const latestSearch = useRef(0)
     const [query, setQuery] = useState('')
-    const [results, setResults] = useState<any[]>([])
+    const [results, setResults] = useState<UserSearchResult[]>([])
     const [isSearching, startTransition] = useTransition()
     const [pendingIds, setPendingIds] = useState<Set<string>>(new Set())
 
     const handleSearch = (val: string) => {
+        const request = ++latestSearch.current
         setQuery(val)
         if (val.length < 2) {
             setResults([])
@@ -22,25 +26,23 @@ export function UserSearch({ currentUserId }: UserSearchProps) {
         }
 
         startTransition(async () => {
+            try {
             const res = await searchUsers(val, currentUserId)
-            if (res.success && res.data) {
-                setResults(res.data)
-            }
+            if (request !== latestSearch.current) return
+            if (res.success && res.data) setResults(res.data)
+            else toast.error(res.error || 'Could not search users.')
+            } catch { if (request === latestSearch.current) toast.error('Could not search users. Try again.') }
         })
     }
 
     const handleAdd = async (userId: string) => {
         setPendingIds(prev => new Set(prev).add(userId))
-        const res = await sendFriendRequest(currentUserId, userId)
-        if (res.success) {
-            // We just leave them as pending
-        } else {
-            alert('Failed to send request')
-            setPendingIds(prev => {
-                const newSet = new Set(prev)
-                newSet.delete(userId)
-                return newSet
-            })
+        try {
+            const res = await sendFriendRequest(currentUserId, userId)
+            if (!res.success) throw new Error(res.error || 'Could not send request.')
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Could not send request.')
+            setPendingIds(prev => { const next = new Set(prev); next.delete(userId); return next })
         }
     }
 
@@ -48,6 +50,7 @@ export function UserSearch({ currentUserId }: UserSearchProps) {
         <div className="space-y-4">
             <div className="relative">
                 <input
+                    aria-label="Search people"
                     value={query}
                     onChange={(e) => handleSearch(e.target.value)}
                     placeholder="Search by username or email..."

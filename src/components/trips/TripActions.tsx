@@ -1,5 +1,7 @@
 'use client'
 
+import { toast } from 'sonner'
+
 import { useTransition, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { deleteTrip } from '@/app/actions/trips'
@@ -25,13 +27,16 @@ export function TripActions({ tripId, currentUserId, organizerId }: TripActionsP
         setShowDeleteModal(false)
 
         startTransition(async () => {
+            try {
             const res = await deleteTrip(tripId, currentUserId)
             if (res.success) {
                 router.push('/dashboard/trips')
                 router.refresh()
             } else {
-                alert(res.error || 'Failed to delete trip')
+                toast.error(res.error || 'Failed to delete trip')
             }
+
+            } catch { toast.error('Could not complete this request. Please try again.') }
         })
     }
 

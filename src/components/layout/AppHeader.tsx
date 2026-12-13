@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
+import Image from 'next/image'
 import Link from 'next/link'
 import { ProfileDropdown } from './ProfileDropdown'
 import { NotificationDropdown } from './NotificationDropdown'
@@ -25,13 +26,13 @@ export async function AppHeader() {
                 {/* Left: Logo & Mobile Profile */}
                 <div className="flex items-center gap-4">
                     <Link href="/dashboard" className="flex items-center gap-2 font-bold text-xl tracking-tight text-emerald-900 dark:text-emerald-400 font-heading">
-                        <img src="/logo-light.svg" alt="Gear-Pack" className="h-8 w-auto dark:hidden" />
-                        <img src="/logo-dark.svg" alt="Gear-Pack" className="hidden h-8 w-auto dark:block" />
+                        <Image width={32} height={32} src="/logo-light.svg" alt="Gear-Pack" className="h-8 w-auto dark:hidden" />
+                        <Image width={32} height={32} src="/logo-dark.svg" alt="Gear-Pack" className="hidden h-8 w-auto dark:block" />
                     </Link>
                 </div>
 
                 {/* Center: Search (Hidden on small mobile, visible on larger screens) */}
-                <div className="hidden flex-1 items-center justify-center px-6 md:flex">
+                <div className="flex flex-1 items-center justify-end px-3 md:justify-center md:px-6">
                     {userProfile && <GlobalSearchTrigger currentUserId={userProfile.id} />}
                 </div>
 

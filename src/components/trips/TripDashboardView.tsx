@@ -1,17 +1,19 @@
 'use client'
 
-import { useState, useTransition, useEffect } from 'react'
+import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import { PageBanner } from '@/components/layout/PageBanner'
 import { TripCard } from '@/components/trips/TripCard'
-import { Trip } from '@prisma/client'
+import { Map, Plus, Search } from 'lucide-react'
+import { TripSummary, TripFilter, filterTrips, isPastTrip } from '@/lib/trips'
 import { Modal } from '@/components/ui/Modal'
 import { CreateTripModal } from '@/components/trips/CreateTripModal'
 import { respondToTripInvite } from '@/app/actions/trips'
 import { toast } from 'sonner'
 
 interface TripDashboardViewProps {
-    initialTrips: any[]
-    invites: any[]
+    initialTrips: TripSummary[]
+    invites: { id: string; name: string; organizer: { username: string; fullName: string | null; avatarUrl: string | null } }[]
     userId: string
 }
 
@@ -19,6 +21,10 @@ export function TripDashboardView({ initialTrips, invites, userId }: TripDashboa
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
     const [isPending, startTransition] = useTransition()
     const router = useRouter()
+    const [query, setQuery] = useState('')
+    const [filter, setFilter] = useState<TripFilter>('upcoming')
+    const trips = filterTrips(initialTrips, query, filter)
+    const upcomingCount = initialTrips.filter(trip => !isPastTrip(trip)).length
 
     const handleSuccess = () => {
         setIsCreateModalOpen(false)
@@ -27,6 +33,7 @@ export function TripDashboardView({ initialTrips, invites, userId }: TripDashboa
 
     const handleInviteResponse = (tripId: string, status: 'ACCEPTED' | 'DECLINED') => {
         startTransition(async () => {
+            try {
             const res = await respondToTripInvite(tripId, userId, status)
             if (res.success) {
                 toast.success(status === 'ACCEPTED' ? 'Joined trip!' : 'Declined invitation')
@@ -34,48 +41,19 @@ export function TripDashboardView({ initialTrips, invites, userId }: TripDashboa
             } else {
                 toast.error(res.error || 'Failed to respond')
             }
+
+            } catch { toast.error('Could not complete this request. Please try again.') }
         })
     }
 
-    // Auto-refresh to catch AI created trips
-    useEffect(() => {
-        const interval = setInterval(() => {
-            router.refresh()
-        }, 5000) // Refresh every 5s to catch new trips
-        return () => clearInterval(interval)
-    }, [router])
-
     return (
-        <div className="space-y-6">
-            {/* Header Banner */}
-            <div className="relative overflow-hidden rounded-3xl bg-neutral-900 p-8 sm:p-12 text-white shadow-2xl shadow-black/20 min-h-[250px] flex flex-col justify-end group">
-                <div className="absolute inset-0 z-0">
-                    <img
-                        src="/header2.jpg"
-                        alt="Trips Background"
-                        className="w-full h-full object-cover opacity-90 transition-transform duration-700 group-hover:scale-105"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-black/10" />
-                </div>
-
-                <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-6">
-                    <div>
-                        <h1 className="text-4xl font-black font-heading tracking-tight drop-shadow-sm mb-2">Your Expeditions</h1>
-                        <p className="text-neutral-200 text-lg font-medium drop-shadow-sm max-w-xl">
-                            Plan your next adventure, invite friends, and coordinate logistics.
-                        </p>
-                    </div>
-
-                    <button
-                        onClick={() => setIsCreateModalOpen(true)}
-                        className="inline-flex items-center justify-center rounded-full bg-white text-neutral-900 px-6 py-3 font-bold text-sm hover:bg-neutral-100 hover:scale-105 transition-all shadow-lg shadow-black/20"
-                    >
-                        <svg xmlns="http://www.w3.org/2000/svg" className="mr-2 h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                            <path fillRule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clipRule="evenodd" />
-                        </svg>
-                        Plan New Trip
-                    </button>
-                </div>
+        <div className="space-y-7">
+            <PageBanner title="Your Expeditions" description="Plan your next adventure, invite friends, and coordinate logistics." image="/header2.jpg">
+                <button onClick={() => setIsCreateModalOpen(true)} className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-100"><Plus size={17} />Plan New Trip</button>
+            </PageBanner>
+            <div className="surface flex flex-wrap items-center justify-between gap-4 p-4">
+                <div aria-label="Filter trips" className="flex flex-wrap gap-1">{(['upcoming', 'past', 'all'] as const).map(value => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)} className={`rounded-lg px-4 py-2.5 text-sm font-medium capitalize ${filter === value ? 'bg-emerald-900 text-white dark:bg-emerald-800' : 'text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800'}`}>{value} <span className="ml-1 text-xs opacity-70">{value === 'all' ? initialTrips.length : value === 'upcoming' ? upcomingCount : initialTrips.length - upcomingCount}</span></button>)}</div>
+                <div className="relative w-full sm:w-72"><Search size={17} className="absolute left-3 top-3 text-neutral-400" /><input aria-label="Search trips" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search trips or locations" className="field pl-10" /></div>
             </div>
 
             {/* Invites Section */}
@@ -128,21 +106,17 @@ export function TripDashboardView({ initialTrips, invites, userId }: TripDashboa
                 </div>
             )}
 
-            {initialTrips.length === 0 ? (
-                <div className="flex h-64 flex-col items-center justify-center rounded-xl border border-dashed border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900/50">
-                    <p className="text-sm text-neutral-500">No upcoming trips.</p>
-                    <button
-                        onClick={() => setIsCreateModalOpen(true)}
-                        className="mt-4 rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700"
-                    >
-                        Start Planning
-                    </button>
+            <p className="text-xs text-neutral-500" aria-live="polite">{trips.length} {filter === 'all' ? '' : filter + ' '}trip{trips.length === 1 ? '' : 's'}{query.trim() ? ' matching your search' : ''}</p>
+            {trips.length === 0 ? (
+                <div className="surface flex flex-col items-center px-6 py-16 text-center">
+                    <Map size={40} strokeWidth={1.3} className="mb-5 text-emerald-700" />
+                    <h2 className="font-heading text-2xl font-semibold">{query.trim() ? 'No matching trips' : filter === 'past' ? 'Your stories are still ahead.' : 'Your next adventure starts here.'}</h2>
+                    <p className="mt-2 max-w-sm text-sm leading-6 text-neutral-500">{query.trim() ? 'Try another trip name or location.' : filter === 'past' ? 'Completed trips will appear here, ready to revisit.' : 'Pick a destination, invite your crew, and build your packing list.'}</p>
+                    {query.trim() ? <button onClick={() => { setQuery(''); setFilter('all') }} className="secondary-button mt-6">Clear filters</button> : filter !== 'past' && <button onClick={() => setIsCreateModalOpen(true)} className="primary-button mt-6"><Plus size={16} />Plan your first trip</button>}
                 </div>
             ) : (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {initialTrips.map((trip) => (
-                        <TripCard key={trip.id} trip={trip} currentUserId={userId} />
-                    ))}
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                    {trips.map(trip => <TripCard key={trip.id} trip={trip} currentUserId={userId} />)}
                 </div>
             )}
 

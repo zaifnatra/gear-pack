@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useRef, useEffect, useTransition } from 'react'
+import { toast } from 'sonner'
 import Link from 'next/link'
 import { signOut } from '@/app/actions/auth'
 
@@ -14,7 +15,7 @@ interface ProfileDropdownProps {
 
 export function ProfileDropdown({ user }: ProfileDropdownProps) {
     const [isOpen, setIsOpen] = useState(false)
-    const [imageFailed, setImageFailed] = useState(false)
+    const [failedImage, setFailedImage] = useState<string | null>(null)
     const [isPending, startTransition] = useTransition()
     const dropdownRef = useRef<HTMLDivElement>(null)
 
@@ -25,29 +26,31 @@ export function ProfileDropdown({ user }: ProfileDropdownProps) {
                 setIsOpen(false)
             }
         }
+        const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setIsOpen(false) }
+        document.addEventListener("keydown", onEscape)
         document.addEventListener("mousedown", handleClickOutside)
         return () => {
+            document.removeEventListener("keydown", onEscape)
             document.removeEventListener("mousedown", handleClickOutside)
         }
     }, [])
 
-    useEffect(() => {
-        setImageFailed(false)
-    }, [user?.avatarUrl])
-
     const handleSignOut = () => {
-        startTransition(() => {
-            signOut()
+        startTransition(async () => {
+            const result = await signOut()
+            if (result?.error) toast.error(result.error)
         })
     }
 
     const displayName = user?.fullName || user?.username || 'User'
     const initial = displayName[0].toUpperCase()
-    const avatarUrl = imageFailed ? null : user?.avatarUrl
+    const avatarUrl = failedImage === user?.avatarUrl ? null : user?.avatarUrl
 
     return (
         <div className="relative" ref={dropdownRef}>
             <button
+                aria-label="Open profile menu"
+                aria-expanded={isOpen}
                 type="button"
                 onClick={() => setIsOpen(!isOpen)}
                 className="relative h-8 w-8 overflow-hidden rounded-full border border-neutral-200 bg-neutral-100 hover:ring-2 hover:ring-emerald-500/50 dark:border-neutral-700 dark:bg-neutral-800"
@@ -59,7 +62,7 @@ export function ProfileDropdown({ user }: ProfileDropdownProps) {
                         alt={displayName}
                         className="h-full w-full object-cover"
                         referrerPolicy="no-referrer"
-                        onError={() => setImageFailed(true)}
+                        onError={() => setFailedImage(user?.avatarUrl ?? null)}
                     />
                 ) : (
                     <div className="flex h-full w-full items-center justify-center bg-emerald-100 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-500">

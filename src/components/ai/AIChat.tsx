@@ -1,11 +1,11 @@
 'use client'
 
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, useCallback } from 'react'
 import { useSearchParams, useRouter, usePathname } from 'next/navigation'
 import ReactMarkdown from 'react-markdown'
 import { getChatHistory, sendAIMessage, ChatResponse } from '@/app/actions/ai-chat'
 import { TrailCard, TrailOption } from './TrailCard'
-import { QuickActions, QuickAction } from './QuickActions'
+import { QuickActions } from './QuickActions'
 import { GearAnalysis, GearAnalysisData } from './GearAnalysis'
 import {
     ExpandableChat,
@@ -25,7 +25,7 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
     const [messages, setMessages] = useState<Message[]>([])
     const [input, setInput] = useState('')
     const [isLoading, setIsLoading] = useState(false)
-    const [isOpen, setIsOpen] = useState(false)
+    const [openPath, setOpenPath] = useState<string | null>(null)
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const inputRef = useRef<HTMLInputElement>(null)
     const searchParams = useSearchParams()
@@ -36,26 +36,17 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
     }
 
-    // Handle URL-based opening + Close on route change
-    useEffect(() => {
-        if (searchParams?.get('chat') === 'open') {
-            setIsOpen(true)
-        }
-    }, [searchParams])
+    const isOpen = searchParams?.get('chat') === 'open' || openPath === pathname
 
-    useEffect(() => {
-        setIsOpen(false)
-    }, [pathname])
-
-    const handleOpenChange = (open: boolean) => {
-        setIsOpen(open)
+    const handleOpenChange = useCallback((open: boolean) => {
+        setOpenPath(open ? pathname : null)
         // If closing, and URL has param, remove it to prevent stuck state
         if (!open && searchParams?.get('chat') === 'open') {
             const newParams = new URLSearchParams(searchParams.toString())
             newParams.delete('chat')
             router.replace(`${pathname}?${newParams.toString()}`, { scroll: false })
         }
-    }
+    }, [pathname, router, searchParams])
 
     // Scroll when messages update
     useEffect(() => {
@@ -74,7 +65,7 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
         }
         document.addEventListener('mousedown', handleClickOutside)
         return () => document.removeEventListener('mousedown', handleClickOutside)
-    }, [isOpen])
+    }, [isOpen, handleOpenChange])
 
     // Load history on mount
     useEffect(() => {

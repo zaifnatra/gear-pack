@@ -12,8 +12,10 @@ export default async function TripsPage() {
     }
 
     // Fetch trips and invites server-side
-    const { data: trips } = await getTrips(user.id)
-    const { data: invites } = await getTripInvites(user.id)
+    const [tripsResult, invitesResult] = await Promise.all([getTrips(user.id), getTripInvites(user.id)])
+    if (!tripsResult.success || !invitesResult.success) throw new Error('Trips could not be loaded')
+    const trips = tripsResult.data
+    const invites = invitesResult.data
 
     return (
         <div className="h-full">

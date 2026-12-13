@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma"
-import { TripType, Difficulty } from "@prisma/client"
+import { TripType, Difficulty, Prisma } from "@prisma/client"
 import {
     applyPreferenceUpdates,
     normalizePreferenceStore
@@ -191,7 +191,7 @@ export async function getUserProfile(userId: string) {
         if (changed) {
             await prisma.user.update({
                 where: { id: userId },
-                data: { preferences: store as any }
+                data: { preferences: store as unknown as Prisma.InputJsonValue }
             })
         }
 
@@ -230,7 +230,7 @@ export async function updateUserPreferences(
 
         await prisma.user.update({
             where: { id: userId },
-            data: { preferences: nextStore as any }
+            data: { preferences: nextStore as unknown as Prisma.InputJsonValue }
         })
 
         return {
@@ -279,8 +279,8 @@ export async function getWeatherForecast(params: {
             // Only include ONE of hourly/daily based on mode to avoid double-sending
             [mode]: mode === 'hourly' ? forecast.hourly : forecast.daily
         }
-    } catch (e: any) {
+    } catch (e) {
         console.error("Tool Error: getWeatherForecast", e)
-        return { success: false, error: e?.message || "Failed to fetch weather forecast." }
+        return { success: false, error: e instanceof Error ? e.message : "Failed to fetch weather forecast." }
     }
 }

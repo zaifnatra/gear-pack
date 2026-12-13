@@ -1,37 +1,11 @@
-import { prisma } from "@/lib/prisma"
 
 const BACKBOARD_API_URL = process.env.BACKBOARD_API_URL || "https://app.backboard.io/api"
-const BACKBOARD_MODEL = "claude-3-7-sonnet-20250219"
-
-if (!process.env.BACKBOARD_API_KEY) {
-    console.warn("Missing BACKBOARD_API_KEY in environment variables.")
-}
-
-interface BackboardMessage {
-    role: 'user' | 'assistant' | 'system'
-    content: string
-}
-
-interface ThreadRun {
-    id: string
-    status: 'queued' | 'in_progress' | 'requires_action' | 'completed' | 'failed' | 'cancelled'
-    required_action?: {
-        submit_tool_outputs: {
-            tool_calls: {
-                id: string
-                function: {
-                    name: string
-                    arguments: string // JSON string
-                }
-            }[]
-        }
-    }
-}
 
 /**
  * Generic fetch wrapper for Backboard API
  */
 async function backboardFetch(endpoint: string, options: RequestInit = {}) {
+    if (!process.env.BACKBOARD_API_KEY) throw new Error('PackBot is not configured')
     const url = `${BACKBOARD_API_URL}${endpoint}`
 
     // Determine headers
@@ -150,7 +124,7 @@ export async function getLatestResponse(threadId: string): Promise<string> {
     if (lastMsg && lastMsg.role === 'assistant') {
         // Content might be array of text/images
         if (Array.isArray(lastMsg.content)) {
-            return lastMsg.content.map((c: any) => c.text?.value || '').join('\n')
+            return lastMsg.content.map((c: { text?: { value?: string } }) => c.text?.value || '').join('\n')
         }
         return lastMsg.content || ""
     }

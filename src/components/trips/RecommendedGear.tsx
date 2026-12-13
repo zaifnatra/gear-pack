@@ -1,5 +1,6 @@
 'use client'
 
+import type { GearWithCategory } from '@/types/entities'
 import { useState, useEffect } from 'react'
 import { getGearItems } from '@/app/actions/gear'
 
@@ -11,23 +12,22 @@ interface RecommendedGearProps {
     days: number
 }
 
-export function RecommendedGear({ tripId, userId, tripType, startDate, days }: RecommendedGearProps) {
-    const [closet, setCloset] = useState<any[]>([])
+export function RecommendedGear({ userId, startDate, days, tripType }: RecommendedGearProps) {
+    const [closet, setCloset] = useState<GearWithCategory[]>([])
+    const [error, setError] = useState('')
     const [loading, setLoading] = useState(true)
 
     useEffect(() => {
-        loadCloset()
-    }, [])
+        let active = true
+        getGearItems(userId).then(res => {
+            if (!active) return
+            if (res.success && res.data) setCloset(res.data)
+            else setError(res.error || 'Could not load your closet.')
+            setLoading(false)
+        }).catch(() => { if (active) { setError('Could not load your closet.'); setLoading(false) } })
+        return () => { active = false }
+    }, [userId])
 
-    async function loadCloset() {
-        const res = await getGearItems(userId)
-        if (res.success && res.data) {
-            setCloset(res.data)
-        }
-        setLoading(false)
-    }
-
-    // --- LOGIC ENGINE ---
 
     // 1. Determine Season & Weather Inference
     const month = new Date(startDate).getMonth() // 0-11
@@ -36,7 +36,7 @@ export function RecommendedGear({ tripId, userId, tripType, startDate, days }: R
     // const isShoulder = !isWinter && !isSummer
 
     // 2. Filter Essentials based on Duration
-    const isOvernight = days > 1
+    const isOvernight = days > 1 || ['OVERNIGHT', 'MULTI_DAY', 'THRU_HIKE'].includes(tripType || '')
 
     const essentialCategories = [
         { category: 'Pack', icon: '🎒', match: ['pack', 'backpack'], required: true },
@@ -73,6 +73,7 @@ export function RecommendedGear({ tripId, userId, tripType, startDate, days }: R
         })
     }))
 
+    if (error) return <p role="alert" className="surface p-5 text-sm text-red-600">{error}</p>
     if (loading) return <div className="h-40 animate-pulse rounded-xl bg-neutral-100 dark:bg-neutral-800" />
 
     return (
@@ -81,7 +82,7 @@ export function RecommendedGear({ tripId, userId, tripType, startDate, days }: R
             <div className="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
                 <h2 className="mb-4 text-lg font-semibold flex items-center gap-2">
                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-600"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5" /><path d="M8.5 8.5v.01" /><path d="M16 15.5v.01" /><path d="M12 12v.01" /><path d="M11 17v.01" /><path d="M15 11v.01" /></svg>
-                    Smart Essentials
+                    Packing suggestions
                 </h2>
                 <div className="space-y-4">
                     {essentials.map((rec) => (
@@ -98,7 +99,7 @@ export function RecommendedGear({ tripId, userId, tripType, startDate, days }: R
                         Layering Guide
                     </h2>
                     <p className="text-sm text-neutral-500">
-                        {isWinter ? 'Winter conditions detected. Prioritize warmth.' : isSummer ? 'Summer conditions. Focus on sun protection and breathability.' : 'Shoulder season. Bring layers for changing weather.'}
+                        {isWinter ? 'Consider insulation for cold weather; check the local forecast.' : isSummer ? 'Consider sun protection and breathable layers; check the local forecast.' : 'Consider layers for changing weather; check the local forecast.'}
                     </p>
                 </div>
                 <div className="space-y-4">
@@ -111,7 +112,7 @@ export function RecommendedGear({ tripId, userId, tripType, startDate, days }: R
     )
 }
 
-function RecommendationRow({ item }: { item: any }) {
+function RecommendationRow({ item }: { item: { icon: string; category: string; reason?: string; matches: GearWithCategory[] } }) {
     return (
         <div className="flex items-start gap-4">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-xl dark:bg-neutral-800">
@@ -125,7 +126,7 @@ function RecommendationRow({ item }: { item: any }) {
 
                 {item.matches.length > 0 ? (
                     <div className="mt-2 space-y-2">
-                        {item.matches.map((m: any) => (
+                        {item.matches.map((m) => (
                             <div key={m.id} className="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400">
                                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
                                 <span className="truncate">{m.name}</span>

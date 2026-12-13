@@ -1,24 +1,20 @@
 import type { Metadata } from "next";
 import { Toaster } from 'sonner'
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
-import { Outfit, Inter } from "next/font/google";
-import "./globals.css";
-
-import { Analytics } from "@vercel/analytics/next"
-
-const outfit = Outfit({
-  variable: "--font-outfit",
-  subsets: ["latin"],
-});
-
-const inter = Inter({
-  variable: "--font-inter",
-  subsets: ["latin"],
-});
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/inter/700.css';
+import '@fontsource/outfit/400.css';
+import '@fontsource/outfit/500.css';
+import '@fontsource/outfit/600.css';
+import '@fontsource/outfit/700.css';
+import './globals.css';
+import { Analytics } from '@vercel/analytics/next';
 
 export const metadata: Metadata = {
-  title: "GearPack",
-  description: "The modern toolkit for ultra-light backpacking.",
+  title: { default: "GearPack — Your adventure starts here", template: "%s | GearPack" },
+  description: "Organize your hiking gear, track pack weight, plan trips, and bring your trail crew together.",
 };
 
 export default function RootLayout({
@@ -29,7 +25,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body
-        className={`${outfit.variable} ${inter.variable} font-sans antialiased`}
+        className="font-sans antialiased"
       >
         <ThemeProvider
           attribute="class"

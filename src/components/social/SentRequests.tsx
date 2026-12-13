@@ -1,11 +1,14 @@
 'use client'
 
+import { toast } from 'sonner'
+
+import type { SentRequest } from '@/types/entities'
 import { useTransition } from 'react'
 import { cancelFriendRequest } from '@/app/actions/social'
 import { useRouter } from 'next/navigation'
 
 interface SentRequestsProps {
-    requests: any[]
+    requests: SentRequest[]
     currentUserId: string
 }
 
@@ -23,12 +26,15 @@ export function SentRequests({ requests, currentUserId }: SentRequestsProps) {
 
     const handleCancel = (requestId: string) => {
         startTransition(async () => {
+            try {
             const res = await cancelFriendRequest(requestId, currentUserId)
             if (res.success) {
                 router.refresh()
             } else {
-                alert('Failed to cancel request')
+                toast.error(res.error || 'Failed to cancel request')
             }
+
+            } catch { toast.error('Could not complete this request. Please try again.') }
         })
     }
 

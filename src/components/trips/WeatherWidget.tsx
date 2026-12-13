@@ -17,19 +17,6 @@ interface DailyForecast {
     weatherCode: number
 }
 
-// WMO Weather interpretation codes (WW)
-function getWeatherLabel(code: number) {
-    if (code === 0) return 'Clear Sky'
-    if (code >= 1 && code <= 3) return 'Partly Cloudy'
-    if (code >= 45 && code <= 48) return 'Fog'
-    if (code >= 51 && code <= 55) return 'Drizzle'
-    if (code >= 61 && code <= 65) return 'Rain'
-    if (code >= 71 && code <= 77) return 'Snow'
-    if (code >= 80 && code <= 82) return 'Showers'
-    if (code >= 95) return 'Thunderstorm'
-    return 'Unknown'
-}
-
 function getWeatherIcon(code: number) {
     if (code === 0) return '☀️'
     if (code <= 3) return '⛅'
@@ -46,10 +33,7 @@ export function WeatherWidget({ latitude, longitude, startDate, endDate }: Weath
     const [error, setError] = useState<string | null>(null)
 
     useEffect(() => {
-        if (!latitude || !longitude) {
-            setLoading(false)
-            return
-        }
+        if (latitude == null || longitude == null) return
 
         const fetchWeather = async () => {
             try {
@@ -90,10 +74,8 @@ export function WeatherWidget({ latitude, longitude, startDate, endDate }: Weath
         fetchWeather()
     }, [latitude, longitude, startDate, endDate])
 
-    if (!latitude || !longitude) return null
+    if (latitude == null || longitude == null) return null
 
-    // Helper: Check if date is "soon" (within 10 days)
-    const isSoon = new Date().getTime() - startDate.getTime() > -10 * 24 * 60 * 60 * 1000
 
     return (
         <div className="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">

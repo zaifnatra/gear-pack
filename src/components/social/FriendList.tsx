@@ -1,14 +1,14 @@
 import Link from 'next/link'
 
 interface FriendListProps {
-    friends: any[]
+    friends: Friend[]
 }
 
 export function FriendList({ friends }: FriendListProps) {
     if (!friends || friends.length === 0) {
         return (
             <div className="rounded-xl border border-dashed border-neutral-200 bg-neutral-50 p-8 text-center text-sm text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900/50">
-                You haven't added any friends yet. Use the search to find people!
+                You haven&apos;t added any friends yet. Use the search to find people!
             </div>
         )
     }
@@ -42,3 +42,4 @@ export function FriendList({ friends }: FriendListProps) {
         </div>
     )
 }
+import type { Friend } from '@/types/entities'

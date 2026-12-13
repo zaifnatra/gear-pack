@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useId } from 'react'
 
 interface ModalProps {
     isOpen: boolean
@@ -10,6 +10,7 @@ interface ModalProps {
 }
 
 export function Modal({ isOpen, onClose, title, children }: ModalProps) {
+    const titleId = useId()
     const dialogRef = useRef<HTMLDialogElement>(null)
 
     useEffect(() => {
@@ -32,12 +33,14 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
     return (
         <dialog
             ref={dialogRef}
-            className="backdrop:bg-black/50 backdrop:backdrop-blur-sm m-auto w-full max-w-lg rounded-xl border border-neutral-200 bg-white p-0 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-50"
+            aria-labelledby={titleId}
+            onCancel={(event) => { event.preventDefault(); onClose() }}
+            className="backdrop:bg-black/50 backdrop:backdrop-blur-sm m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-xl border border-neutral-200 bg-white p-0 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-50"
             onClick={handleBackdropClick}
             onClose={onClose}
         >
             <div className="flex h-14 items-center justify-between border-b border-neutral-100 px-6 dark:border-neutral-800">
-                <h3 className="text-lg font-semibold">{title}</h3>
+                <h3 id={titleId} className="text-lg font-semibold">{title}</h3>
                 <button
                     onClick={onClose}
                     className="ml-auto text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-50"

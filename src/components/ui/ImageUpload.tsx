@@ -1,25 +1,37 @@
 'use client'
 
-import { useState } from 'react'
+import { toast } from 'sonner'
+
+import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
 
 interface ImageUploadProps {
-    onUploadComplete: (url: string) => void
+    onUploadComplete: (url: string) => void | Promise<void>
+    initialUrl?: string | null
+    onUploadingChange?: (loading: boolean) => void
 }
 
-export function ImageUpload({ onUploadComplete }: ImageUploadProps) {
+export function ImageUpload({ onUploadComplete, initialUrl, onUploadingChange }: ImageUploadProps) {
     const [isUploading, setIsUploading] = useState(false)
-    const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+    const [previewUrl, setPreviewUrl] = useState<string | null>(initialUrl || null)
+
+    useEffect(() => () => { if (previewUrl?.startsWith('blob:')) URL.revokeObjectURL(previewUrl) }, [previewUrl])
 
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0]
-        if (!file) return
+        if (!file || isUploading) return
+        if (!['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+            toast.error('Choose a JPG, PNG, WebP, or AVIF image under 5 MB.')
+            e.target.value = ''
+            return
+        }
 
         // Show local preview immediately
         const objectUrl = URL.createObjectURL(file)
         setPreviewUrl(objectUrl)
 
         setIsUploading(true)
+        onUploadingChange?.(true)
         try {
             const supabase = createClient()
             const fileExt = file.name.split('.').pop()
@@ -39,12 +51,15 @@ export function ImageUpload({ onUploadComplete }: ImageUploadProps) {
                 .from('gear')
                 .getPublicUrl(filePath)
 
-            onUploadComplete(data.publicUrl)
-        } catch (error: any) {
+            await onUploadComplete(data.publicUrl)
+        } catch (error) {
             console.error('Error uploading image:', error)
-            alert(error.message || 'Error uploading image!')
+            setPreviewUrl(initialUrl || null)
+            toast.error(error instanceof Error ? error.message : 'Error uploading image!')
         } finally {
             setIsUploading(false)
+            onUploadingChange?.(false)
+            e.target.value = ''
         }
     }
 
@@ -68,8 +83,10 @@ export function ImageUpload({ onUploadComplete }: ImageUploadProps) {
                 )}
 
                 <input
+                    aria-label="Upload gear image"
+                    disabled={isUploading}
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp,image/avif"
                     onChange={handleFileChange}
                     className="absolute inset-0 cursor-pointer opacity-0"
                 />

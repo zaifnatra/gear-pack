@@ -1,5 +1,6 @@
 'use client'
 
+import type { Friend } from '@/types/entities'
 import { useState, useEffect } from 'react'
 import { Modal } from '@/components/ui/Modal'
 import { inviteUserToTrip } from '@/app/actions/trips'
@@ -15,25 +16,21 @@ interface InviteFriendModalProps {
 }
 
 export function InviteFriendModal({ isOpen, onClose, tripId, currentUserId }: InviteFriendModalProps) {
-    const [friends, setFriends] = useState<any[]>([])
-    const [loading, setLoading] = useState(false)
+    const [friends, setFriends] = useState<Friend[]>([])
+    const [loading, setLoading] = useState(true)
     const [inviting, setInviting] = useState<string | null>(null)
     const router = useRouter()
 
     useEffect(() => {
-        if (isOpen) {
-            loadFriends()
-        }
-    }, [isOpen])
-
-    async function loadFriends() {
-        setLoading(true)
-        const res = await getFriends(currentUserId)
-        if (res.success && res.data) {
-            setFriends(res.data)
-        }
-        setLoading(false)
-    }
+        if (!isOpen) return
+        let active = true
+        getFriends(currentUserId).then(res => {
+            if (!active) return
+            if (res.success && res.data) setFriends(res.data)
+            setLoading(false)
+        })
+        return () => { active = false }
+    }, [isOpen, currentUserId])
 
     async function handleInvite(friendId: string) {
         setInviting(friendId)
@@ -45,7 +42,7 @@ export function InviteFriendModal({ isOpen, onClose, tripId, currentUserId }: In
             } else {
                 toast.error(res.error || 'Failed to send invitation')
             }
-        } catch (error) {
+        } catch {
             toast.error('Something went wrong')
         } finally {
             setInviting(null)

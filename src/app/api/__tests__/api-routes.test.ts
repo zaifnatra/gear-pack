@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import type { User } from '@supabase/supabase-js'
 
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ auth: { admin: { deleteUser: vi.fn().mockResolvedValue({ error: null }) } } }) }))
+
 // The bearer-token check talks to Supabase; tests control it directly.
 vi.mock('@/lib/supabase/api', () => ({
     getApiUser: vi.fn(),
@@ -283,6 +285,7 @@ describe('API v1 routes', () => {
     describe('conversations membership guard', () => {
         it('blocks non-participants from reading or posting messages', async () => {
             authAs(otherUser)
+            await prisma.friendship.create({ data: { userId: user.id, friendId: otherUser.id, status: 'ACCEPTED' } })
             const convRes = await createConversationRoute(jsonRequest('POST', { participantIds: [user.id] }))
             const conv = await convRes.json()
             const conversationId = conv.data.id as string

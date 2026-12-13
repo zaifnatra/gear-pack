@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { getNotifications, getUnreadCount, markAsRead, markAllAsRead } from '@/app/actions/notifications'
+import { toast } from 'sonner'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import type { Notification } from '@prisma/client'
 import { usePathname } from 'next/navigation'
 
 interface NotificationDropdownProps {
@@ -11,69 +12,61 @@ interface NotificationDropdownProps {
 }
 
 export function NotificationDropdown({ userId }: NotificationDropdownProps) {
-    const [isOpen, setIsOpen] = useState(false)
-    const [notifications, setNotifications] = useState<any[]>([])
+    const [error, setError] = useState('')
+    const [marking, setMarking] = useState(false)
+    const [openPath, setOpenPath] = useState<string | null>(null)
+    const [notifications, setNotifications] = useState<Notification[]>([])
     const [unreadCount, setUnreadCount] = useState(0)
     const dropdownRef = useRef<HTMLDivElement>(null)
-    const router = useRouter()
     const pathname = usePathname()
+    const isOpen = openPath === pathname
+    const setIsOpen = (open: boolean) => setOpenPath(open ? pathname : null)
 
     // Close on click outside
     useEffect(() => {
         function handleClickOutside(event: MouseEvent) {
             if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-                setIsOpen(false)
+                setOpenPath(null)
             }
         }
         document.addEventListener('mousedown', handleClickOutside)
         return () => document.removeEventListener('mousedown', handleClickOutside)
     }, [])
 
-    // Refresh on pathname change (navigation)
-    useEffect(() => {
-        setIsOpen(false)
-    }, [pathname])
-
-    // Fetch data logic
-    const fetchData = async () => {
-        const [notifsRes, countRes] = await Promise.all([
-            getNotifications(userId),
-            getUnreadCount(userId)
-        ])
-
+    const fetchData = useCallback(() => Promise.all([getNotifications(userId), getUnreadCount(userId)]).then(([notifsRes, countRes]) => {
         if (notifsRes.success) setNotifications(notifsRes.data || [])
         if (countRes.success) setUnreadCount(countRes.count || 0)
-    }
+        setError(notifsRes.success ? '' : 'Could not load notifications.')
+    }).catch(() => setError('Could not load notifications.')), [userId])
 
-    // Initial load and polling
     useEffect(() => {
-        fetchData()
-        const interval = setInterval(fetchData, 10000) // Poll every 10s
-        return () => clearInterval(interval)
-    }, [userId])
-
-    // Auto-mark all as read when opened, then fetch fresh data
-    useEffect(() => {
-        if (!isOpen) return
-        setNotifications(prev => prev.map(n => ({ ...n, isRead: true })))
-        setUnreadCount(0)
-        markAllAsRead(userId).then(() => fetchData())
-    }, [isOpen])
+        const refresh = () => { if (document.visibilityState === 'visible') void fetchData() }
+        refresh()
+        const interval = setInterval(refresh, 30000)
+        document.addEventListener('visibilitychange', refresh)
+        return () => { clearInterval(interval); document.removeEventListener('visibilitychange', refresh) }
+    }, [fetchData])
 
     const handleMarkAllRead = async () => {
-        console.log("Hi there")
-        // Optimistic
-        setNotifications(prev => prev.map(n => ({ ...n, isRead: true })))
-        setUnreadCount(0)
-        await markAllAsRead(userId)
+        if (marking) return
+        setMarking(true)
+        try {
+            const result = await markAllAsRead(userId)
+            if (!result.success) { toast.error(result.error || 'Could not mark notifications read.'); return }
+            setNotifications(prev => prev.map(note => ({ ...note, isRead: true })))
+            setUnreadCount(0)
+        } catch { toast.error('Could not mark notifications read.') }
+        finally { setMarking(false) }
     }
-
-    const handleNotificationClick = async (notification: any) => {
+    const handleNotificationClick = async (notification: Notification) => {
         if (!notification.isRead) {
-            // Optimistic
-            setNotifications(prev => prev.map(n => n.id === notification.id ? { ...n, isRead: true } : n))
-            setUnreadCount(prev => Math.max(0, prev - 1))
-            await markAsRead(notification.id)
+            try {
+                const result = await markAsRead(notification.id)
+                if (result.success) {
+                    setNotifications(prev => prev.map(note => note.id === notification.id ? { ...note, isRead: true } : note))
+                    setUnreadCount(prev => Math.max(0, prev - 1))
+                } else toast.error(result.error || 'Could not mark notification read.')
+            } catch { toast.error('Could not mark notification read.') }
         }
         setIsOpen(false)
     }
@@ -105,7 +98,9 @@ export function NotificationDropdown({ userId }: NotificationDropdownProps) {
     return (
         <div className="relative" ref={dropdownRef}>
             <button
-                onClick={() => setIsOpen(!isOpen)}
+                aria-label="Notifications"
+                aria-expanded={isOpen}
+                onClick={() => { setIsOpen(!isOpen); void fetchData() }}
                 className="relative rounded-full p-2 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 transition-colors dark:hover:bg-neutral-800"
             >
                 <span className="sr-only">Notifications</span>
@@ -119,11 +114,12 @@ export function NotificationDropdown({ userId }: NotificationDropdownProps) {
             </button>
 
             {isOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 origin-top-right overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xl ring-1 ring-black ring-opacity-5 focus:outline-none dark:border-neutral-800 dark:bg-neutral-900 z-50">
+                <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] sm:w-96 origin-top-right overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xl ring-1 ring-black ring-opacity-5 focus:outline-none dark:border-neutral-800 dark:bg-neutral-900 z-50">
                     <div className="flex items-center justify-between border-b border-neutral-100 p-4 dark:border-neutral-800">
                         <h3 className="font-heading font-semibold text-neutral-900 dark:text-neutral-100">Notifications</h3>
+                        {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
                         {unreadCount > 0 && (
-                            <button onClick={handleMarkAllRead} className="text-xs font-medium text-emerald-600 hover:text-emerald-500 dark:text-emerald-400">
+                            <button disabled={marking} onClick={handleMarkAllRead} className="text-xs font-medium text-emerald-600 hover:text-emerald-500 dark:text-emerald-400">
                                 Mark all read
                             </button>
                         )}

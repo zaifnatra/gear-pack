@@ -5,8 +5,8 @@ import { getTripGear } from '@/app/actions/tripGear'
 import { TripGearList } from '@/components/trips/TripGearList'
 import { RecommendedGear } from '@/components/trips/RecommendedGear'
 import { WeatherWidget } from '@/components/trips/WeatherWidget'
-import { createServerClient } from '@supabase/ssr'
-import { cookies } from 'next/headers'
+import { createClient } from '@/lib/supabase/server'
+import { tripDayCount } from '@/lib/trips'
 import { redirect } from 'next/navigation'
 
 interface PageProps {
@@ -22,52 +22,26 @@ export default async function TripDetailsPage({ params }: PageProps) {
     if (!result || !result.success || !result.trip) {
         notFound()
     }
-    const trip = result.trip as any
+    const trip = result.trip
     const gearRes = await getTripGear(id)
     const gearList = gearRes.success && gearRes.data ? gearRes.data : []
 
-    // Verify auth
-    const cookieStore = await cookies()
-
-    // Create Supabase SSR client
-    const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
-            cookies: {
-                getAll() {
-                    return cookieStore.getAll()
-                },
-                setAll(cookiesToSet) {
-                    try {
-                        cookiesToSet.forEach(({ name, value, options }) =>
-                            cookieStore.set(name, value, options)
-                        )
-                    } catch {
-                        // The `setAll` method was called from a Server Component.
-                        // This can be ignored if you have middleware refreshing
-                        // user sessions.
-                    }
-                },
-            },
-        }
-    )
-
+    const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
 
     if (!user) {
         redirect('/login')
     }
     const currentUserId = user.id
+    const isJoined = trip.participants.some(participant => participant.userId === user.id && participant.status === 'ACCEPTED')
+    if (isJoined && !gearRes.success) throw new Error('Could not load the trip packing list.')
 
     // Date logic moved to TripDetailsHeader
     const startDate = new Date(trip.startDate)
     const endDate = trip.endDate ? new Date(trip.endDate) : null
 
     // We still need days for RecommendedGear
-    const days = endDate
-        ? Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)) + 1
-        : 1
+    const days = tripDayCount(trip.startDate, trip.endDate)
 
     return (
         <div className="space-y-6">
@@ -102,26 +76,26 @@ export default async function TripDetailsPage({ params }: PageProps) {
                         <div className="mb-4 flex items-center justify-between">
                             <h2 className="text-lg font-semibold">Group Gear</h2>
                         </div>
-                        <TripGearList
+                        {isJoined ? <TripGearList
                             tripId={id}
                             currentUserId={currentUserId}
                             gearList={gearList}
-                        />
+                        /> : <p className="text-sm text-neutral-500">Join this trip to view and manage its packing list.</p>}
                     </div>
 
                     {/* Recommendations (Personal) */}
-                    <RecommendedGear
+                    {isJoined && <RecommendedGear
                         tripId={id}
                         userId={currentUserId}
                         tripType={trip.type}
                         startDate={startDate}
                         days={days}
-                    />
+                    />}
 
                     {/* Weather Forecast */}
                     <WeatherWidget
-                        latitude={trip.latitude}
-                        longitude={trip.longitude}
+                        latitude={trip.latitude ?? undefined}
+                        longitude={trip.longitude ?? undefined}
                         startDate={startDate}
                         endDate={endDate || undefined}
                     />
@@ -151,15 +125,15 @@ export default async function TripDetailsPage({ params }: PageProps) {
                 {/* Sidebar */}
                 <div className="space-y-6">
                     {/* Actions */}
-                    <TripActions
+                    {isJoined && <TripActions
                         tripId={trip.id}
                         currentUserId={currentUserId}
                         organizerId={trip.organizerId}
-                    />
+                    />}
 
                     {/* Participants */}
                     <div className="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-                        <h3 className="text-sm font-semibold uppercase text-neutral-500 mb-4">Who's Going</h3>
+                        <h3 className="text-sm font-semibold uppercase text-neutral-500 mb-4">Who&apos;s Going</h3>
                         <div className="space-y-3">
                             {trip.participants.map((p: { user: { id: string; fullName: string | null; avatarUrl: string | null; username: string | null } }) => (
                                 <div key={p.user.id} className="flex items-center gap-3">
