@@ -121,7 +121,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The welcome screen and [interactive demo](http://localhost:3000/try) work without credentials. The demo uses clearly labeled sample data and session-only interactions. [Personal packing plans](http://localhost:3000/try/plan) are saved locally, separately from demo data. Guest plans stay on the device; online collaboration and cloud data require Supabase and PostgreSQL configuration; see [setup instructions](docs/SETUP.md).
+Open [localhost:3000](http://localhost:3000). The welcome screen and [interactive demo](http://localhost:3000/try) work without credentials. Demo trips remain in the current tab during signup and return navigation; sample friends and gear are not copied into a real account. [Personal packing plans](http://localhost:3000/try/plan) are saved locally, separately from demo data. Online collaboration and cloud data require Supabase and PostgreSQL configuration; see [setup instructions](docs/SETUP.md).
 
 ```bash
 npm run check        # Types, lint, component tests, and unit tests

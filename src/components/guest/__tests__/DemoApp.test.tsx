@@ -1,9 +1,13 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DemoApp } from "../DemoApp";
+import { saveDemoTrip } from "@/lib/demo-trip";
+const replace = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
 
 describe("interactive demo", () => {
+  beforeEach(() => { saveDemoTrip(null); replace.mockClear(); });
   it("opens with activity, connects a gear claim to the packing plan, and resets only the demo", async () => {
     render(<DemoApp />);
     expect(
@@ -117,11 +121,36 @@ describe("interactive demo", () => {
       screen.getByRole("heading", { name: "Weekend with the crew" }),
     ).toBeInTheDocument();
     expect(screen.getByText("0 of 2 packed")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Create account" })).toHaveAttribute("href", "/login?view=signup&next=%2Fdashboard%2Ftrips&demo=trip");
+    expect(replace).toHaveBeenCalledWith("/try?view=trips&trip=custom", { scroll: false });
     await userEvent.click(
       screen.getByRole("button", { name: "Carry Water filter" }),
     );
     expect(
       screen.getByRole("button", { name: "Release Water filter" }),
     ).toBeInTheDocument();
+  });
+  it("retains a created trip after leaving for signup and returning, with ownership and packed state", async () => {
+    saveDemoTrip({ friends: ["Alex"], items: [{ id: "tent", carrier: "You", packed: true }] });
+    const first = render(<DemoApp initialView="Trips" resumeTrip />);
+    expect(screen.getByRole("heading", { name: "Weekend with the crew" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Packed Two-person tent")).toBeChecked();
+    expect(screen.getByText(/Alex’s closet/)).toBeInTheDocument();
+    first.unmount();
+    render(<DemoApp initialView="Trips" resumeTrip />);
+    expect(screen.getByLabelText("Packed Two-person tent")).toBeChecked();
+    expect(screen.getByText("1.80")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Reset demo" }));
+    expect(screen.getByRole("heading", { name: "Crew activity" })).toBeInTheDocument();
+  });
+  it("keeps branding and all primary demo sections in the guest app", async () => {
+    render(<DemoApp />);
+    const nav = within(screen.getByRole("navigation", { name: "Demo navigation" }));
+    for (const [name, heading] of [["Friends", "Friends’ closets"], ["Trips", "Trips"], ["Gear closet", "Gear closet"], ["Messages", "Messages"], ["Used gear", "Used gear"], ["Basecamp", "See you outside."]]) {
+      await userEvent.click(nav.getByRole("button", { name }));
+      expect(screen.getByRole("heading", { name: heading, level: 1 })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("link", { name: "GearPack" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Make your own packing plan" })).not.toBeInTheDocument();
   });
 });

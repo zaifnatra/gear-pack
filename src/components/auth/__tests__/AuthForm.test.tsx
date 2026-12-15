@@ -55,6 +55,11 @@ describe('authentication controls', () => {
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/dashboard/gear'))
     expect(mocks.signIn).toHaveBeenCalled()
   })
+  it('opens signup directly from a demo trip and returns to that trip without signing in', () => {
+    render(<AuthForm initialView="signup" demoTrip nextPath="/dashboard/trips" />)
+    expect(screen.getByRole('heading', { name: 'Create an account' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to your demo trip' })).toHaveAttribute('href', '/try?view=trips&trip=custom')
+  })
 
   it('switches to signup and shows the confirmation-email state', async () => {
     render(<AuthForm />)

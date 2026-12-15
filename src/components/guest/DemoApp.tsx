@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -16,7 +17,8 @@ import {
 } from "lucide-react";
 import { publicAsset } from "@/lib/public-assets";
 import { DemoMarketplace } from "./DemoMarketplace";
-import { DemoClosets, DemoTripBuilder } from "./DemoClosets";
+import { closetGear, DemoClosets, DemoTripBuilder } from "./DemoClosets";
+import { getDemoTripSnapshot, getServerDemoTripSnapshot, readDemoTrip, saveDemoTrip, subscribeDemoTrip } from "@/lib/demo-trip";
 
 type View =
   | "Basecamp"
@@ -149,15 +151,28 @@ function DemoNav({
 
 export function DemoApp({
   initialView = "Basecamp",
-}: { initialView?: View } = {}) {
+  resumeTrip = false,
+}: { initialView?: View; resumeTrip?: boolean } = {}) {
+  const router = useRouter();
   const [view, setView] = useState<View>(initialView);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selectedTrip, setSelected] = useState<string | null>(resumeTrip ? "custom" : null);
   const [gear, setGear] = useState(sampleGear);
   const [building, setBuilding] = useState(false);
   const [builderFriends, setBuilderFriends] = useState<string[]>([]);
   const [closetFriend, setClosetFriend] = useState<string | null>(null);
-  const [customGear, setCustomGear] = useState<Item[]>([]);
-  const [customFriends, setCustomFriends] = useState<string[]>([]);
+  const rawTrip = useSyncExternalStore(subscribeDemoTrip, getDemoTripSnapshot, getServerDemoTripSnapshot);
+  const storedTrip = useMemo(() => readDemoTrip(rawTrip), [rawTrip]);
+  const customFriends = storedTrip?.friends ?? [];
+  const customGear: Item[] = (storedTrip?.items ?? []).flatMap(item => {
+    const owned = closetGear.find(gear => gear.id === item.id && customFriends.includes(gear.owner as "Alex" | "Sam"));
+    return owned ? [{ ...owned, carrier: item.carrier, packed: item.packed }] : [];
+  });
+  const selected = selectedTrip === "custom" && !customGear.length ? null : selectedTrip;
+  const setCustomGear = (update: Item[] | ((items: Item[]) => Item[])) => {
+    const items = typeof update === "function" ? update(customGear) : update;
+    if (!items.length) { saveDemoTrip(null); return; }
+    saveDemoTrip({ friends: customFriends, items });
+  };
   const activeGear = selected === "custom" ? customGear : gear;
   const beginTrip = (friends: string[] = []) => {
     setBuilderFriends(friends);
@@ -265,8 +280,8 @@ export function DemoApp({
   return (
     <div className="flex min-h-dvh bg-[#fafbf8] text-neutral-800 dark:bg-neutral-950 dark:text-neutral-200 md:h-dvh md:overflow-hidden">
       <aside className="hidden w-56 shrink-0 flex-col border-r border-neutral-200/80 bg-[#f4f6f0] p-5 dark:border-neutral-800 dark:bg-neutral-900 md:flex">
-        <Link
-          href="/"
+        <button
+          onClick={() => setSection("Basecamp")}
           className="mb-12 mt-1 flex items-center gap-2.5 font-heading text-xl font-semibold"
         >
           <Image
@@ -284,7 +299,7 @@ export function DemoApp({
             className="hidden dark:block"
           />
           GearPack
-        </Link>
+        </button>
         <DemoNav view={view} setSection={setSection} />
         <div className="mt-auto border-t border-neutral-200 pt-5 dark:border-neutral-800">
           <button
@@ -306,12 +321,12 @@ export function DemoApp({
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-neutral-200/80 bg-white px-5 dark:border-neutral-800 dark:bg-neutral-900 lg:px-9">
           <div className="flex min-w-0 items-center gap-3 text-sm">
-            <Link
-              href="/"
+            <button
+              onClick={() => setSection("Basecamp")}
               className="font-heading text-lg font-semibold md:hidden"
             >
               GearPack
-            </Link>
+            </button>
             <span className="rounded border border-neutral-200 px-2 py-0.5 text-[11px] text-neutral-500 dark:border-neutral-700">
               Demo
             </span>
@@ -319,7 +334,7 @@ export function DemoApp({
             <span className="hidden md:inline">{view}</span>
           </div>
           <Link
-            href="/login"
+            href={customGear.length ? "/login?next=%2Fdashboard%2Ftrips&demo=trip" : "/login"}
             className="text-sm font-medium text-[#36523b] dark:text-emerald-400"
           >
             Sign in
@@ -636,6 +651,13 @@ export function DemoApp({
                     )}
                   </section>
                   <aside>
+                    {selected === "custom" && (
+                      <div className="mb-6 border-b border-neutral-200 pb-6 dark:border-neutral-800">
+                        <p className="mb-3 text-sm">Your demo trip is ready. Plan with your real friends next.</p>
+                        <Link href="/login?view=signup&next=%2Fdashboard%2Ftrips&demo=trip" className="primary-button">Create account</Link>
+                        <p className="mt-3 text-xs text-neutral-500">Keep exploring here. This demo stays in this tab.</p>
+                      </div>
+                    )}
                     <div className="mb-6 border-b border-neutral-200 pb-6 dark:border-neutral-800">
                       <h2 className="mb-4 text-sm font-medium">The crew</h2>
                       {(selected !== "bruce"
@@ -653,7 +675,7 @@ export function DemoApp({
                         </div>
                       ))}
                       <Link
-                        href="/login?next=%2Fdashboard%2Ftrips"
+                        href={selected === "custom" ? "/login?view=signup&next=%2Fdashboard%2Ftrips&demo=trip" : "/login?view=signup&next=%2Fdashboard%2Ftrips"}
                         className="mt-3 inline-block text-xs text-emerald-700 dark:text-emerald-400"
                       >
                         Invite your crew
@@ -733,17 +755,11 @@ export function DemoApp({
                 initialFriends={builderFriends}
                 onCancel={() => setBuilding(false)}
                 onCreate={(items, friends) => {
-                  setCustomGear(
-                    items.map((item) => ({
-                      ...item,
-                      carrier: item.owner,
-                      packed: false,
-                    })),
-                  );
-                  setCustomFriends(friends);
+                  saveDemoTrip({ friends, items: items.map(item => ({ id: item.id, carrier: item.owner, packed: false })) });
                   setBuilding(false);
                   setSelected("custom");
                   setView("Trips");
+                  router.replace("/try?view=trips&trip=custom", { scroll: false });
                   announce("planned a trip using the crew’s gear.");
                 }}
               />

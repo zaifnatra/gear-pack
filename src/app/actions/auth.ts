@@ -3,7 +3,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
-import { getAppOrigin } from '@/lib/urls'
+import { getAppOrigin, safeRedirectPath } from '@/lib/urls'
 import { LoginSchema, RegistrationSchema, ResetSchema } from '@/lib/auth-schemas'
 import { syncAuthUser } from '@/lib/services/users'
 
@@ -43,11 +43,14 @@ export async function signUp(formData: FormData) {
             : 'Email already registered. Try signing in.',
       }
     const supabase = await createClient()
+    const callback = new URL('/auth/callback', getAppOrigin())
+    const next = safeRedirectPath(typeof formData.get('next') === 'string' ? formData.get('next') as string : null)
+    if (next !== '/dashboard') callback.searchParams.set('next', next)
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
-        emailRedirectTo: `${getAppOrigin()}/auth/callback`,
+        emailRedirectTo: callback.toString(),
         data: { full_name: fullName, username },
       },
     })

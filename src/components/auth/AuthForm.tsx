@@ -16,10 +16,12 @@ export function AuthForm({
   initialView = "login",
   nextPath = "/dashboard",
   authError,
+  demoTrip = false,
 }: {
   initialView?: View;
   nextPath?: string;
   authError?: string;
+  demoTrip?: boolean;
 }) {
   const [fields, setFields] = useState({
     login: "",
@@ -48,6 +50,7 @@ export function AuthForm({
   };
 
   const handleSubmit = (formData: FormData) => {
+    formData.set("next", nextPath);
     if (!configured) {
       setStatus({
         type: "error",
@@ -432,8 +435,8 @@ export function AuthForm({
               </p>
             </>
           )}
-          <Link href="/try" className="secondary-button mt-6 w-full">
-            Use without an account
+          <Link href={demoTrip ? "/try?view=trips&trip=custom" : "/try"} className="secondary-button mt-6 w-full">
+            {demoTrip ? "Back to your demo trip" : "Use without an account"}
           </Link>
           <p className="mt-2 text-center text-xs text-neutral-500">
             Start packing now. Sign in when you need online collaboration.

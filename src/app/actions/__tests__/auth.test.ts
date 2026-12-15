@@ -122,6 +122,13 @@ describe("auth workflows with provider responses isolated", () => {
       (await resetPassword(form({ email: "valid@example.com" }))).error,
     ).toBe("Provider unavailable");
   });
+  it.each(["/dashboard/trips", "https://untrusted.example", "//untrusted.example"])("keeps signup callbacks on the app for destination %s", async (next) => {
+    mocks.signUp.mockResolvedValue({ data: { user: { id: "callback-signup" }, session: null }, error: null });
+    expect((await signUp(form({ email: "callback@example.com", username: "callbackuser", fullName: "Callback", password: "password123", next }))).success).toBe(true);
+    const callback = new URL(mocks.signUp.mock.calls[0][0].options.emailRedirectTo);
+    expect(callback.pathname).toBe("/auth/callback");
+    expect(callback.searchParams.get("next")).toBe(next === "/dashboard/trips" ? next : null);
+  });
   it("preserves application data when auth deletion is unavailable or fails", async () => {
     const user = await createTestUser();
     mocks.configured = false;

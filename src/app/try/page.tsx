@@ -6,9 +6,9 @@ export const metadata = {
 export default async function TryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ view?: string }>;
+  searchParams: Promise<{ view?: string; trip?: string }>;
 }) {
-  const { view } = await searchParams;
+  const { view, trip } = await searchParams;
   const initialView =
     view === "friends" ? "Friends" : view === "trips"
       ? "Trips"
@@ -19,5 +19,5 @@ export default async function TryPage({
           : view === "marketplace"
             ? "Used gear"
             : "Basecamp";
-  return <DemoApp initialView={initialView} />;
+  return <DemoApp initialView={initialView} resumeTrip={trip === "custom"} />;
 }
