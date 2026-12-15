@@ -257,6 +257,48 @@ describe("auth workflows with provider responses isolated", () => {
     expect((await processAccountDeletion(job.id, true)).success).toBe(true);
     expect(await prisma.user.findUnique({ where: { id: user.id } })).toBeNull();
   });
+  it("does not promise a persisted retry when enqueue failed", async () => {
+    const user = await createTestUser();
+    vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(new Error("private failure"));
+    const result = await deleteAccount(user.id);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/could not save.*try again/i);
+    expect(result.error).not.toContain("saved for retry");
+    expect(await prisma.accountDeletionJob.count()).toBe(0);
+    expect(mocks.deleteAuth).not.toHaveBeenCalled();
+  });
+  it.each([true, false])("fences stale worker writes after a replacement completes (provider failure: %s)", async (fails) => {
+    const user = await createTestUser();
+    const job = await prisma.accountDeletionJob.create({ data: { userId: user.id } });
+    let release!: (value: { error: null | { message: string } }) => void;
+    mocks.deleteAuth.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const first = processAccountDeletion(job.id, true);
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    await prisma.accountDeletionJob.update({ where: { id: job.id }, data: { lockedUntil: new Date(0) } });
+    expect((await processAccountDeletion(job.id, true)).success).toBe(true);
+    release({ error: fails ? { message: "private late failure" } : null });
+    expect((await first).success).toBe(true);
+    expect(await prisma.accountDeletionJob.findUnique({ where: { id: job.id } })).toMatchObject({ status: "COMPLETE", attempts: 2, lastError: null, lockedUntil: null });
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+  it("drains more than five eligible jobs and cleans expired buckets first", async () => {
+    for (let i = 0; i < 7; i++) {
+      const user = await createTestUser();
+      await prisma.accountDeletionJob.create({ data: { userId: user.id } });
+    }
+    await prisma.rateLimitBucket.create({ data: { key: "expired", count: 1, windowEnd: new Date(0) } });
+    expect(await runMaintenance()).toMatchObject({ attempted: 7, completed: 7, remaining: 0, expiredBuckets: 1 });
+  });
+  it("a stalled provider does not prevent another job or rate-limit cleanup", async () => {
+    const first = await createTestUser(), second = await createTestUser();
+    await prisma.accountDeletionJob.create({ data: { userId: first.id, nextAttemptAt: new Date(0) } });
+    await prisma.accountDeletionJob.create({ data: { userId: second.id, nextAttemptAt: new Date(1) } });
+    mocks.deleteAuth.mockImplementation((id: string) => id === first.id ? new Promise(() => {}) : Promise.resolve({ error: null }));
+    await prisma.rateLimitBucket.create({ data: { key: "expired", count: 1, windowEnd: new Date(0) } });
+    expect(await runMaintenance(2000, 100)).toMatchObject({ attempted: 2, completed: 1, remaining: 1, expiredBuckets: 1 });
+    expect(await prisma.accountDeletionJob.findUnique({ where: { userId: first.id } })).toMatchObject({ status: "FAILED", lastError: "auth" });
+    expect(await prisma.user.findUnique({ where: { id: second.id } })).toBeNull();
+  });
   it("preserves outstanding physical handoffs when deleting gear or accounts", async () => {
     const owner = await createTestUser();
     const carrier = await createTestUser();
