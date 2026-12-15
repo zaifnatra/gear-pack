@@ -10,7 +10,6 @@ export default async function MarketplacePage({
     q?: string;
     category?: string;
     cursor?: string;
-    currency?: string;
   }>;
 }) {
   const filters = await searchParams;
@@ -19,19 +18,14 @@ export default async function MarketplacePage({
       query: filters.q,
       category: filters.category,
       cursor: filters.cursor,
-      currency:
-        filters.currency === "CAD" || filters.currency === "USD"
-          ? filters.currency
-          : undefined,
     }),
     getActionUserId(),
   ]);
   const next = new URLSearchParams();
   if (filters.q) next.set("q", filters.q);
   if (filters.category) next.set("category", filters.category);
-  if (filters.currency) next.set("currency", filters.currency);
   if (result.nextCursor) next.set("cursor", result.nextCursor);
-  const filtered = !!(filters.q || filters.category || filters.currency);
+  const filtered = !!(filters.q || filters.category);
   return (
     <>
       <div className="">
@@ -41,7 +35,7 @@ export default async function MarketplacePage({
               Used gear
             </h1>
             <p className="mt-2 text-sm text-neutral-500">
-              Local pickup. No platform fees.
+              Local pickup in Canada. Prices in CAD.
             </p>
           </div>
           {viewer && (
@@ -65,18 +59,6 @@ export default async function MarketplacePage({
             />
           </label>
           <button className="secondary-button">Search</button>
-          <label>
-            <span className="sr-only">Currency</span>
-            <select
-              name="currency"
-              defaultValue={filters.currency || ""}
-              className="field w-auto"
-            >
-              <option value="">Any currency</option>
-              <option value="CAD">CAD</option>
-              <option value="USD">USD</option>
-            </select>
-          </label>
           {filters.category && (
             <input type="hidden" name="category" value={filters.category} />
           )}

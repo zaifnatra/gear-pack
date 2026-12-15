@@ -232,12 +232,13 @@ describe("Marketplace controls", () => {
       notes: "Private home address",
     };
     render(<ListingForm items={[item]} initialGearId="gear" />);
+    expect(screen.queryByLabelText("Currency")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Description")).toHaveValue("");
     await userEvent.type(
       screen.getByLabelText("Description"),
       "Good condition tent",
     );
-    await userEvent.type(screen.getByLabelText("Price"), "45.10");
+    await userEvent.type(screen.getByLabelText("Price (CAD)"), "45.10");
     await userEvent.type(screen.getByLabelText("Pickup area"), "Toronto");
     await userEvent.click(
       screen.getByRole("button", { name: "Publish listing" }),
@@ -276,7 +277,7 @@ describe("Marketplace controls", () => {
       screen.getByLabelText("Description"),
       "Good condition tent",
     );
-    await userEvent.type(screen.getByLabelText("Price"), "45");
+    await userEvent.type(screen.getByLabelText("Price (CAD)"), "45");
     await userEvent.type(screen.getByLabelText("Pickup area"), "Toronto");
     await userEvent.click(
       screen.getByRole("button", { name: "Publish listing" }),
@@ -300,7 +301,7 @@ describe("Marketplace controls", () => {
     await userEvent.click(screen.getByText('Customize title'));
     await userEvent.clear(screen.getByLabelText('Listing title'));
     await userEvent.type(screen.getByLabelText('Description'), 'Good condition tent');
-    await userEvent.type(screen.getByLabelText('Price'), '45');
+    await userEvent.type(screen.getByLabelText('Price (CAD)'), '45');
     await userEvent.type(screen.getByLabelText('Pickup area'), 'Toronto');
     await userEvent.click(screen.getByRole('button', { name: 'Publish listing' }));
     await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ title: 'Tent', gearId: 'gear' })));

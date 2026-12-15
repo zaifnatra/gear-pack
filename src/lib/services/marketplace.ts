@@ -37,18 +37,18 @@ export const CreateListingSchema = z
     title: z.string().trim().min(1).max(120).optional(),
     description: z.string().trim().min(1).max(3000),
     priceCents: z.number().int().min(0).max(10000000),
-    currency: z.enum(["CAD", "USD"]),
+    currency: z.literal("CAD").default("CAD"),
     pickupArea: z.string().trim().min(1).max(120),
   })
   .strict();
-export type CreateListingInput = z.infer<typeof CreateListingSchema>;
+export type CreateListingInput = z.input<typeof CreateListingSchema>;
 export const BrowseListingsSchema = z
   .object({
     query: z.string().trim().max(120).optional(),
     category: z.string().trim().max(120).optional(),
     minPriceCents: z.number().int().min(0).max(10000000).optional(),
     maxPriceCents: z.number().int().min(0).max(10000000).optional(),
-    currency: z.enum(["CAD", "USD"]).optional(),
+    currency: z.literal("CAD").optional(),
     cursor: z.string().max(300).optional(),
     limit: z.number().int().min(1).max(50).optional(),
   })
@@ -203,7 +203,7 @@ export async function browseListings(input: BrowseListingsInput = {}) {
       where: {
         status: { in: ["ACTIVE", "RESERVED"] },
         gearId: { not: null },
-        ...(d.currency ? { currency: d.currency } : {}),
+        currency: "CAD",
         ...(d.category ? { categoryName: d.category } : {}),
         ...(d.query
           ? {
@@ -249,7 +249,7 @@ export async function getListing(id: string) {
     return {
       success: true as const,
       data:
-        listing && listing.status !== "WITHDRAWN" ? projected(listing) : null,
+        listing && listing.currency === "CAD" && listing.status !== "WITHDRAWN" ? projected(listing) : null,
     };
   } catch {
     return fail("Unable to load listing.");
@@ -317,7 +317,7 @@ export async function reserveListing(userId: string, id: string) {
   try {
     return await prisma.$transaction(async (tx) => {
       const listing = await current(tx, id);
-      if (!listing) return fail("Listing not found.");
+      if (!listing || listing.currency !== "CAD") return fail("Listing not found.");
       if (listing.sellerId === userId)
         return fail("You cannot reserve your own gear.");
       if (await blocked(tx, userId, listing.sellerId))
@@ -367,7 +367,7 @@ async function transition(
   try {
     return await prisma.$transaction(async (tx) => {
       const listing = await current(tx, id);
-      if (!listing) return fail("Listing not found.");
+      if (!listing || (operation === "sold" && listing.currency !== "CAD")) return fail("Listing not found.");
       if (
         operation === "cancel"
           ? listing.reservedById !== userId
@@ -435,7 +435,7 @@ export async function openListingConversation(userId: string, id: string) {
   try {
     return await prisma.$transaction(async (tx) => {
       const listing = await current(tx, id);
-      if (!listing) return fail("Listing not found.");
+      if (!listing || listing.currency !== "CAD") return fail("Listing not found.");
       const buyerId =
         userId === listing.sellerId ? listing.reservedById : userId;
       if (!buyerId) return fail("No buyer has reserved this item yet.");
