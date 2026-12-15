@@ -18,6 +18,6 @@ it('does not recreate a provider account with persisted deletion intent', async 
   signup.mockImplementationOnce(async () => { await prisma.accountDeletionJob.create({ data: { userId: 'native-user', status: 'FAILED' } }); return { error: null, data: { user: { id: 'native-user' }, session: null } } })
   const result = await register(input)
   expect(result.success).toBe(false)
-  expect(result.error).toMatch(/deleted/)
+  expect('error' in result ? result.error : undefined).toMatch(/deleted/)
   expect(await prisma.user.count()).toBe(0)
 })
