@@ -106,7 +106,7 @@ Site photos use `NEXT_PUBLIC_ASSET_BASE_URL` after a verified bucket upload; loc
 
 ## Marketplace
 
-Visitors browse `/marketplace` without signup. Sellers publish a snapshot of an owned closet item; buyers reserve it for 24 hours and arrange pickup in a private conversation. The seller marks it sold after pickup. There is no platform fee or online payment processing.
+The marketplace targets Canadian local pickup with prices in CAD. Visitors browse `/marketplace` without signup. Sellers publish a snapshot of an owned closet item; buyers reserve it for 24 hours and arrange pickup in a private conversation. The seller marks it sold after pickup. There is no platform fee or online payment processing.
 
 ```mermaid
 stateDiagram-v2

@@ -17,6 +17,8 @@ describe('Marketplace routes', () => {
     expect(screen.getByRole('link', { name: /Trail tent/ })).toHaveAttribute('href', '/marketplace/listing');
     expect(screen.getByRole('textbox', { name: 'Search gear' })).toBeInTheDocument();
     expect(screen.queryByText(/create an account/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.getByText('Local pickup in Canada. Prices in CAD.')).toBeInTheDocument();
   });
   it('shows an honest empty state with a way to clear category filters', async () => {
     mocks.browse.mockResolvedValue({ success: true, data: [], nextCursor: null });

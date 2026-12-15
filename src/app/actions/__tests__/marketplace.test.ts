@@ -70,6 +70,7 @@ describe("marketplace security and lifecycle", () => {
       { priceCents: 10000001 },
       { description: " " },
       { currency: "GBP" },
+      { currency: "USD" },
     ]) {
       expect(
         (
@@ -318,6 +319,18 @@ describe("marketplace security and lifecycle", () => {
     await prisma.tripGear.update({ where: { id: loan.id }, data: { returnedAt: new Date() } });
     expect((await service.markSold(seller.id, row.id)).success).toBe(true);
   });
+  it("defaults new listings to CAD and preserves legacy USD prices without displaying them", async () => {
+    const cadInput = { gearId: gear.id, description: "Good tent", priceCents: 12500, pickupArea: "Toronto" };
+    const created = await service.createListing(seller.id, cadInput);
+    expect(created.data?.currency).toBe("CAD");
+    await prisma.marketplaceListing.update({ where: { id: created.data!.id }, data: { currency: "USD" } });
+    expect((await service.browseListings()).data).toEqual([]);
+    expect((await service.getListing(created.data!.id)).data).toBeNull();
+    expect((await service.reserveListing(buyer.id, created.data!.id)).success).toBe(false);
+    expect((await service.openListingConversation(buyer.id, created.data!.id)).success).toBe(false);
+    expect(await prisma.marketplaceListing.findUnique({ where: { id: created.data!.id } })).toMatchObject({ currency: "USD", priceCents: 12500 });
+    expect((await service.withdrawListing(seller.id, created.data!.id)).success).toBe(true);
+  });
   it("filters currency and keyset pagination without duplicates", async () => {
     await listing();
     for (let n = 0; n < 2; n++) {
@@ -328,13 +341,10 @@ describe("marketplace security and lifecycle", () => {
           name: `Tent ${n}`,
         },
       });
-      await service.createListing(seller.id, {
-        ...input(),
-        gearId: next.id,
-        currency: n === 0 ? "USD" : "CAD",
-      });
+      const created = await service.createListing(seller.id, { ...input(), gearId: next.id });
+      if (n === 0) await prisma.marketplaceListing.update({ where: { id: created.data!.id }, data: { currency: "USD" } });
     }
-    const first = await service.browseListings({ currency: "CAD", limit: 1 });
+    const first = await service.browseListings({ limit: 1 });
     expect(first.nextCursor).toBeTruthy();
     const second = await service.browseListings({
       currency: "CAD",

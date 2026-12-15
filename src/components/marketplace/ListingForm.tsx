@@ -24,7 +24,6 @@ export function ListingForm({
   const [title, setTitle] = useState(initialItem?.name || "");
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState("");
-  const [currency, setCurrency] = useState<"CAD" | "USD">("CAD");
   const [pickupArea, setPickupArea] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -56,7 +55,7 @@ export function ListingForm({
         title: listingTitle,
         description: description.trim(),
         priceCents: cents,
-        currency,
+        currency: "CAD",
         pickupArea: pickupArea.trim(),
       });
       if (!result.success || !result.data) {
@@ -136,33 +135,10 @@ export function ListingForm({
             className="field mt-1"
           />
         </label>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="block text-sm font-medium">
-            Price
-            <input
-              required
-              inputMode="decimal"
-              value={price}
-              onChange={(event) => setPrice(event.target.value)}
-              placeholder="45.00"
-              className="field mt-1"
-              aria-describedby="price-help"
-            />
-          </label>
-          <label className="block text-sm font-medium">
-            Currency
-            <select
-              value={currency}
-              onChange={(event) =>
-                setCurrency(event.target.value as "CAD" | "USD")
-              }
-              className="field mt-1"
-            >
-              <option value="CAD">CAD</option>
-              <option value="USD">USD</option>
-            </select>
-          </label>
-        </div>
+        <label className="block text-sm font-medium">
+          Price (CAD)
+          <input required inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="45.00" className="field mt-1" aria-describedby="price-help" />
+        </label>
         <p id="price-help" className="text-xs text-neutral-500">
           Use 0 for free gear.
         </p>
