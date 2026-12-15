@@ -184,6 +184,46 @@ describe("chat controls", () => {
       expect(mocks.create).toHaveBeenCalledWith("owner", ["friend"], ""),
     );
   });
+  it("locks new conversation choices and cancellation while a synchronous create is pending", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mocks.friends.mockResolvedValue({ success: true, data: [{ id: "friend", username: "alex", fullName: "Alex", avatarUrl: null }, { id: "sam", username: "sam", fullName: "Sam", avatarUrl: null }] });
+    render(<ChatInterface currentUserId="owner" />);
+    await userEvent.click(await screen.findByRole("button", { name: "New conversation" }));
+    const alex = await screen.findByRole("button", { name: /Alex$/ });
+    const sam = screen.getByRole("button", { name: /Sam$/ });
+    await userEvent.click(alex); await userEvent.click(sam);
+    const name = screen.getByLabelText("Group name (optional)");
+    await userEvent.type(name, "Weekend crew");
+    const start = screen.getByRole("button", { name: "Start Chat (2)" });
+    act(() => { fireEvent.click(start); fireEvent.click(start); });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.create).toHaveBeenCalledWith("owner", ["friend", "sam"], "Weekend crew");
+    expect(alex).toBeDisabled(); expect(sam).toBeDisabled(); expect(name).toBeDisabled();
+    const cancel = screen.getByRole("button", { name: "Cancel new conversation" });
+    expect(cancel).toBeDisabled();
+    fireEvent.click(cancel);
+    expect(screen.getByLabelText("Group name (optional)")).toHaveValue("Weekend crew");
+    await act(async () => finish({ success: true, data: conversation }));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Group name (optional)")).not.toBeInTheDocument();
+  });
+  it("retains new conversation selections after failure and re-enables a safe retry", async () => {
+    mocks.create.mockResolvedValueOnce({ success: false, error: "Could not create chat." });
+    render(<ChatInterface currentUserId="owner" />);
+    await userEvent.click(await screen.findByRole("button", { name: "New conversation" }));
+    const alex = await screen.findByRole("button", { name: /Alex$/ });
+    await userEvent.click(alex);
+    await userEvent.click(screen.getByRole("button", { name: "Start Chat (1)" }));
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledWith("Could not create chat."));
+    expect(alex).toHaveAttribute("aria-pressed", "true");
+    expect(alex).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Cancel new conversation" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Start Chat (1)" }));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(mocks.create).toHaveBeenLastCalledWith("owner", ["friend"], "");
+  });
   it("keeps drafts separate when switching conversations", async () => {
     mocks.conversations.mockResolvedValue({
       success: true,

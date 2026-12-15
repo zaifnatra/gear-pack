@@ -4,7 +4,7 @@ Release history; the latest reliability verification is recorded first below.
 
 ## Interaction and access recovery — December 15, 2026
 
-Local verification passed **355 database-backed tests and 391 client/unit tests (746 total)**, TypeScript, and ESLint with zero errors and six existing native-image warnings. The production webpack build passed. No schema migration is needed for this release.
+Local verification passed **355 database-backed tests and 393 client/unit tests (748 total)**, TypeScript, and ESLint with zero errors and six existing native-image warnings. The production webpack build passed. No schema migration is needed for this release.
 
 New regressions exercise queued sends after blocking/departure, group friendship races, deleted reply/edit tombstones, canonical native registration, failed OAuth profile sync and chosen-username recovery, trip invitation blocks and privacy, concurrent invitations, and physical return after a block. Client cases cover lost compose drafts on editing/navigation, pending trip dialogs and duplicate submissions, category-fetch retry, demo chat/draft isolation, carrier packing state, selected gear retention when the crew changes, and storage quota failures.
 
