@@ -1,351 +1,627 @@
-import { prisma } from '@/lib/prisma'
-import { checkRateLimit } from '@/lib/rate-limit'
+import { isTripParticipant } from "./trips";
+import { areFriends } from "./social";
+import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@prisma/client";
+import { checkRateLimit } from "@/lib/rate-limit";
+
+async function lockInboxKey(tx: Prisma.TransactionClient, key: string) {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text AS locked`;
+}
+
+const messageInclude = {
+  sender: {
+    select: { id: true, username: true, fullName: true, avatarUrl: true },
+  },
+  replyTo: {
+    select: { id: true, content: true, sender: { select: { username: true } } },
+  },
+  reactions: { include: { user: { select: { id: true, username: true } } } },
+} as const;
 
 // Create a new conversation (DM or Group) or return existing DM
-export async function createConversation(currentUserId: string, participantIds: string[], name?: string) {
-    try {
-        // If it's a DM (only 1 other person), check if one already exists
-        if (participantIds.length === 1 && !name) {
-            const otherUserId = participantIds[0]
-
-            const existingConversations = await prisma.conversation.findMany({
-                where: {
-                    isGroup: false,
-                    participants: {
-                        every: {
-                            userId: { in: [currentUserId, otherUserId] }
-                        }
-                    }
-                },
-                include: {
-                    participants: {
-                        include: {
-                            user: {
-                                select: { id: true, username: true, fullName: true, avatarUrl: true }
-                            }
-                        }
-                    }
-                }
-            })
-
-            // Filter for exact match of 2 participants
-            const exactMatch = existingConversations.find(c => c.participants.length === 2)
-
-            if (exactMatch) {
-                return { success: true, data: exactMatch }
-            }
-        }
-
-        // Create new conversation
-        const isGroup = participantIds.length > 1
-        const conversation = await prisma.conversation.create({
-            data: {
-                isGroup,
-                name: isGroup ? (name || 'Group Chat') : null,
-                participants: {
-                    create: [
-                        { userId: currentUserId },
-                        ...participantIds.map(id => ({ userId: id }))
-                    ]
-                }
+export async function createConversation(
+  currentUserId: string,
+  participantIds: string[],
+  name?: string,
+) {
+  try {
+    participantIds = [...new Set(participantIds)].filter(
+      (id) => id !== currentUserId,
+    );
+    if (!participantIds.length || participantIds.length > 50)
+      return { success: false, error: "Choose between 1 and 50 friends." };
+    if (
+      !(
+        await Promise.all(
+          participantIds.map((id) => areFriends(currentUserId, id)),
+        )
+      ).every(Boolean)
+    )
+      return {
+        success: false,
+        error: "You can only start conversations with friends.",
+      };
+    if (name && name.trim().length > 100)
+      return {
+        success: false,
+        error: "Group names must be 100 characters or fewer.",
+      };
+    name = name?.trim() || undefined;
+    const include = {
+      participants: {
+        include: {
+          user: {
+            select: {
+              id: true,
+              username: true,
+              fullName: true,
+              avatarUrl: true,
             },
-            include: {
+          },
+        },
+      },
+    };
+    if (participantIds.length === 1) {
+      const dmKey = JSON.stringify([currentUserId, participantIds[0]].sort());
+      const conversation = await prisma.$transaction(async (tx) => {
+        await lockInboxKey(tx, `dm:${dmKey}`);
+        // Adopt an existing conversation from before canonical DM keys were introduced.
+        const legacy = await tx.conversation.findFirst({
+          where: {
+            isGroup: false,
+            dmKey: null,
+            tripId: null,
+            marketplaceListingId: null,
+            AND: [
+              { participants: { some: { userId: currentUserId } } },
+              { participants: { some: { userId: participantIds[0] } } },
+              {
                 participants: {
-                    include: {
-                        user: {
-                            select: { id: true, username: true, fullName: true, avatarUrl: true }
-                        }
-                    }
-                }
-            }
-        })
-
-        return { success: true, data: conversation }
-
-    } catch (error) {
-        console.error('Failed to create conversation:', error)
-        return { success: false, error: 'Failed to create conversation' }
+                  every: { userId: { in: [currentUserId, participantIds[0]] } },
+                },
+              },
+            ],
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        });
+        if (legacy) {
+          await tx.conversation.updateMany({
+            where: { id: legacy.id, dmKey: null },
+            data: { dmKey },
+          });
+        }
+        const conversation = await tx.conversation.upsert({
+          where: { dmKey },
+          create: {
+            dmKey,
+            isGroup: false,
+            participants: {
+              create: [currentUserId, participantIds[0]].map((userId) => ({
+                userId,
+              })),
+            },
+          },
+          update: {},
+          include,
+        });
+        await tx.conversationParticipant.updateMany({
+          where: { conversationId: conversation.id, userId: currentUserId },
+          data: { isArchived: false },
+        });
+        return conversation;
+      });
+      return { success: true, data: conversation };
     }
+
+    // Create new conversation
+    const isGroup = participantIds.length > 1;
+    const conversation = await prisma.conversation.create({
+      data: {
+        isGroup,
+        name: isGroup ? name || "Group Chat" : null,
+        participants: {
+          create: [
+            { userId: currentUserId },
+            ...participantIds.map((id) => ({ userId: id })),
+          ],
+        },
+      },
+      include: {
+        participants: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                username: true,
+                fullName: true,
+                avatarUrl: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    return { success: true, data: conversation };
+  } catch (error) {
+    console.error("Failed to create conversation:", error);
+    return { success: false, error: "Failed to create conversation" };
+  }
 }
 
 // Send a message (with optional reply)
-export async function sendMessage(conversationId: string, senderId: string, content: string, replyToId?: string) {
-    try {
-        const { allowed } = checkRateLimit(`msg:${senderId}`, 60, 60 * 60 * 1000)
-        if (!allowed) {
-            return { success: false, error: 'You are sending messages too quickly. Please slow down.' }
-        }
-
-        const message = await prisma.message.create({
-            data: {
-                conversationId,
-                senderId,
-                content,
-                replyToId
-            },
-            include: {
-                replyTo: {
-                    select: {
-                        id: true,
-                        content: true,
-                        sender: { select: { username: true } }
-                    }
-                }
-            }
-        })
-
-        // Update conversation timestamp
-        await prisma.conversation.update({
-            where: { id: conversationId },
-            data: { updatedAt: new Date() }
-        })
-
-        // Update sender's lastReadAt so they don't see their own message as unread
-        await prisma.conversationParticipant.update({
-            where: {
-                userId_conversationId: {
-                    userId: senderId,
-                    conversationId
-                }
-            },
-            data: {
-                lastReadAt: new Date(),
-                isArchived: false // Also unarchive if it was archived
-            }
-        })
-
-        return { success: true, data: message }
-    } catch (error) {
-        console.error('Failed to send message:', error)
-        return { success: false, error: 'Failed to send message' }
+export async function sendMessage(
+  conversationId: string,
+  senderId: string,
+  content: string,
+  replyToId?: string,
+  clientMessageId?: string,
+) {
+  try {
+    if (
+      clientMessageId &&
+      (clientMessageId.length > 100 ||
+        !/^[a-zA-Z0-9_-]+$/.test(clientMessageId))
+    )
+      return { success: false, error: "Invalid message identifier." };
+    content = content.trim();
+    if (!content || content.length > 5000)
+      return {
+        success: false,
+        error: "Messages must contain between 1 and 5,000 characters.",
+      };
+    if (!(await isConversationParticipant(conversationId, senderId)))
+      return { success: false, error: "Unauthorized" };
+    if (
+      replyToId &&
+      !(await prisma.message.findFirst({
+        where: { id: replyToId, conversationId, deletedAt: null },
+        select: { id: true },
+      }))
+    )
+      return {
+        success: false,
+        error: "The message you are replying to is unavailable.",
+      };
+    if (clientMessageId) {
+      const existing = await prisma.message.findUnique({
+        where: { senderId_clientMessageId: { senderId, clientMessageId } },
+        include: messageInclude,
+      });
+      if (existing)
+        return existing.conversationId === conversationId &&
+          existing.content === content &&
+          existing.replyToId === (replyToId || null)
+          ? { success: true, data: existing }
+          : { success: false, error: "Message identifier already used." };
     }
+    const { allowed } = checkRateLimit(`msg:${senderId}`, 60, 60 * 1000);
+    if (!allowed)
+      return {
+        success: false,
+        error: "You are sending messages too quickly. Please slow down.",
+      };
+    const message = await prisma.$transaction(async (tx) => {
+      // Serialize deliveries per conversation; retries are checked inside this lock.
+      await lockInboxKey(tx, `messages:${conversationId}`);
+      const existing = clientMessageId
+        ? await tx.message.findUnique({
+            where: { senderId_clientMessageId: { senderId, clientMessageId } },
+            include: messageInclude,
+          })
+        : null;
+      if (existing) {
+        if (
+          existing.conversationId !== conversationId ||
+          existing.content !== content ||
+          existing.replyToId !== (replyToId || null)
+        )
+          throw new Error("Message identifier already used");
+        return existing;
+      }
+      const createdAt = new Date();
+      const created = await tx.message.create({
+        data: {
+          conversationId,
+          senderId,
+          content,
+          replyToId,
+          clientMessageId,
+          createdAt,
+          updatedAt: createdAt,
+        },
+        include: messageInclude,
+      });
+      await tx.conversation.update({
+        where: { id: conversationId },
+        data: { updatedAt: created.createdAt },
+      });
+      await tx.conversationParticipant.updateMany({
+        where: { conversationId },
+        data: { isArchived: false },
+      });
+      await tx.conversationParticipant.updateMany({
+        where: {
+          userId: senderId,
+          conversationId,
+          lastReadSequence: { lt: created.sequence },
+        },
+        data: {
+          lastReadAt: created.createdAt,
+          lastReadSequence: created.sequence,
+        },
+      });
+      return created;
+    });
+
+    return { success: true, data: message };
+  } catch (error) {
+    console.error("Failed to send message:", error);
+    return { success: false, error: "Failed to send message" };
+  }
 }
 
 // Archive a conversation for a specific user
-export async function archiveConversation(conversationId: string, userId: string) {
-    try {
-        await prisma.conversationParticipant.update({
-            where: {
-                userId_conversationId: {
-                    userId,
-                    conversationId
-                }
-            },
-            data: { isArchived: true }
-        })
-        return { success: true }
-    } catch {
-        return { success: false, error: 'Failed to archive' }
-    }
+export async function archiveConversation(
+  conversationId: string,
+  userId: string,
+) {
+  try {
+    await prisma.conversationParticipant.update({
+      where: {
+        userId_conversationId: {
+          userId,
+          conversationId,
+        },
+      },
+      data: { isArchived: true },
+    });
+    return { success: true };
+  } catch {
+    return { success: false, error: "Failed to archive" };
+  }
 }
 
 export async function getConversations(userId: string) {
-    try {
-        const conversations = await prisma.conversation.findMany({
-            where: {
-                participants: {
-                    some: {
-                        userId: userId,
-                        isArchived: false
-                    }
-                }
+  try {
+    const conversations = await prisma.conversation.findMany({
+      where: {
+        participants: { some: { userId, isArchived: false } },
+        OR: [
+          { tripId: null },
+          { trip: { participants: { some: { userId, status: "ACCEPTED" } } } },
+        ],
+        NOT: {
+          isGroup: false,
+          participants: {
+            some: {
+              user: {
+                OR: [
+                  {
+                    sentRequests: {
+                      some: { friendId: userId, status: "BLOCKED" },
+                    },
+                  },
+                  { receivedRequests: { some: { userId, status: "BLOCKED" } } },
+                ],
+              },
             },
-            include: {
-                participants: {
-                    include: {
-                        user: {
-                            select: { id: true, username: true, fullName: true, avatarUrl: true }
-                        }
-                    }
-                },
-                messages: {
-                    take: 1,
-                    orderBy: { createdAt: 'desc' }
-                }
+          },
+        },
+      },
+      include: {
+        participants: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                username: true,
+                fullName: true,
+                avatarUrl: true,
+              },
             },
-            orderBy: {
-                updatedAt: 'desc'
-            }
-        })
-        return { success: true, data: conversations }
-    } catch (error) {
-        console.error('Failed to get conversations:', error)
-        return { success: false, error: 'Failed to fetch conversations' }
-    }
+          },
+        },
+        messages: {
+          take: 1,
+          where: { deletedAt: null },
+          orderBy: { sequence: "desc" },
+        },
+      },
+      orderBy: {
+        updatedAt: "desc",
+      },
+    });
+    return { success: true, data: conversations };
+  } catch (error) {
+    console.error("Failed to get conversations:", error);
+    return { success: false, error: "Failed to fetch conversations" };
+  }
 }
 
-export async function editMessage(messageId: string, userId: string, newContent: string) {
-    try {
-        const message = await prisma.message.findUnique({ where: { id: messageId } })
-        if (!message || message.senderId !== userId) return { success: false, error: 'Unauthorized' }
+export async function editMessage(
+  messageId: string,
+  userId: string,
+  newContent: string,
+) {
+  try {
+    newContent = newContent.trim();
+    if (!newContent || newContent.length > 5000)
+      return {
+        success: false,
+        error: "Messages must contain between 1 and 5,000 characters.",
+      };
+    const message = await prisma.message.findUnique({
+      where: { id: messageId },
+    });
+    if (
+      !message ||
+      message.deletedAt ||
+      message.senderId !== userId ||
+      !(await isConversationParticipant(message.conversationId, userId))
+    )
+      return { success: false, error: "Unauthorized" };
 
-        const updated = await prisma.message.update({
-            where: { id: messageId },
-            data: { content: newContent },
-        })
+    const updated = await prisma.message.update({
+      where: { id: messageId },
+      data: { content: newContent },
+    });
 
-        return { success: true, data: updated }
-    } catch {
-        return { success: false, error: 'Failed to edit' }
-    }
+    return { success: true, data: updated };
+  } catch {
+    return { success: false, error: "Failed to edit" };
+  }
 }
 
 export async function deleteMessage(messageId: string, userId: string) {
-    try {
-        const message = await prisma.message.findUnique({ where: { id: messageId } })
-        if (!message || message.senderId !== userId) return { success: false, error: 'Unauthorized' }
+  try {
+    const message = await prisma.message.findUnique({
+      where: { id: messageId },
+    });
+    if (
+      !message ||
+      message.deletedAt ||
+      message.senderId !== userId ||
+      !(await isConversationParticipant(message.conversationId, userId))
+    )
+      return { success: false, error: "Unauthorized" };
 
-        // Soft delete
-        await prisma.message.update({
-            where: { id: messageId },
-            data: {
-                deletedAt: new Date(),
-                content: 'This message was deleted'
-            }
-        })
+    // Soft delete
+    await prisma.message.update({
+      where: { id: messageId },
+      data: {
+        deletedAt: new Date(),
+        content: "This message was deleted",
+      },
+    });
 
-        return { success: true }
-    } catch {
-        return { success: false, error: 'Failed to delete' }
-    }
+    return { success: true };
+  } catch {
+    return { success: false, error: "Failed to delete" };
+  }
 }
 
-export async function reactToMessage(messageId: string, userId: string, emoji: string) {
-    try {
-        // Toggle logic: if exists, remove it. If not, add it.
-        const existing = await prisma.reaction.findUnique({
-            where: { userId_messageId_emoji: { userId, messageId, emoji } }
-        })
+export async function reactToMessage(
+  messageId: string,
+  userId: string,
+  emoji: string,
+) {
+  try {
+    if (!(await canAccessMessage(messageId, userId)))
+      return { success: false, error: "Unauthorized" };
+    if (!emoji.trim() || emoji.length > 32)
+      return { success: false, error: "Invalid reaction" };
+    if (
+      !(await prisma.message.findFirst({
+        where: { id: messageId, deletedAt: null },
+        select: { id: true },
+      }))
+    )
+      return { success: false, error: "Message unavailable" };
+    // Toggle logic: if exists, remove it. If not, add it.
+    const existing = await prisma.reaction.findUnique({
+      where: { userId_messageId_emoji: { userId, messageId, emoji } },
+    });
 
-        if (existing) {
-            await prisma.reaction.delete({ where: { id: existing.id } })
-        } else {
-            await prisma.reaction.create({
-                data: { userId, messageId, emoji }
-            })
-        }
-
-        return { success: true }
-    } catch {
-        return { success: false, error: 'Failed to react' }
+    if (existing) {
+      await prisma.reaction.delete({ where: { id: existing.id } });
+    } else {
+      await prisma.reaction.create({
+        data: { userId, messageId, emoji },
+      });
     }
+
+    return { success: true };
+  } catch {
+    return { success: false, error: "Failed to react" };
+  }
 }
 
-export async function getMessages(conversationId: string, cursor?: string, limit = 30) {
-    try {
-        const messages = await prisma.message.findMany({
-            where: { conversationId },
-            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-            take: limit,
-            orderBy: { createdAt: 'desc' },
-            include: {
-                sender: {
-                    select: { id: true, username: true, fullName: true, avatarUrl: true }
-                },
-                replyTo: {
-                    select: {
-                        id: true,
-                        content: true,
-                        sender: { select: { username: true } }
-                    }
-                },
-                reactions: {
-                    include: {
-                        user: { select: { id: true, username: true } }
-                    }
-                }
-            },
-        })
+export async function getMessages(
+  conversationId: string,
+  cursor?: string,
+  limit = 30,
+) {
+  try {
+    limit = Math.min(
+      100,
+      Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 30),
+    );
+    if (
+      cursor &&
+      !(await prisma.message.findFirst({
+        where: { id: cursor, conversationId },
+        select: { id: true },
+      }))
+    )
+      return {
+        success: false,
+        data: [],
+        nextCursor: null,
+        error: "Invalid message cursor",
+      };
+    const messages = await prisma.message.findMany({
+      where: { conversationId },
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: limit + 1,
+      orderBy: { sequence: "desc" },
+      include: {
+        sender: {
+          select: { id: true, username: true, fullName: true, avatarUrl: true },
+        },
+        replyTo: {
+          select: {
+            id: true,
+            content: true,
+            sender: { select: { username: true } },
+          },
+        },
+        reactions: {
+          include: {
+            user: { select: { id: true, username: true } },
+          },
+        },
+      },
+    });
 
-        const nextCursor = messages.length === limit ? messages[messages.length - 1].id : null
+    const hasMore = messages.length > limit;
+    const page = messages.slice(0, limit);
+    const nextCursor = hasMore ? page[page.length - 1].id : null;
 
-        return {
-            success: true,
-            data: messages.reverse(),
-            nextCursor,
-        }
-    } catch (error) {
-        console.error('Failed to fetch messages:', error)
-        return { success: false, data: [], nextCursor: null, error: 'Failed to fetch messages' }
-    }
+    return {
+      success: true,
+      data: page.reverse(),
+      nextCursor,
+    };
+  } catch (error) {
+    console.error("Failed to fetch messages:", error);
+    return {
+      success: false,
+      data: [],
+      nextCursor: null,
+      error: "Failed to fetch messages",
+    };
+  }
 }
 
-export async function markAsRead(conversationId: string, userId: string) {
-    try {
-        // Find participant record
-        await prisma.conversationParticipant.update({
-            where: {
-                userId_conversationId: {
-                    userId,
-                    conversationId
-                }
-            },
-            data: {
-                lastReadAt: new Date()
-            }
+export async function markAsRead(
+  conversationId: string,
+  userId: string,
+  throughMessageId?: string,
+) {
+  try {
+    if (!(await isConversationParticipant(conversationId, userId)))
+      return { success: false, error: "Unauthorized" };
+    const latest = throughMessageId
+      ? await prisma.message.findFirst({
+          where: { id: throughMessageId, conversationId },
+          select: { createdAt: true, sequence: true },
         })
-        return { success: true }
-    } catch {
-        return { success: false }
-    }
+      : await prisma.message.findFirst({
+          where: { conversationId },
+          orderBy: { sequence: "desc" },
+          select: { createdAt: true, sequence: true },
+        });
+    if (throughMessageId && !latest)
+      return { success: false, error: "Invalid read marker" };
+    if (latest)
+      await prisma.conversationParticipant.updateMany({
+        where: {
+          userId,
+          conversationId,
+          lastReadSequence: { lt: latest.sequence },
+        },
+        data: {
+          lastReadAt: latest.createdAt,
+          lastReadSequence: latest.sequence,
+        },
+      });
+    return { success: true };
+  } catch {
+    return { success: false, error: "Could not mark conversation read." };
+  }
 }
 
 export async function getUnreadMessageCount(userId: string) {
-    try {
-        const participated = await prisma.conversationParticipant.findMany({
-            where: { userId },
-            include: { conversation: true }
-        })
-
-        const count = participated.filter(p => {
-            return new Date(p.conversation.updatedAt) > new Date(p.lastReadAt)
-        }).length
-
-        return { success: true, count }
-    } catch (error) {
-        console.error('Failed to get unread message count:', error)
-        return { success: false, count: 0 }
-    }
+  try {
+    // One indexed query instead of one count per conversation.
+    const rows = await prisma.$queryRaw<{ count: bigint }[]>`
+      SELECT COUNT(*) AS count FROM "ConversationParticipant" cp
+      JOIN "Conversation" c ON c.id = cp."conversationId"
+      WHERE cp."userId" = ${userId} AND NOT cp."isArchived"
+      AND (c."tripId" IS NULL OR EXISTS (SELECT 1 FROM "Participant" p WHERE p."tripId" = c."tripId" AND p."userId" = ${userId} AND p.status = 'ACCEPTED'))
+      AND (c."isGroup" OR NOT EXISTS (
+        SELECT 1 FROM "ConversationParticipant" other JOIN "Friendship" f
+        ON (f."userId" = ${userId} AND f."friendId" = other."userId") OR (f."friendId" = ${userId} AND f."userId" = other."userId")
+        WHERE other."conversationId" = c.id AND f.status = 'BLOCKED'
+      ))
+      AND EXISTS (SELECT 1 FROM "Message" m WHERE m."conversationId" = c.id AND m."senderId" <> ${userId} AND m."deletedAt" IS NULL AND m."sequence" > cp."lastReadSequence")
+    `;
+    return { success: true, count: Number(rows[0].count) };
+  } catch (error) {
+    console.error("Failed to get unread message count:", error);
+    return { success: false, count: 0 };
+  }
 }
 
-export async function getOrCreateTripConversation(tripId: string, currentUserId: string) {
-    try {
-        // 1. Check if conversation already linked
-        const trip = await prisma.trip.findUnique({
-            where: { id: tripId },
-            include: {
-                conversation: true,
-                participants: { select: { userId: true } }
-            }
-        })
+export async function getOrCreateTripConversation(
+  tripId: string,
+  currentUserId: string,
+) {
+  try {
+    if (!(await isTripParticipant(tripId, currentUserId)))
+      return {
+        success: false,
+        error: "Join this trip before opening its chat.",
+      };
+    // 1. Check if conversation already linked
+    const trip = await prisma.trip.findUnique({
+      where: { id: tripId },
+      include: {
+        conversation: true,
+        participants: {
+          where: { status: "ACCEPTED" },
+          select: { userId: true },
+        },
+      },
+    });
 
-        if (!trip) return { success: false, error: 'Trip not found' }
+    if (!trip) return { success: false, error: "Trip not found" };
 
-        if (trip.conversation) {
-            return { success: true, conversationId: trip.conversation.id }
-        }
-
-        // 2. Create new conversation
-        const allUserIds = new Set(trip.participants.map((p: { userId: string }) => p.userId))
-        allUserIds.add(currentUserId) // Ensure current user is in
-
-        const conversation = await prisma.conversation.create({
-            data: {
-                isGroup: true,
-                name: `Trip: ${trip.name}`,
-                tripId: trip.id,
-                participants: {
-                    create: Array.from(allUserIds).map(userId => ({ userId }))
-                }
-            }
-        })
-
-        return { success: true, conversationId: conversation.id }
-
-    } catch (error) {
-        console.error('Failed to get/create trip chat:', error)
-        return { success: false, error: 'Failed to open trip chat.' }
-    }
+    const allUserIds = [
+      ...new Set([...trip.participants.map((p) => p.userId), currentUserId]),
+    ];
+    const conversation = await prisma.$transaction(async (tx) => {
+      await lockInboxKey(tx, `trip-chat:${tripId}`);
+      return tx.conversation.upsert({
+        where: { tripId },
+        create: {
+          isGroup: true,
+          name: `Trip: ${trip.name}`,
+          tripId,
+          participants: { create: allUserIds.map((userId) => ({ userId })) },
+        },
+        update: {
+          name: `Trip: ${trip.name}`,
+          participants: {
+            deleteMany: { userId: { notIn: allUserIds } },
+            createMany: {
+              data: allUserIds.map((userId) => ({ userId })),
+              skipDuplicates: true,
+            },
+          },
+        },
+      });
+    });
+    await prisma.conversationParticipant.updateMany({
+      where: { conversationId: conversation.id, userId: currentUserId },
+      data: { isArchived: false },
+    });
+    return { success: true, conversationId: conversation.id };
+  } catch (error) {
+    console.error("Failed to get/create trip chat:", error);
+    return { success: false, error: "Failed to open trip chat." };
+  }
 }
 
 /**
@@ -353,26 +629,76 @@ export async function getOrCreateTripConversation(tripId: string, currentUserId:
  * participants of its conversation.
  */
 export async function canAccessMessage(messageId: string, userId: string) {
-    const message = await prisma.message.findUnique({
-        where: { id: messageId },
-        select: { conversationId: true }
-    })
+  const message = await prisma.message.findUnique({
+    where: { id: messageId },
+    select: { conversationId: true },
+  });
 
-    if (!message) return false
-    return isConversationParticipant(message.conversationId, userId)
+  if (!message) return false;
+  return isConversationParticipant(message.conversationId, userId);
 }
 
 /**
  * Membership guard used by the API layer: only participants may read or
  * write a conversation.
  */
-export async function isConversationParticipant(conversationId: string, userId: string) {
-    const participant = await prisma.conversationParticipant.findUnique({
-        where: {
-            userId_conversationId: { userId, conversationId }
+export async function isConversationParticipant(
+  conversationId: string,
+  userId: string,
+) {
+  const participant = await prisma.conversationParticipant.findUnique({
+    where: {
+      userId_conversationId: { userId, conversationId },
+    },
+    select: {
+      userId: true,
+      conversation: {
+        select: {
+          tripId: true,
+          isGroup: true,
+          participants: { select: { userId: true } },
         },
-        select: { userId: true }
-    })
+      },
+    },
+  });
 
-    return !!participant
+  if (!participant) return false;
+  if (!participant.conversation.isGroup) {
+    const otherIds = participant.conversation.participants
+      .map((p) => p.userId)
+      .filter((id) => id !== userId);
+    if (
+      await prisma.friendship.findFirst({
+        where: {
+          status: "BLOCKED",
+          OR: [
+            { userId, friendId: { in: otherIds } },
+            { friendId: userId, userId: { in: otherIds } },
+          ],
+        },
+        select: { id: true },
+      })
+    )
+      return false;
+  }
+  return (
+    !participant.conversation.tripId ||
+    (await isTripParticipant(participant.conversation.tripId, userId))
+  );
+}
+
+export async function getMessage(messageId: string, userId: string) {
+  try {
+    if (!(await canAccessMessage(messageId, userId)))
+      return { success: false, error: "Unauthorized" };
+    const data = await prisma.message.findUnique({
+      where: { id: messageId },
+      include: messageInclude,
+    });
+    return data
+      ? { success: true, data }
+      : { success: false, error: "Message unavailable" };
+  } catch {
+    return { success: false, error: "Could not load message." };
+  }
 }

@@ -1,53 +1,92 @@
-import { getCategoryDefaultImage } from '@/lib/constants/category-images'
-import Link from 'next/link'
+import Image from "next/image";
+import { canOptimizeImage } from "@/lib/images";
+import { getCategoryDefaultImage } from "@/lib/constants/category-images";
+import type { ClosetItem } from "@/lib/gear";
 
-interface GearItem {
-    id: string
-    name: string
-    brand: string | null
-    weightGrams: number
-    imageUrl: string | null
-    condition: string
-    category: { id: string; name: string } | null
-}
+export function GearCard({
+  item,
+  onEdit,
+  onSell,
+  showWeight = true,
+  readOnly = false,
+}: {
+  item: ClosetItem;
+  onEdit?: (item: ClosetItem) => void;
+  onSell?: (item: ClosetItem) => void;
+  showWeight?: boolean;
+  readOnly?: boolean;
+}) {
+  const displayImage =
+    item.imageUrl || getCategoryDefaultImage(item.category?.name);
 
-// ... existing code ...
+  return (
+    <article className="group relative overflow-hidden rounded-xl border border-neutral-200 bg-white transition-shadow hover:shadow-md dark:border-neutral-800 dark:bg-neutral-900">
+      <button
+        type="button"
+        disabled={readOnly || !onEdit}
+        aria-label={!readOnly && onEdit ? `Edit ${item.name}` : item.name}
+        onClick={() => !readOnly && onEdit?.(item)}
+        className="block w-full text-left disabled:cursor-default"
+      >
+        <div className="aspect-square w-full overflow-hidden bg-neutral-100 dark:bg-neutral-800">
+          <Image
+            width={512}
+            height={512}
+            unoptimized={!canOptimizeImage(displayImage)}
+            src={displayImage}
+            alt={item.name}
+            loading="lazy"
+            className="h-full w-full object-cover transition-transform group-hover:scale-105"
+          />
 
-export function GearCard({ item, onEdit, showWeight = true, readOnly = false }: { item: GearItem; onEdit?: (item: GearItem) => void; showWeight?: boolean; readOnly?: boolean }) {
-    const displayImage = item.imageUrl || getCategoryDefaultImage(item.category?.name)
-
-    return (
-        <div
-            onClick={() => !readOnly && onEdit?.(item)}
-            className={`group relative block overflow-hidden rounded-xl border border-neutral-200 bg-white transition-shadow hover:shadow-md dark:border-neutral-800 dark:bg-neutral-900 ${readOnly ? '' : 'cursor-pointer'}`}
-        >
-            <div className="aspect-square w-full overflow-hidden bg-neutral-100 dark:bg-neutral-800">
-                <img src={displayImage} alt={item.name} className="h-full w-full object-cover transition-transform group-hover:scale-105" />
-
-                {showWeight && (
-                    <div className="absolute top-2 right-2 flex gap-1">
-                        <div className="flex h-6 items-center justify-center rounded-full bg-black/60 px-2 text-[10px] font-medium text-white backdrop-blur-sm">
-                            {item.weightGrams}g
-                        </div>
-                    </div>
-                )}
+          {showWeight && (
+            <div className="absolute top-2 right-2 flex gap-1">
+              <div className="flex h-6 items-center justify-center rounded-full bg-black/60 px-2 text-[10px] font-medium text-white backdrop-blur-sm">
+                {item.weightGrams === null
+                  ? "Weight not set"
+                  : `${item.weightGrams}g`}
+              </div>
             </div>
-
-            <div className="p-3">
-                <h3 className="truncate font-medium text-neutral-900 dark:text-neutral-100">{item.name}</h3>
-                <p className="truncate text-xs text-neutral-500">{item.brand || 'Unknown Brand'}</p>
-
-                <div className="mt-2 flex items-center justify-between">
-                    <span className="inline-flex rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
-                        {item.category?.name || 'Uncategorized'}
-                    </span>
-                    <span className={`text-[10px] uppercase font-semibold ${item.condition === 'NEW' ? 'text-green-600' :
-                        item.condition === 'POOR' ? 'text-red-500' : 'text-neutral-500'
-                        }`}>
-                        {item.condition}
-                    </span>
-                </div>
-            </div>
+          )}
         </div>
-    )
+
+        <div className="p-3">
+          <h3 className="truncate font-medium text-neutral-900 dark:text-neutral-100">
+            {item.name}
+          </h3>
+          <p className="truncate text-xs text-neutral-500">
+            {item.brand || "Unknown Brand"}
+          </p>
+
+          <div className="mt-2 flex items-center justify-between">
+            <span className="inline-flex rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+              {item.category?.name || "Uncategorized"}
+            </span>
+            <span
+              className={`text-[10px] uppercase font-semibold ${
+                item.condition === "NEW"
+                  ? "text-green-600"
+                  : item.condition === "POOR"
+                    ? "text-red-500"
+                    : "text-neutral-500"
+              }`}
+            >
+              {item.condition}
+            </span>
+          </div>
+        </div>
+      </button>
+      {!readOnly && onSell && (
+        <div className="border-t border-neutral-100 px-3 py-2 dark:border-neutral-800">
+          <button
+            type="button"
+            onClick={() => onSell(item)}
+            className="min-h-9 text-xs font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+          >
+            Sell this item
+          </button>
+        </div>
+      )}
+    </article>
+  );
 }

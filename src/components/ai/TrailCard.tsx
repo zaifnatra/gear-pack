@@ -1,6 +1,5 @@
 'use client'
 
-import { useState } from 'react'
 
 export interface TrailOption {
     id: string
@@ -20,20 +19,10 @@ interface TrailCardProps {
 }
 
 export function TrailCard({ trail, onSelect }: TrailCardProps) {
-    const [isHovered, setIsHovered] = useState(false)
-
-    const difficultyColor = {
-        EASY: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400',
-        MODERATE: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400',
-        HARD: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400',
-        EXTREME: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400'
-    }
 
     return (
         <div
             className="group relative flex w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm transition-all hover:shadow-md dark:border-neutral-800 dark:bg-neutral-900"
-            onMouseEnter={() => setIsHovered(true)}
-            onMouseLeave={() => setIsHovered(false)}
         >
             {/* Minimal Header / Gradient Fallback if no image */}
             <div className={`h-24 w-full bg-gradient-to-r ${trail.difficulty === 'EASY' ? 'from-emerald-500 to-teal-500' :
@@ -72,7 +61,7 @@ export function TrailCard({ trail, onSelect }: TrailCardProps) {
                     </div>
                     <div className="rounded-lg bg-neutral-50 p-2.5 dark:bg-neutral-800/50">
                         <div className="text-xs font-medium text-neutral-500 uppercase">Elevation</div>
-                        <div className="font-semibold text-neutral-900 dark:text-neutral-100">{trail.elevationGain} m ↗</div>
+                        <div className="font-semibold text-neutral-900 dark:text-neutral-100">{trail.elevationGain} m</div>
                     </div>
                 </div>
 

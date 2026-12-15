@@ -1,0 +1,309 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ListingControls } from "../ListingControls";
+import { ListingForm, parseListingPrice } from "../ListingForm";
+import type { PublicListing } from "@/lib/services/marketplace";
+const mocks = vi.hoisted(() => ({
+  reserve: vi.fn(),
+  cancel: vi.fn(),
+  sold: vi.fn(),
+  withdraw: vi.fn(),
+  chat: vi.fn(),
+  create: vi.fn(),
+  push: vi.fn(),
+  refresh: vi.fn(),
+}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }),
+}));
+vi.mock("@/app/actions/marketplace", () => ({
+  reserveListing: mocks.reserve,
+  cancelReservation: mocks.cancel,
+  markSold: mocks.sold,
+  withdrawListing: mocks.withdraw,
+  openListingConversation: mocks.chat,
+  createListing: mocks.create,
+}));
+const listing: PublicListing = {
+  id: "listing",
+  title: "Trail tent",
+  description: "Good condition tent",
+  priceCents: 4500,
+  currency: "CAD",
+  pickupArea: "Toronto",
+  imageUrl: null,
+  brand: null,
+  weightGrams: null,
+  categoryName: "Shelter",
+  condition: "GOOD",
+  status: "ACTIVE",
+  seller: { id: "seller", username: "seller", fullName: null, avatarUrl: null },
+  reservedUntil: null,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+describe("Marketplace controls", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.reserve.mockResolvedValue({
+      success: false,
+      error: "Already reserved",
+    });
+    mocks.chat.mockResolvedValue({ success: true, conversationId: "chat" });
+  });
+  it("lets guests see the item and sign in only to reserve", () => {
+    render(<ListingControls listing={listing} viewerId={null} />);
+    expect(
+      screen.getByRole("link", { name: "Sign in to reserve" }),
+    ).toHaveAttribute("href", "/login?next=%2Fmarketplace%2Flisting");
+    expect(
+      screen.queryByRole("button", { name: /Withdraw/ }),
+    ).not.toBeInTheDocument();
+  });
+  it("keeps reserve available and reports backend failure", async () => {
+    render(<ListingControls listing={listing} viewerId="buyer" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reserve for 24 hours" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Already reserved",
+    );
+    expect(
+      screen.getByRole("button", { name: "Reserve for 24 hours" }),
+    ).toBeEnabled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Message seller" }),
+    ).not.toBeInTheDocument();
+  });
+  it("reveals a private conversation after a successful reservation", async () => {
+    mocks.reserve.mockResolvedValue({
+      success: true,
+      data: {
+        listing: { ...listing, status: "RESERVED" },
+        conversationId: "chat",
+      },
+    });
+    render(<ListingControls listing={listing} viewerId="buyer" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reserve for 24 hours" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Message seller" }),
+    );
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith("/dashboard/messages?id=chat"),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Reserve for 24 hours" }),
+    ).not.toBeInTheDocument();
+  });
+  it("does not expose another buyer’s reservation controls", () => {
+    render(
+      <ListingControls
+        listing={{ ...listing, status: "RESERVED" }}
+        viewerId="outsider"
+      />,
+    );
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText(/Someone has reserved/)).toBeInTheDocument();
+  });
+  it("requires seller confirmation before withdrawing and preserves listing on failure", async () => {
+    mocks.withdraw.mockResolvedValue({ success: false, error: "Try again" });
+    render(<ListingControls listing={listing} viewerId="seller" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Withdraw listing" }),
+    );
+    expect(mocks.withdraw).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Confirm withdrawal" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    expect(
+      screen.getByRole("button", { name: "Confirm withdrawal" }),
+    ).toBeEnabled();
+  });
+  it("releases the buyer reservation only after successful cancellation", async () => {
+    mocks.cancel
+      .mockResolvedValueOnce({ success: false, error: "Try later" })
+      .mockResolvedValueOnce({ success: true });
+    render(
+      <ListingControls
+        listing={{ ...listing, status: "RESERVED" }}
+        viewerId="buyer"
+        reservation={{ conversationId: "chat", reservedUntil: new Date() }}
+      />,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Cancel reservation" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try later");
+    expect(
+      screen.getByRole("button", { name: "Message seller" }),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Cancel reservation" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Reserve for 24 hours" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Message seller" }),
+    ).not.toBeInTheDocument();
+  });
+  it("marks sold only after the reserved item handoff is confirmed", async () => {
+    mocks.sold.mockResolvedValue({ success: true });
+    render(
+      <ListingControls
+        listing={{ ...listing, status: "RESERVED" }}
+        viewerId="seller"
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Mark as sold" }));
+    expect(mocks.sold).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm sold" }));
+    await waitFor(() => expect(mocks.sold).toHaveBeenCalledWith("listing"));
+    expect(
+      screen.queryByRole("button", { name: "Mark as sold" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("This item is sold and cannot be reserved."),
+    ).toBeInTheDocument();
+  });
+  it("returns to owned listings after withdrawal", async () => {
+    mocks.withdraw.mockResolvedValue({ success: true });
+    render(<ListingControls listing={listing} viewerId="seller" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Withdraw listing" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Confirm withdrawal" }),
+    );
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith("/dashboard/marketplace"),
+    );
+  });
+  it("prevents duplicate reservations while the request is pending", async () => {
+    let finish!: (result: { success: false; error: string }) => void;
+    mocks.reserve.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<ListingControls listing={listing} viewerId="buyer" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reserve for 24 hours" }),
+    );
+    expect(screen.getByRole("button", { name: "Reserving…" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Reserving…" }));
+    expect(mocks.reserve).toHaveBeenCalledTimes(1);
+    finish({ success: false, error: "Try later" });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try later");
+  });
+  it("offers no mutations for sold items", () => {
+    render(
+      <ListingControls
+        listing={{ ...listing, status: "SOLD" }}
+        viewerId="seller"
+      />,
+    );
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+  it("parses cents exactly and rejects ambiguous input", () => {
+    expect(parseListingPrice("12.34")).toBe(1234);
+    expect(parseListingPrice("12.3")).toBe(1230);
+    expect(parseListingPrice("1e2")).toBeNull();
+    expect(parseListingPrice("-5")).toBeNull();
+    expect(parseListingPrice("5.555")).toBeNull();
+    expect(parseListingPrice("0")).toBe(0);
+  });
+  it("publishes a closet snapshot without copying private notes", async () => {
+    mocks.create.mockResolvedValue({ success: true, data: listing });
+    const item = {
+      id: "gear",
+      name: "Trail tent",
+      brand: null,
+      imageUrl: null,
+      weightGrams: null,
+      condition: "GOOD",
+      category: null,
+      notes: "Private home address",
+    };
+    render(<ListingForm items={[item]} initialGearId="gear" />);
+    expect(screen.getByLabelText("Description")).toHaveValue("");
+    await userEvent.type(
+      screen.getByLabelText("Description"),
+      "Good condition tent",
+    );
+    await userEvent.type(screen.getByLabelText("Price"), "45.10");
+    await userEvent.type(screen.getByLabelText("Pickup area"), "Toronto");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Publish listing" }),
+    );
+    await waitFor(() =>
+      expect(mocks.create).toHaveBeenCalledWith({
+        gearId: "gear",
+        title: "Trail tent",
+        description: "Good condition tent",
+        priceCents: 4510,
+        currency: "CAD",
+        pickupArea: "Toronto",
+      }),
+    );
+    expect(mocks.push).toHaveBeenCalledWith("/marketplace/listing");
+  });
+  it("retains form values when publishing fails", async () => {
+    mocks.create.mockResolvedValue({ success: false, error: "Already listed" });
+    render(
+      <ListingForm
+        items={[
+          {
+            id: "gear",
+            name: "Tent",
+            brand: null,
+            imageUrl: null,
+            weightGrams: null,
+            condition: "GOOD",
+            category: null,
+          },
+        ]}
+        initialGearId="gear"
+      />,
+    );
+    await userEvent.type(
+      screen.getByLabelText("Description"),
+      "Good condition tent",
+    );
+    await userEvent.type(screen.getByLabelText("Price"), "45");
+    await userEvent.type(screen.getByLabelText("Pickup area"), "Toronto");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Publish listing" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Already listed",
+    );
+    expect(screen.getByLabelText("Description")).toHaveValue(
+      "Good condition tent",
+    );
+    expect(
+      screen.getByRole("button", { name: "Publish listing" }),
+    ).toBeEnabled();
+  });
+  it('keeps title customization optional and uses the closet name when left blank', async () => {
+    mocks.create.mockResolvedValue({ success: true, data: listing });
+    render(<ListingForm items={[{ id: 'gear', name: 'Tent', brand: null, imageUrl: null, weightGrams: null, condition: 'GOOD', category: null }]} />);
+    expect(screen.getByLabelText('Closet item')).toHaveValue('gear');
+    const customization = screen.getByText('Customize title').closest('details');
+    expect(customization).not.toHaveAttribute('open');
+    await userEvent.click(screen.getByText('Customize title'));
+    await userEvent.clear(screen.getByLabelText('Listing title'));
+    await userEvent.type(screen.getByLabelText('Description'), 'Good condition tent');
+    await userEvent.type(screen.getByLabelText('Price'), '45');
+    await userEvent.type(screen.getByLabelText('Pickup area'), 'Toronto');
+    await userEvent.click(screen.getByRole('button', { name: 'Publish listing' }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ title: 'Tent', gearId: 'gear' })));
+  });
+
+});

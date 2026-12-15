@@ -1,58 +1,149 @@
 # GearPack
 
-GearPack is a web application for hikers and backpackers to manage their gear closets, plan trips, and share lists with friends.
+![Mountain hiking landscape used on the GearPack welcome screen](public/signinpicture.jpeg)
 
-## Live Demo
-gear-pack.vercel.app
+GearPack lets hiking friends browse each other’s gear closets and build trips from what the crew already owns. Explore without signup; sign in to plan together or buy and sell used gear locally.
 
-## Getting Started
+## Tech stack
 
-### Prerequisites
+| Layer          | Technology                                  | How it is used                                                                                                                                                        |
+| -------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Application    | Next.js 16 App Router, React 19, TypeScript | Server-rendered pages, interactive forms, server actions, and a versioned HTTP API in one app.                                                                        |
+| UI             | Tailwind CSS 4, Lucide, Framer Motion       | Responsive layouts, icons, and optional interface transitions. Inter and Outfit fonts are self-hosted.                                                                           |
+| Browser plans  | React external store, localStorage, Zod     | Signup-free trip/packing state on the current device, with validated local persistence.                                                                     |
+| Authentication | Supabase Auth and SSR                       | Email/password and Google sign-in; session cookies for the website and bearer tokens for native clients.                                                              |
+| Data           | PostgreSQL, Prisma 7, `pg` adapter          | Users, equipment, trips, packing lists, friendships, messages, notifications, and marketplace reservations.                                                           |
+| Images         | Supabase Storage                            | Uploaded gear, trip, and profile images. Site photography can be published from `public/` to a versioned public bucket; the app resolves its URLs from configuration. |
+| Validation     | Zod                                         | Validates form and API inputs before writing data.                                                                                                                    |
+| Assistant      | Backboard                                   | PackBot threads, conversation history, and tool calls for outdoor planning. Access is gated by the user's `isPaid` field.                                             |
+| Weather        | Open-Meteo                                  | Forecast data for trip coordinates and dates.                                                                                                                         |
+| Testing        | Vitest, Testing Library, Happy DOM          | Database-backed service/API tests, interactive component tests, and unit tests.                                                                                       |
+| Delivery       | Vercel, GitHub Actions, Docker               | Vercel hosts Next.js; GitHub Actions runs checks. Docker provides an optional application container.                                                                    |
 
-- Node.js 18+ installed
-- A [Supabase](https://supabase.com/) account
-- A [PostgreSQL](https://postgresql.org/) database (provided by Supabase)
+## How it works
 
-### Installation
+The website and native API share the same service layer. Pages load data on the server; client components handle searches, forms, dialogs, and messaging. Server actions resolve the signed-in user from their session, while API routes validate bearer tokens.
 
-DM Me if you are interested in helping me with the installation process. 
-There are required steps to set up the project. 
-Bucks, policies, etc. 
+```mermaid
+flowchart TD
+    Demo[Interactive demo · friends and their closets] --> Choose[Choose friends then their gear]
+    Choose --> Guest[Trip packing plan]
+    Guest --> Local[(Browser storage)]
+    Browser[Website · React UI] --> Pages[Next.js server pages]
+    Browser --> Actions[Server actions]
+    Native[Native clients] --> API["HTTP API · /api/v1"]
+    Pages --> Session[Supabase session cookies]
+    Actions --> Session
+    API --> Token[Supabase bearer-token authentication]
+    Session --> Services[Shared services · validation and access checks]
+    Token --> Services
+    Services --> Prisma[Prisma · pg adapter]
+    Prisma --> DB[(PostgreSQL)]
+    Browser --> Storage[Supabase Storage · user images]
+    Browser --> Photos[Versioned public site-photo URLs]
+    Photos --> AssetBucket[Supabase Storage · site-assets]
+    Services --> Weather[Open-Meteo · weather]
+    Services --> AI[Backboard · PackBot]
+```
 
-Video for an Idea 
-[Supabase Setup Video](https://youtu.be/97MbHhQC2ZE)
+Adding gear to a trip verifies accepted membership. Shared gear can come from the caller or an accepted friend who has joined the trip; personal gear must belong to the caller. Ownership stays with the closet owner.
 
+```mermaid
+sequenceDiagram
+    participant UI as Trip packing list
+    participant Action as Server action
+    participant Auth as Supabase Auth
+    participant Service as Trip gear service
+    participant DB as PostgreSQL
+    UI->>Action: Add selected gear IDs
+    Action->>Auth: Resolve session user
+    Auth-->>Action: Authenticated user ID
+    Action->>Service: Verify accepted trip membership
+    Service->>DB: Check membership, friendship, and closet access
+    Service->>DB: Add equipment to the packing list
+    DB-->>Service: Saved records
+    Service-->>Action: Success or a useful error
+    Action-->>UI: Refresh the list or show the error
+```
 
-## Tech Stack
-- **Framework**: Next.js 16 (App Router)
-- **Language**: TypeScript
-- **Styling**: Tailwind CSS
-- **Database**: PostgreSQL (via Supabase)
-- **ORM**: Prisma
-- **Authentication**: Supabase Auth
+## Data model
 
-## Docker
+A user owns equipment and can organize or join trips. `TripGear` connects equipment to a trip and tracks its carrier and packed status. Conversations have their own participants, messages, and reactions.
 
-This project is a Next.js full-stack app: the UI, route handlers, and server actions run from the same Next.js runtime. The Docker setup still gives you two local application containers named `frontend` and `backend`, but they both use the same codebase. A truly separate backend container would require extracting the server actions/API code into a separate backend app.
+```mermaid
+erDiagram
+    USER ||--o{ GEAR_ITEM : owns
+    CATEGORY ||--o{ GEAR_ITEM : classifies
+    USER ||--o{ TRIP : organizes
+    USER ||--o{ PARTICIPANT : joins
+    TRIP ||--o{ PARTICIPANT : includes
+    TRIP ||--o{ TRIP_GEAR : packs
+    GEAR_ITEM ||--o{ TRIP_GEAR : supplies
+    USER ||--o{ FRIENDSHIP : connects
+    USER ||--o{ CONVERSATION_PARTICIPANT : joins
+    CONVERSATION ||--o{ CONVERSATION_PARTICIPANT : includes
+    CONVERSATION ||--o{ MESSAGE : contains
+    USER ||--o{ MESSAGE : sends
+    MESSAGE ||--o{ REACTION : receives
+    USER ||--o{ NOTIFICATION : receives
+    USER ||--o{ MARKETPLACE_LISTING : sells
+    GEAR_ITEM ||--o| MARKETPLACE_LISTING : snapshots
+    MARKETPLACE_LISTING ||--o{ CONVERSATION : inquiries
+```
 
-Start both app containers:
+Site photos use `NEXT_PUBLIC_ASSET_BASE_URL` after a verified bucket upload; local images remain the development fallback. User uploads save only their Storage URL in PostgreSQL. See [image setup](docs/DEPLOYMENT.md#site-photos-and-image-urls).
+
+## Marketplace
+
+Visitors browse `/marketplace` without signup. Sellers publish a snapshot of an owned closet item; buyers reserve it for 24 hours and arrange pickup in a private conversation. The seller marks it sold after pickup. There is no platform fee or online payment processing.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Available: Publish closet item
+    Available --> Reserved: Buyer reserves
+    Reserved --> Available: Cancel or expire after 24 hours
+    Reserved --> Sold: Seller confirms pickup
+    Available --> Withdrawn: Seller withdraws
+    Reserved --> Withdrawn: Seller withdraws
+    Withdrawn --> Available: Republish
+```
+
+Transactions serialize changes per item, and database constraints protect price, ownership references, and reservation state. Public responses exclude private closet notes and buyer identity. Selling and packing use shared locks to avoid conflicting assignments. See [database security](docs/DATABASE_SECURITY.md) for RLS, Storage setup, connection limits, and deployment checks.
+
+## Run locally
+
+Use Node.js 24 and npm:
 
 ```bash
-docker compose up --build
+nvm use
+npm ci
+cp .env.example .env.local
+npm run dev
 ```
 
-Open the app at:
+Open [localhost:3000](http://localhost:3000). The welcome screen and [interactive demo](http://localhost:3000/try) work without credentials. Demo trips remain in the current tab during signup and return navigation; sample friends and gear are not copied into a real account. [Personal packing plans](http://localhost:3000/try/plan) are saved locally, separately from demo data. Online collaboration and cloud data require Supabase and PostgreSQL configuration; see [setup instructions](docs/SETUP.md).
 
-```text
-http://localhost:3000
+```bash
+npm run check        # Types, lint, component tests, and unit tests
+npm run test:server  # Requires a local disposable *_test PostgreSQL database
+npm run build        # Production build
 ```
 
-The backend-flavored Next.js runtime is also exposed at:
+Server tests create and delete fixtures, so they refuse connections to non-local databases or databases without the `_test` suffix. GitHub Actions provisions a dedicated test database.
 
-```text
-http://localhost:3001
-```
+## Code map
 
-Local code changes are bind-mounted into both containers, so changes to files in `src`, `public`, `prisma`, and config files should hot reload while `docker compose up` is running. On Windows, polling is enabled in `docker-compose.yml` to make file watching more reliable.
+| Location               | Responsibility                                             |
+| ---------------------- | ---------------------------------------------------------- |
+| `src/app`              | Pages, server actions, and `/api/v1` route handlers        |
+| `src/components`       | UI for auth, Basecamp, equipment, trips, friends, and chat |
+| `src/lib/services`     | Shared application logic and access checks                 |
+| `src/lib/supabase`     | Session, bearer-token, and server-only admin clients       |
+| `src/lib/ai`           | PackBot tools, preferences, and outdoor integrations       |
+| `src/proxy.ts`         | Refreshes web sessions and redirects protected routes      |
+| `prisma/schema.prisma` | PostgreSQL data model                                      |
+| `public`               | Logos, background photos, and category images              |
 
-Use your normal local environment files for Supabase, Prisma, and Backboard values. Next.js will read mounted `.env.local` files from the project root at runtime.
+Messaging uses idempotent retry identifiers and sequence-based read markers. Notifications are created transactionally with their source request or invite. See the [systems audit](docs/SYSTEMS_AUDIT.md) for measured query improvements and verification limits.
+
+Trip pages include shared/personal packing lists and a crew check for assignments, packing confirmations, and owner handoffs to verify. PackBot has no billing integration yet. New databases use committed migrations; existing databases need a reviewed baseline. See [setup instructions](docs/SETUP.md), [deployment instructions](docs/DEPLOYMENT.md), and [product research](docs/PRODUCT_RESEARCH.md).

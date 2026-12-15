@@ -18,5 +18,5 @@ export async function GET(request: Request, { params }: Params) {
         return forbidden('You must be friends to view this closet')
     }
 
-    return respond(await getGearItems(id))
+    return respond(await getGearItems(id, auth.user.id === id))
 }

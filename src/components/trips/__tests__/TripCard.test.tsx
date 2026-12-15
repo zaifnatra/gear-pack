@@ -7,7 +7,7 @@ vi.mock('next/navigation', () => ({
 }))
 
 vi.mock('next/link', () => ({
-  default: ({ href, children, ...props }: any) => (
+  default: ({ href, children, ...props }: import('react').ComponentProps<'a'>) => (
     <a href={href} {...props}>{children}</a>
   ),
 }))

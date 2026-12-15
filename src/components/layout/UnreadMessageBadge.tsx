@@ -1,51 +1,43 @@
-'use client'
+"use client";
 
-import { useState, useEffect } from 'react'
-import Link from 'next/link'
-import { usePathname } from 'next/navigation'
-import { getUnreadMessageCount } from '@/app/actions/messages'
+import { useState, useCallback } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { MessageCircle } from "lucide-react";
+import { getUnreadMessageCount } from "@/app/actions/messages";
+import {
+  INBOX_CHANGED,
+  useVisiblePolling,
+} from "@/lib/hooks/use-visible-polling";
 
-interface UnreadMessageBadgeProps {
-    userId: string
-}
-
-export function UnreadMessageBadge({ userId }: UnreadMessageBadgeProps) {
-    const [unreadCount, setUnreadCount] = useState(0)
-    const pathname = usePathname()
-
-    const fetchCount = async () => {
-        const res = await getUnreadMessageCount(userId)
-        if (res.success) {
-            setUnreadCount(res.count)
-        }
+export function UnreadMessageBadge({ userId }: { userId: string }) {
+  const [unreadCount, setUnreadCount] = useState(0);
+  const pathname = usePathname();
+  const refresh = useCallback(async () => {
+    try {
+      const result = await getUnreadMessageCount(userId);
+      if (result.success) setUnreadCount(result.count || 0);
+    } catch {
+      /* Keep the last confirmed count while offline. */
     }
-
-    // Initial load and polling
-    useEffect(() => {
-        fetchCount()
-        const interval = setInterval(fetchCount, 10000) // Poll every 10s
-        return () => clearInterval(interval)
-    }, [userId])
-
-    // Refresh on navigation (e.g. going to messages should eventually clear it, 
-    // but the clear logic happens inside the chat page)
-    useEffect(() => {
-        fetchCount()
-    }, [pathname])
-
-    return (
-        <Link
-            href="/dashboard/messages"
-            className="relative rounded-full p-2 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 transition-colors dark:hover:bg-neutral-800"
-        >
-            <span className="sr-only">Messages</span>
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" /></svg>
-
-            {unreadCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white shadow-sm">
-                    {unreadCount > 9 ? '9+' : unreadCount}
-                </span>
-            )}
-        </Link>
-    )
+  }, [userId]);
+  useVisiblePolling(
+    refresh,
+    pathname === "/dashboard/messages" ? 10000 : 30000,
+    INBOX_CHANGED,
+  );
+  return (
+    <Link
+      href="/dashboard/messages"
+      aria-label={`Messages${unreadCount ? `, ${unreadCount} unread conversations` : ""}`}
+      className="relative rounded-full p-2 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+    >
+      <MessageCircle size={20} />
+      {unreadCount > 0 && (
+        <span className="absolute -right-1 -top-1 rounded-full bg-emerald-700 px-1 text-[10px] text-white">
+          {unreadCount > 9 ? "9+" : unreadCount}
+        </span>
+      )}
+    </Link>
+  );
 }

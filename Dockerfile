@@ -12,15 +12,16 @@ FROM deps AS dev
 ENV NODE_ENV=development
 COPY . .
 
-FROM dev AS frontend-dev
 EXPOSE 3000
-CMD ["npm", "run", "dev", "--", "--hostname", "0.0.0.0", "--port", "3000"]
-
-FROM dev AS backend-dev
-EXPOSE 3001
-CMD ["npm", "run", "dev", "--", "--hostname", "0.0.0.0", "--port", "3001"]
+CMD ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
 
 FROM deps AS builder
+ARG NEXT_PUBLIC_APP_ORIGIN
+ARG NEXT_PUBLIC_SUPABASE_URL
+ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
+ENV NEXT_PUBLIC_APP_ORIGIN=$NEXT_PUBLIC_APP_ORIGIN
+ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL
+ENV NEXT_PUBLIC_SUPABASE_ANON_KEY=$NEXT_PUBLIC_SUPABASE_ANON_KEY
 COPY . .
 RUN npm run build
 

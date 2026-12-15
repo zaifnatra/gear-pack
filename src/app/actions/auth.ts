@@ -1,238 +1,97 @@
 'use server'
 
-import { createServerClient } from '@supabase/ssr'
-import type { Prisma } from '@prisma/client'
-import { cookies } from 'next/headers'
+import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
-import { createDefaultPreferenceStore } from '@/lib/ai/preferences'
-
-const appOrigin = process.env.NEXT_PUBLIC_APP_ORIGIN!.replace(/\/$/, '')
+import { getAppOrigin, safeRedirectPath } from '@/lib/urls'
+import { LoginSchema, RegistrationSchema, ResetSchema } from '@/lib/auth-schemas'
+import { syncAuthUser } from '@/lib/services/users'
 
 export async function signIn(formData: FormData) {
-    const login = formData.get('login') as string // Can be email or username
-    const password = formData.get('password') as string
-    const cookieStore = await cookies()
-
-    // Determine if login is email or username
-    const isEmail = login.includes('@')
-    let email = login
-
-    if (!isEmail) {
-        // Resolve username to email
-        const user = await prisma.user.findUnique({
-            where: { username: login }
-        })
-
-        if (!user) {
-            return { success: false, error: 'Invalid login credentials' }
-        }
-        email = user.email
-    }
-
-    const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
-            cookies: {
-                getAll() {
-                    return cookieStore.getAll()
-                },
-                setAll(cookiesToSet) {
-                    try {
-                        cookiesToSet.forEach(({ name, value, options }) =>
-                            cookieStore.set(name, value, options)
-                        )
-                    } catch {
-                    }
-                },
-            },
-        }
-    )
-
-    const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-    })
-
-    if (error) {
-        return { success: false, error: error.message }
-    }
-
-    return { success: true }
+  const parsed = LoginSchema.safeParse(Object.fromEntries(formData))
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0].message }
+  try {
+    const { login, password } = parsed.data
+    const email = login.includes('@')
+      ? login
+      : (await prisma.user.findUnique({ where: { username: login }, select: { email: true } }))
+          ?.email
+    if (!email) return { success: false, error: 'Invalid login credentials' }
+    const supabase = await createClient()
+    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    return error ? { success: false, error: error.message } : { success: true }
+  } catch {
+    return { success: false, error: 'Could not sign in. Please try again.' }
+  }
 }
 
 export async function signUp(formData: FormData) {
-    const email = formData.get('email') as string
-    const username = formData.get('username') as string
-    const password = formData.get('password') as string
-    const fullName = formData.get('fullName') as string
-    const cookieStore = await cookies()
-
-    // Check if username exists
-    const existingUser = await prisma.user.findUnique({
-        where: { username }
+  const parsed = RegistrationSchema.safeParse(Object.fromEntries(formData))
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0].message }
+  try {
+    const { email, username, password, fullName } = parsed.data
+    const existing = await prisma.user.findFirst({
+      where: { OR: [{ username }, { email }] },
+      select: { username: true },
     })
-
-    if (existingUser) {
-        return { success: false, error: 'Username already taken' }
-    }
-
-    // Check if email exists
-    const existingEmail = await prisma.user.findUnique({
-        where: { email }
-    })
-
-    if (existingEmail) {
-        return { success: false, error: 'Email already registered. Try signing in.' }
-    }
-
-    const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
-            cookies: {
-                getAll() {
-                    return cookieStore.getAll()
-                },
-                setAll(cookiesToSet) {
-                    try {
-                        cookiesToSet.forEach(({ name, value, options }) =>
-                            cookieStore.set(name, value, options)
-                        )
-                    } catch {
-                    }
-                },
-            },
-        }
-    )
-
+    if (existing)
+      return {
+        success: false,
+        error:
+          existing.username === username
+            ? 'Username already taken'
+            : 'Email already registered. Try signing in.',
+      }
+    const supabase = await createClient()
+    const callback = new URL('/auth/callback', getAppOrigin())
+    const next = safeRedirectPath(typeof formData.get('next') === 'string' ? formData.get('next') as string : null)
+    if (next !== '/dashboard') callback.searchParams.set('next', next)
     const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-            emailRedirectTo: `${appOrigin}/auth/callback`,
-            data: {
-                full_name: fullName,
-                username: username,
-            },
-        },
+      email,
+      password,
+      options: {
+        emailRedirectTo: callback.toString(),
+        data: { full_name: fullName, username },
+      },
     })
-
-    if (error) {
-        return { success: false, error: error.message }
-    }
-
-    if (data.session) {
-        // Session created immediately (email confirm disabled?)
-        // Sync with Prisma (omitted for brevity, keeping existing logic below if needed)
-    } else if (data.user && !data.session) {
-        // User created but not confirmed
-        // Still create Basic Prisma User? Yes, to reserve username.
-        try {
-            await prisma.user.create({
-                data: {
-                    id: data.user.id,
-                    email: email,
-                    fullName: fullName,
-                    username: username,
-                    preferences: createDefaultPreferenceStore() as unknown as Prisma.InputJsonValue,
-                }
-            })
-            return { success: true, checkEmail: true }
-        } catch (dbError) {
-            console.error('Failed to create user in DB:', dbError)
-            return { success: false, error: 'Failed to create user profile' }
-        }
-    }
-
-    // Sync with Prisma
-    if (data.user) {
-        try {
-            await prisma.user.create({
-                data: {
-                    id: data.user.id,
-                    email: email,
-                    fullName: fullName,
-                    username: username,
-                    preferences: createDefaultPreferenceStore() as unknown as Prisma.InputJsonValue,
-                }
-            })
-        } catch (dbError) {
-            console.error('Failed to create user in DB:', dbError)
-            // Ideally we might rollback auth user here, or handle specific error for duplicate email if race condition
-        }
-    }
-
-    return { success: true }
+    if (error || !data.user)
+      return { success: false, error: error?.message || 'Could not create your account.' }
+    const profile = await syncAuthUser({ userId: data.user.id, email, username, fullName })
+    if (!profile.success)
+      return { success: false, error: profile.error || 'Could not create your profile.' }
+    return { success: true, checkEmail: !data.session }
+  } catch {
+    return { success: false, error: 'Could not create your account. Please try again.' }
+  }
 }
 
 export async function signOut() {
-    const cookieStore = await cookies()
-
-    const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
-            cookies: {
-                getAll() {
-                    return cookieStore.getAll()
-                },
-                setAll(cookiesToSet) {
-                    try {
-                        cookiesToSet.forEach(({ name, value, options }) =>
-                            cookieStore.set(name, value, options)
-                        )
-                    } catch {
-                    }
-                },
-            },
-        }
-    )
-
-    const { data: { user } } = await supabase.auth.getUser()
-    if (user) {
-        try {
-            await prisma.user.update({
-                where: { id: user.id },
-                data: { backboardThreadId: null }
-            })
-        } catch (e) {
-            console.error("Failed to clear AI thread on logout", e)
-        }
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  const { error } = await supabase.auth.signOut()
+  if (error) return { success: false, error: 'Could not sign out. Please try again.' }
+  if (user) {
+    try {
+      await prisma.user.update({ where: { id: user.id }, data: { backboardThreadId: null } })
+    } catch {
+      /* Signing out can succeed even when clearing optional AI state fails. */
     }
-
-    await supabase.auth.signOut()
-    redirect('/login')
+  }
+  redirect('/login')
 }
 
 export async function resetPassword(formData: FormData) {
-    const email = formData.get('email') as string
-    const cookieStore = await cookies()
-    const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
-            cookies: {
-                getAll() { return cookieStore.getAll() },
-                setAll(cookiesToSet) {
-                    try {
-                        cookiesToSet.forEach(({ name, value, options }) =>
-                            cookieStore.set(name, value, options)
-                        )
-                    } catch { }
-                },
-            },
-        }
-    )
-
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${appOrigin}/auth/callback?next=/dashboard/profile`, // Redirect to profile to set new password
+  const parsed = ResetSchema.safeParse(Object.fromEntries(formData))
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0].message }
+  try {
+    const supabase = await createClient()
+    const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email, {
+      redirectTo: `${getAppOrigin()}/auth/callback?next=/dashboard/profile`,
     })
-
-    if (error) {
-        return { success: false, error: error.message }
-    }
-
-    return { success: true }
+    return error ? { success: false, error: error.message } : { success: true }
+  } catch {
+    return { success: false, error: 'Could not send the reset link. Please try again.' }
+  }
 }

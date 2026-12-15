@@ -129,7 +129,7 @@ throughout.
 ### 5.2 Bearer-token auth for route handlers
 - New helper `src/lib/supabase/api.ts`: reads `Authorization: Bearer <jwt>`, validates via
   `supabase.auth.getUser(jwt)`, returns the user or a 401. All `/api/v1` handlers use it.
-- Exclude `/api/v1` from `middleware.ts`'s matcher (its cookie/redirect logic is web-only).
+- `src/proxy.ts` matches only `/dashboard` and `/login`; `/api/v1` authenticates independently with bearer tokens.
 
 ### 5.3 Endpoint map (mirrors the action surface 1:1)
 

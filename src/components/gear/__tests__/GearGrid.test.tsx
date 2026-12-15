@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { GearGrid } from '@/components/gear/GearGrid'
 
 vi.mock('next/link', () => ({
-  default: ({ href, children, ...props }: any) => (
+  default: ({ href, children, ...props }: import('react').ComponentProps<'a'>) => (
     <a href={href} {...props}>{children}</a>
   ),
 }))

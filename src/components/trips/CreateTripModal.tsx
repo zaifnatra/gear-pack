@@ -1,257 +1,382 @@
-'use client'
+"use client";
 
-import { useState, useTransition } from 'react'
-import { createTrip } from '@/app/actions/trips'
-import { useRouter, usePathname } from 'next/navigation'
-import { TripType, Difficulty } from '@prisma/client'
-import { POPULAR_TRAILS, TrailTemplate } from '@/data/popularTrails'
+import { useEffect, useState, useTransition } from "react";
+import { createTrip, inviteUserToTrip } from "@/app/actions/trips";
+import { getFriends } from "@/app/actions/social";
+import type { Friend } from "@/types/entities";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { TripType, Difficulty } from "@prisma/client";
 
-const TRIP_TYPES = ['DAY_HIKE', 'OVERNIGHT', 'MULTI_DAY', 'THRU_HIKE', 'OTHER']
-const DIFFICULTIES = ['EASY', 'MODERATE', 'HARD', 'EXTREME']
+const TRIP_TYPES = {
+  DAY_HIKE: "Day hike",
+  OVERNIGHT: "Overnight",
+  MULTI_DAY: "Multi-day",
+  THRU_HIKE: "Thru-hike",
+  OTHER: "Other",
+};
+const DIFFICULTIES = {
+  EASY: "Easy",
+  MODERATE: "Moderate",
+  HARD: "Hard",
+  EXTREME: "Extreme",
+};
 
-interface CreateTripModalProps {
-    userId: string
-    onSuccess: () => void
-}
+export function CreateTripModal({
+  userId,
+  onSuccess,
+}: {
+  userId: string;
+  onSuccess: () => void;
+}) {
+  const [isPending, startTransition] = useTransition();
+  const router = useRouter();
+  const [step, setStep] = useState<"friends" | "details">("friends");
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [friendsLoading, setFriendsLoading] = useState(true);
+  const [friendsError, setFriendsError] = useState("");
+  const [friendsRequest, setFriendsRequest] = useState(0);
+  const [friendQuery, setFriendQuery] = useState("");
+  const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
+  const [savedTripId, setSavedTripId] = useState<string | null>(null);
+  const [inviteErrors, setInviteErrors] = useState<{ id: string; error: string }[]>([]);
+  const [error, setError] = useState("");
+  const [name, setName] = useState("");
+  const [location, setLocation] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [type, setType] = useState<TripType>("OVERNIGHT");
+  const [difficulty, setDifficulty] = useState<Difficulty>("MODERATE");
+  const [distance, setDistance] = useState("");
+  const [elevation, setElevation] = useState("");
+  const [description, setDescription] = useState("");
+  const [externalUrl, setExternalUrl] = useState("");
 
-export function CreateTripModal({ userId, onSuccess }: CreateTripModalProps) {
-    const [isPending, startTransition] = useTransition()
-    const router = useRouter()
-    const pathname = usePathname()
+  useEffect(() => {
+    let active = true;
+    getFriends(userId)
+      .then(result => {
+        if (!active) return;
+        if (result.success && result.data) {
+          setFriends(result.data);
+          setFriendsError("");
+        } else setFriendsError(result.error || "Could not load your friends.");
+      })
+      .catch(() => {
+        if (active) setFriendsError("Could not load your friends. Please try again.");
+      })
+      .finally(() => { if (active) setFriendsLoading(false); });
+    return () => { active = false; };
+  }, [userId, friendsRequest]);
 
-    // Mode: 'SPLASH' | 'MANUAL'
-    const [mode, setMode] = useState<'SPLASH' | 'MANUAL'>('SPLASH')
+  const openTrip = (tripId: string) => {
+    onSuccess();
+    router.push(`/dashboard/trips/${tripId}`);
+  };
 
-    const [name, setName] = useState('')
-    const [location, setLocation] = useState('')
-    const [startDate, setStartDate] = useState('')
-    const [endDate, setEndDate] = useState('')
-    const [type, setType] = useState('OVERNIGHT')
-    const [difficulty, setDifficulty] = useState('MODERATE')
-    const [distance, setDistance] = useState('')
-    const [elevation, setElevation] = useState('')
-    const [description, setDescription] = useState('')
-    const [externalUrl, setExternalUrl] = useState('')
+  const sendInvitations = async (tripId: string, friendIds: string[]) => {
+    const results = await Promise.all(friendIds.map(async id => {
+        try {
+          const result = await inviteUserToTrip(tripId, id, userId);
+          return result.success
+            ? null
+            : { id, error: result.error || "Invitation could not be sent." };
+        } catch {
+          return { id, error: "Invitation could not be sent. Please try again." };
+        }
+      }));
+    const failures = results.filter((result): result is { id: string; error: string } => result !== null);
+    setInviteErrors(failures);
+    if (!failures.length) openTrip(tripId);
+  };
 
-    const handleSubmit = (e: React.FormEvent) => {
-        e.preventDefault()
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    startTransition(async () => {
+      try {
+        const result = await createTrip(userId, {
+          name: name.trim(),
+          location: location.trim() || undefined,
+          startDate,
+          endDate: endDate || undefined,
+          type,
+          difficulty,
+          distance: distance ? Number(distance) : undefined,
+          elevationGain: elevation ? Number(elevation) : undefined,
+          description: description.trim() || undefined,
+          externalUrl: externalUrl || undefined,
+          visibility: "FRIENDS_ONLY",
+        });
+        if (result.success) {
+          if ("data" in result && result.data?.id) {
+            setSavedTripId(result.data.id);
+            await sendInvitations(result.data.id, selectedFriends);
+          } else { onSuccess(); router.refresh(); }
+        } else setError(result.error || "Could not create this trip.");
+      } catch {
+        setError("Could not save your changes. Please try again.");
+      }
+    });
+  };
 
-        startTransition(async () => {
-            const res = await createTrip(userId, {
-                name,
-                location,
-                startDate,
-                endDate: endDate || undefined,
-                type: type as TripType,
-                difficulty: difficulty as Difficulty,
-                distance: distance ? parseFloat(distance) : undefined,
-                elevationGain: elevation ? parseInt(elevation) : undefined,
-                description,
-                externalUrl: externalUrl || undefined,
-                visibility: 'FRIENDS_ONLY'
-            })
+  const friendName = (id: string) => {
+    const friend = friends.find(friend => friend.id === id);
+    return friend?.fullName || friend?.username || "Friend";
+  };
 
-            if (res.success) {
-                onSuccess()
-                router.refresh()
-            } else {
-                alert('Failed to create trip')
-            }
-        })
-    }
+  if (savedTripId) return (
+    <div className="space-y-5">
+      <h2 className="font-heading text-xl font-semibold">Your trip is created</h2>
+      {isPending ? (
+        <p role="status" className="text-sm text-neutral-500">Sending invitations…</p>
+      ) : (
+        <>
+          <p className="text-sm text-neutral-500">Your trip is saved. These invitations still need to be sent:</p>
+          <ul className="space-y-3">
+            {inviteErrors.map(({ id, error }) => (
+              <li key={id} className="surface p-3">
+                <p className="text-sm font-medium">{friendName(id)}</p>
+                <p role="alert" className="mt-1 text-sm text-red-700 dark:text-red-300">{error}</p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <button
+        type="button"
+        className="primary-button w-full"
+        disabled={isPending}
+        onClick={() => startTransition(() => sendInvitations(savedTripId, inviteErrors.map(({ id }) => id)))}
+      >
+        {isPending ? "Sending invitations…" : "Retry failed invitations"}
+      </button>
+      <button type="button" className="secondary-button w-full" disabled={isPending} onClick={() => openTrip(savedTripId)}>Open trip</button>
+    </div>
+  );
 
-    if (mode === 'SPLASH') {
-        return (
-            <div className="flex flex-col gap-6 py-4">
-                <div className="text-center space-y-2">
-                    <div className="bg-emerald-100 rounded-full w-16 h-16 flex items-center justify-center mx-auto mb-4">
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-emerald-600" viewBox="0 0 20 20" fill="currentColor">
-                            <path fillRule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clipRule="evenodd" />
-                        </svg>
-                    </div>
-                    <h3 className="text-xl font-bold text-neutral-900 dark:text-neutral-100">Let PackBot Do the Work</h3>
-                    <p className="text-sm text-neutral-500 max-w-sm mx-auto">
-                        Our AI assistant can find trails, check weather, and create the perfect itinerary for you in seconds.
-                    </p>
-                </div>
+  if (step === "friends") {
+    const visibleFriends = friends.filter(friend =>
+      `${friend.fullName || ""} ${friend.username}`.toLowerCase().includes(friendQuery.trim().toLowerCase())
+    );
+    return <div className="space-y-5">
+      <div>
+        <h2 className="font-heading text-xl font-semibold">Who’s coming?</h2>
+        <p className="mt-2 text-sm leading-6 text-neutral-500">Choose friends first. They’ll receive an invitation when you create the trip.</p>
+      </div>
+      {friendsLoading ? (
+        <p role="status" className="text-sm text-neutral-500">Loading friends…</p>
+      ) : friendsError ? (
+        <div>
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">{friendsError}</p>
+          <button
+            type="button"
+            className="secondary-button mt-3"
+            onClick={() => { setFriendsLoading(true); setFriendsRequest(value => value + 1); }}
+          >Retry loading friends</button>
+        </div>
+      ) : friends.length ? <>
+        {friends.length > 5 && <input aria-label="Search friends" className="field" value={friendQuery} onChange={event => setFriendQuery(event.target.value)} placeholder="Search friends" />}
+        <div className="max-h-72 space-y-2 overflow-y-auto">
+          {visibleFriends.map(friend => (
+            <label
+              key={friend.id}
+              className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 ${selectedFriends.includes(friend.id) ? "border-emerald-700 bg-emerald-50 dark:bg-emerald-950" : "border-neutral-200 dark:border-neutral-800"}`}
+            >
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-emerald-800"
+                checked={selectedFriends.includes(friend.id)}
+                onChange={event => setSelectedFriends(ids => event.target.checked ? [...ids, friend.id] : ids.filter(id => id !== friend.id))}
+              />
+              <span>
+                <span className="block text-sm font-medium">{friend.fullName || friend.username}</span>
+                <span className="text-xs text-neutral-500">@{friend.username}</span>
+              </span>
+            </label>
+          ))}
+          {!visibleFriends.length && <p className="text-sm text-neutral-500">No matching friends.</p>}
+        </div>
+      </> : <p className="text-sm leading-6 text-neutral-500">No friends yet. <Link className="font-medium text-emerald-800 underline dark:text-emerald-400" href="/dashboard/social">Add friends</Link> or start a trip on your own.</p>}
+      <button type="button" className="primary-button w-full" onClick={() => setStep("details")}>{selectedFriends.length ? `Continue with ${selectedFriends.length} friend${selectedFriends.length === 1 ? "" : "s"}` : "Continue on my own"}</button>
+    </div>;
+  }
 
-                <div className="space-y-3">
-                    <button
-                        onClick={() => {
-                            router.push(pathname + '?chat=open')
-                            onSuccess()
-                        }}
-                        className="w-full flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-emerald-600/20 hover:bg-emerald-700 hover:scale-[1.02] transition-all"
-                    >
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
-                            <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
-                        </svg>
-                        Plan with Packbot
-                    </button>
-
-                    <button
-                        onClick={() => setMode('MANUAL')}
-                        className="w-full rounded-lg border border-neutral-200 bg-white px-4 py-3 text-sm font-medium text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
-                    >
-                        Plan Trip Manually
-                    </button>
-                    <p className="text-xs text-center text-neutral-400">
-                        Close this modal to find the AI chat in the bottom right.
-                    </p>
-                </div>
+  return (
+    <form onSubmit={handleSubmit} className="space-y-5">
+      <div className="flex items-center justify-between gap-3"><p className="text-sm text-neutral-500">{selectedFriends.length ? `${selectedFriends.length} friend${selectedFriends.length === 1 ? "" : "s"} selected` : "Solo trip"}</p><button type="button" className="text-sm font-medium text-emerald-800 underline dark:text-emerald-400" onClick={() => setStep("friends")}>Change friends</button></div>
+      <p className="text-sm text-neutral-500">Add a name and date, then choose gear from your friends’ closets.</p>
+      {error && (
+        <p
+          role="alert"
+          className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
+          {error}
+        </p>
+      )}
+      <div className="space-y-2">
+        <label htmlFor="trip-name" className="text-sm font-medium">
+          Trip Name
+        </label>
+        <input
+          id="trip-name"
+          required
+          autoFocus
+          maxLength={120}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Algonquin weekend"
+          className="field"
+        />
+      </div>
+      <div className="space-y-2">
+        <label htmlFor="trip-location" className="text-sm font-medium">
+          Location{" "}
+          <span className="font-normal text-neutral-500">(optional)</span>
+        </label>
+        <input
+          id="trip-location"
+          maxLength={200}
+          value={location}
+          onChange={(event) => setLocation(event.target.value)}
+          placeholder="Park, trail, or meeting place"
+          className="field"
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <label htmlFor="trip-start" className="text-sm font-medium">
+            Start Date
+          </label>
+          <input
+            id="trip-start"
+            type="date"
+            required
+            value={startDate}
+            onChange={(event) => setStartDate(event.target.value)}
+            className="field"
+          />
+        </div>
+        <div className="space-y-2">
+          <label htmlFor="trip-end" className="text-sm font-medium">
+            End Date{" "}
+            <span className="font-normal text-neutral-500">(optional)</span>
+          </label>
+          <input
+            id="trip-end"
+            type="date"
+            min={startDate}
+            value={endDate}
+            onChange={(event) => setEndDate(event.target.value)}
+            className="field"
+          />
+        </div>
+      </div>
+      <details className="rounded-lg border border-neutral-200 p-4 dark:border-neutral-800">
+        <summary className="cursor-pointer text-sm font-medium">Route details (optional)</summary>
+        <div className="mt-4 space-y-4">
+      <div className="space-y-2">
+        <label htmlFor="trip-type" className="text-sm font-medium">
+          Trip Type
+        </label>
+        <select
+          id="trip-type"
+          value={type}
+          onChange={(event) => setType(event.target.value as TripType)}
+          className="field"
+        >
+          {Object.entries(TRIP_TYPES).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label htmlFor="trip-distance" className="text-sm font-medium">
+                Distance (km)
+              </label>
+              <input
+                id="trip-distance"
+                type="number"
+                step="any"
+                min="0"
+                value={distance}
+                onChange={(event) => setDistance(event.target.value)}
+                className="field"
+              />
             </div>
-        )
-    }
-
-    return (
-        <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-neutral-100 dark:border-neutral-800">
-                <h3 className="text-lg font-semibold">Manual Trip Plan</h3>
-                <button
-                    type="button"
-                    onClick={() => setMode('SPLASH')}
-                    className="text-xs text-neutral-500 hover:text-neutral-900 underline"
-                >
-                    Back to AI
-                </button>
+            <div className="space-y-2">
+              <label htmlFor="trip-elevation" className="text-sm font-medium">
+                Elevation (m)
+              </label>
+              <input
+                id="trip-elevation"
+                type="number"
+                step="1"
+                min="0"
+                value={elevation}
+                onChange={(event) => setElevation(event.target.value)}
+                className="field"
+              />
             </div>
-
-            <div className="grid grid-cols-1 gap-4">
-                <div className="space-y-2">
-                    <label className="text-sm font-medium">Trip Name</label>
-                    <input
-                        required
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-neutral-700 dark:bg-neutral-900"
-                        placeholder="e.g. Mount Washington Day Hike"
-                    />
-                </div>
-
-                <div className="space-y-2">
-                    <label className="text-sm font-medium">Location</label>
-                    <input
-                        required
-                        value={location}
-                        onChange={(e) => setLocation(e.target.value)}
-                        className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-neutral-700 dark:bg-neutral-900"
-                        placeholder="e.g. New Hampshire, USA"
-                    />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Distance (km)</label>
-                        <input
-                            type="number"
-                            step="0.1"
-                            min="0"
-                            value={distance}
-                            onChange={(e) => {
-                                const val = parseFloat(e.target.value)
-                                if (val >= 0 || e.target.value === '') setDistance(e.target.value)
-                            }}
-                            className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-neutral-700 dark:bg-neutral-900"
-                            placeholder="0.0"
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Elevation (m)</label>
-                        <input
-                            type="number"
-                            min="0"
-                            value={elevation}
-                            onChange={(e) => {
-                                const val = parseInt(e.target.value)
-                                if (val >= 0 || e.target.value === '') setElevation(e.target.value)
-                            }}
-                            className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-neutral-700 dark:bg-neutral-900"
-                            placeholder="0"
-                        />
-                    </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Trip Type</label>
-                        <select
-                            value={type}
-                            onChange={(e) => setType(e.target.value)}
-                            className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-neutral-700 dark:bg-neutral-900"
-                        >
-                            {TRIP_TYPES.map(t => (
-                                <option key={t} value={t}>{t.replace('_', ' ')}</option>
-                            ))}
-                        </select>
-                    </div>
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Difficulty</label>
-                        <select
-                            value={difficulty}
-                            onChange={(e) => setDifficulty(e.target.value)}
-                            className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-neutral-700 dark:bg-neutral-900"
-                        >
-                            {DIFFICULTIES.map(d => (
-                                <option key={d} value={d}>{d}</option>
-                            ))}
-                        </select>
-                    </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Start Date</label>
-                        <input
-                            type="date"
-                            required
-                            value={startDate}
-                            onChange={(e) => setStartDate(e.target.value)}
-                            className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-neutral-700 dark:bg-neutral-900"
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">End Date</label>
-                        <input
-                            type="date"
-                            value={endDate}
-                            min={startDate}
-                            onChange={(e) => setEndDate(e.target.value)}
-                            className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-neutral-700 dark:bg-neutral-900"
-                        />
-                    </div>
-                </div>
-
-                <div className="space-y-2">
-                    <label className="text-sm font-medium">Description</label>
-                    <textarea
-                        rows={3}
-                        value={description}
-                        onChange={(e) => setDescription(e.target.value)}
-                        className="flex w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-neutral-700 dark:bg-neutral-900"
-                        placeholder="Rough plan, meeting points, etc."
-                    />
-                </div>
-
-                <div className="space-y-2">
-                    <label className="text-sm font-medium">AllTrails Link (Optional)</label>
-                    <input
-                        value={externalUrl}
-                        onChange={(e) => setExternalUrl(e.target.value)}
-                        className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-neutral-700 dark:bg-neutral-900"
-                        placeholder="https://www.alltrails.com/trail/..."
-                    />
-                </div>
-            </div>
-
-            <div className="pt-2">
-                <button
-                    type="submit"
-                    disabled={isPending || !name}
-                    className="w-full rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50 disabled:bg-neutral-400"
-                >
-                    {isPending ? 'Creating Trip...' : 'Create Trip'}
-                </button>
-            </div>
-        </form>
-    )
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="trip-difficulty" className="text-sm font-medium">
+              Difficulty
+            </label>
+            <select
+              id="trip-difficulty"
+              value={difficulty}
+              onChange={(event) =>
+                setDifficulty(event.target.value as Difficulty)
+              }
+              className="field"
+            >
+              {Object.entries(DIFFICULTIES).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="trip-description" className="text-sm font-medium">
+              Trip notes
+            </label>
+            <textarea
+              id="trip-description"
+              rows={3}
+              maxLength={2000}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              placeholder="Meeting time, campsite, or plans"
+              className="field"
+            />
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="trip-url" className="text-sm font-medium">
+              Route link
+            </label>
+            <input
+              id="trip-url"
+              type="url"
+              value={externalUrl}
+              onChange={(event) => setExternalUrl(event.target.value)}
+              placeholder="https://…"
+              className="field"
+            />
+          </div>
+        </div>
+      </details>
+      <button
+        type="submit"
+        disabled={isPending || !name.trim()}
+        className="primary-button w-full"
+      >
+        {isPending ? "Creating trip…" : "Create Trip"}
+      </button>
+    </form>
+  );
 }

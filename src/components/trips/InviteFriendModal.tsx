@@ -1,11 +1,13 @@
 'use client'
 
+import type { Friend } from '@/types/entities'
 import { useState, useEffect } from 'react'
 import { Modal } from '@/components/ui/Modal'
 import { inviteUserToTrip } from '@/app/actions/trips'
 import { getFriends } from '@/app/actions/social'
 import { toast } from 'sonner'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 
 interface InviteFriendModalProps {
     isOpen: boolean
@@ -15,57 +17,63 @@ interface InviteFriendModalProps {
 }
 
 export function InviteFriendModal({ isOpen, onClose, tripId, currentUserId }: InviteFriendModalProps) {
-    const [friends, setFriends] = useState<any[]>([])
-    const [loading, setLoading] = useState(false)
+    const [friends, setFriends] = useState<Friend[]>([])
+    const [loading, setLoading] = useState(true)
     const [inviting, setInviting] = useState<string | null>(null)
+    const [loadError, setLoadError] = useState('')
+    const [retry, setRetry] = useState(0)
+    const [sentInvitations, setSentInvitations] = useState<string[]>([])
+    const [inviteErrors, setInviteErrors] = useState<Record<string, string>>({})
     const router = useRouter()
+    const invitationKey = (friendId: string) => `${tripId}:${friendId}`
 
     useEffect(() => {
-        if (isOpen) {
-            loadFriends()
-        }
-    }, [isOpen])
-
-    async function loadFriends() {
-        setLoading(true)
-        const res = await getFriends(currentUserId)
-        if (res.success && res.data) {
-            setFriends(res.data)
-        }
-        setLoading(false)
-    }
+        if (!isOpen) return
+        let active = true
+        getFriends(currentUserId).then(res => {
+            if (!active) return
+            if (res.success && res.data) { setFriends(res.data); setLoadError('') }
+            else setLoadError(res.error || 'Could not load your friends.')
+            setLoading(false)
+        }).catch(() => { if (active) { setLoadError('Could not load your friends. Please try again.'); setLoading(false) } })
+        return () => { active = false }
+    }, [isOpen, currentUserId, retry])
 
     async function handleInvite(friendId: string) {
+        if (inviting || sentInvitations.includes(invitationKey(friendId))) return
         setInviting(friendId)
+        setInviteErrors(errors => ({ ...errors, [invitationKey(friendId)]: '' }))
         try {
             const res = await inviteUserToTrip(tripId, friendId, currentUserId)
             if (res.success) {
-                toast.success('Invitation sent!')
+                setSentInvitations(ids => [...ids, invitationKey(friendId)])
+                toast.success('Invitation sent')
                 router.refresh()
             } else {
-                toast.error(res.error || 'Failed to send invitation')
+                setInviteErrors(errors => ({ ...errors, [invitationKey(friendId)]: res.error || 'Could not send this invitation.' }))
             }
-        } catch (error) {
-            toast.error('Something went wrong')
+        } catch {
+            setInviteErrors(errors => ({ ...errors, [invitationKey(friendId)]: 'Could not send this invitation. Please try again.' }))
         } finally {
             setInviting(null)
         }
     }
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} title="Invite Friends">
+        <Modal isOpen={isOpen} onClose={onClose} title="Invite friends">
             <div className="space-y-4">
+                <p className="text-sm leading-6 text-neutral-500">Invite friends to plan the trip together. They can accept from their trips or notifications.</p>
                 {loading ? (
-                    <div className="text-center text-sm text-neutral-500">Loading friends...</div>
-                ) : friends.length === 0 ? (
+                    <div role="status" className="text-center text-sm text-neutral-500">Loading friends…</div>
+                ) : loadError ? <div><p role="alert" className="text-sm text-red-700 dark:text-red-300">{loadError}</p><button type="button" className="secondary-button mt-3" onClick={() => { setLoading(true); setRetry(value => value + 1) }}>Retry loading friends</button></div> : friends.length === 0 ? (
                     <div className="text-center text-sm text-neutral-500">
-                        You have no friends to invite. <br />
-                        <span className="text-xs">Go to Social Hub to add friends.</span>
+                        No friends to invite yet. <Link href="/dashboard/social" className="font-medium text-emerald-800 underline dark:text-emerald-400" onClick={onClose}>Add friends</Link> to plan together.
                     </div>
                 ) : (
                     <div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto">
                         {friends.map((friend) => (
-                            <div key={friend.id} className="flex items-center justify-between rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
+                            <div key={friend.id} className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
+                              <div className="flex items-center justify-between gap-3">
                                 <div className="flex items-center gap-3">
                                     <div className="h-8 w-8 overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800">
                                         {friend.avatarUrl ? (
@@ -82,12 +90,16 @@ export function InviteFriendModal({ isOpen, onClose, tripId, currentUserId }: In
                                     </div>
                                 </div>
                                 <button
+                                    type="button"
+                                    aria-label={`${sentInvitations.includes(invitationKey(friend.id)) ? 'Invited' : 'Invite'} ${friend.fullName || friend.username}`}
                                     onClick={() => handleInvite(friend.id)}
-                                    disabled={!!inviting}
+                                    disabled={!!inviting || sentInvitations.includes(invitationKey(friend.id))}
                                     className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                                 >
-                                    {inviting === friend.id ? 'Sending...' : 'Invite'}
+                                    {inviting === friend.id ? 'Sending…' : sentInvitations.includes(invitationKey(friend.id)) ? 'Invited' : 'Invite'}
                                 </button>
+                              </div>
+                                {inviteErrors[invitationKey(friend.id)] && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{inviteErrors[invitationKey(friend.id)]}</p>}
                             </div>
                         ))}
                     </div>

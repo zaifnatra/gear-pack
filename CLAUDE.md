@@ -8,6 +8,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 npm run dev          # Start Next.js dev server
 npm run build        # Production build
 npm run lint         # ESLint
+npm run typecheck    # Generate Next route types and check TypeScript
+npm run check        # Types, lint, client tests, and unit tests
+npm run test:unit    # Pure utility tests (no database)
 npm run test         # Run all tests (server + client)
 npm run test:server  # Server-side action tests only (Node env, requires .env.test)
 npm run test:client  # Component tests only (happy-dom env)
@@ -48,6 +51,7 @@ All mutations live in `src/app/actions/` as `'use server'` files. Each returns `
 `src/app/dashboard/layout.tsx` wraps all dashboard pages with:
 - `Sidebar` (desktop, hidden on mobile)
 - `BottomNav` (mobile only)
+- Shared navigation definitions in `src/components/layout/navigation.ts`
 - `AppHeader` (top bar with search, notifications, profile)
 - `AIChat` (floating expandable chat, always present)
 
@@ -60,8 +64,15 @@ All mutations live in `src/app/actions/` as `'use server'` files. Each returns `
 
 ### Testing Layout
 - **Server tests** (`npm run test:server`): test files in `src/app/actions/__tests__/` and `src/lib/ai/__tests__/`. Node environment, `fileParallelism: false` (tests share DB state).
+- **Unit tests** (`npm run test:unit`): pure helpers in `src/lib/__tests__/` with no database or environment setup.
 - **Client tests** (`npm run test:client`): test files in `src/components/**/__tests__/`. happy-dom environment, `@testing-library/react`.
 - Setup files: `src/test/setup-server.ts` and `src/test/setup-client.ts`.
 
 ### Path Alias
-`@/` maps to `src/` (configured in `tsconfig.json` and both Vitest configs).
+`@/` maps to `src/` (configured in `tsconfig.json` and the Vitest projects in `vitest.config.mts`).
+
+### Local setup and routing
+
+Use Node 24 (`.nvmrc`). The Prisma CLI and Next.js read `.env.local`. `DIRECT_URL` is for direct schema connections; `SHADOW_DATABASE_URL`, when needed, must be a separate disposable database. No migration files are committed yet.
+
+`src/proxy.ts` refreshes web sessions on `/dashboard` and `/login` only. API routes verify bearer tokens independently. `/` and `/login` render the original image-led welcome layout using a shared auth form. Auth return paths are validated by `src/lib/urls.ts`. See `README.md` and `docs/REVAMP.md`.

@@ -1,13 +1,28 @@
-import { markAsRead } from '@/lib/services/messages'
-import { getApiUser } from '@/lib/supabase/api'
-import { respond, unauthorized } from '@/lib/api/respond'
+import { markAsRead } from "@/lib/services/messages";
+import { getApiUser } from "@/lib/supabase/api";
+import { respond, unauthorized, badRequest } from "@/lib/api/respond";
 
-type Params = { params: Promise<{ id: string }> }
+import { z } from "zod";
+
+type Params = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, { params }: Params) {
-    const auth = await getApiUser(request)
-    if (!auth) return unauthorized()
+  const auth = await getApiUser(request);
+  if (!auth) return unauthorized();
 
-    const { id } = await params
-    return respond(await markAsRead(id, auth.user.id))
+  const { id } = await params;
+  let payload: unknown = {};
+  try {
+    const body = await request.text();
+    if (body.trim()) payload = JSON.parse(body);
+  } catch {
+    return badRequest("Invalid JSON body");
+  }
+  const parsed = z
+    .object({ throughMessageId: z.string().min(1).max(100).optional() })
+    .safeParse(payload);
+  if (!parsed.success) return badRequest("Invalid read marker");
+  return respond(
+    await markAsRead(id, auth.user.id, parsed.data.throughMessageId),
+  );
 }

@@ -2,50 +2,40 @@
 
 import { useState, useTransition } from 'react'
 import { deleteAccount } from '@/app/actions/user'
+import { useTheme } from 'next-themes'
+import Link from 'next/link'
 import { toast } from 'sonner'
 
 export function SettingsView() {
+    const { theme, setTheme } = useTheme()
     const [isPending, startTransition] = useTransition()
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
     const handleDelete = async () => {
         startTransition(async () => {
-            const res = await deleteAccount()
-            if (res?.error) {
-                toast.error(res.error)
+            try {
+                const res = await deleteAccount()
+                if (res?.error) toast.error(res.error)
+            } catch {
+                toast.error('Could not finish account deletion. Please try again.')
             }
         })
     }
 
     return (
-        <div className="max-w-2xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+        <div className="max-w-2xl mx-auto space-y-8 ">
             {/* Header */}
             <div>
                 <h1 className="text-3xl font-bold font-heading text-neutral-900 dark:text-neutral-100">Settings</h1>
-                <p className="text-neutral-500 mt-2">Manage your account preferences and support.</p>
+                <p className="text-neutral-500 mt-2">Manage your appearance, profile, and account.</p>
             </div>
 
-            {/* Support Section */}
-            <div className="rounded-2xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-                <h2 className="text-lg font-bold font-heading text-neutral-900 dark:text-neutral-100 mb-4 flex items-center gap-2">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-600"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></svg>
-                    Help & Support
-                </h2>
-                <p className="text-neutral-600 dark:text-neutral-400 text-sm mb-6">
-                    Need help with the app? Found a bug? Or just want to say hi?
-                    We're here to help you get the most out of Gear-Pack.
-                </p>
-                <div className="flex gap-4">
-                    <a
-                        href="mailto:huzai@example.com"
-                        className="inline-flex items-center gap-2 rounded-xl bg-neutral-100 px-4 py-2.5 text-sm font-semibold text-neutral-900 hover:bg-neutral-200 transition-colors dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
-                    >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="16" x="2" y="4" rx="2" /><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" /></svg>
-                        Contact Support
-                    </a>
-                    {/* Placeholder for Docs link if needed */}
-                </div>
-            </div>
+            <section className="surface p-6">
+                <h2 className="font-heading text-lg font-semibold">Appearance</h2>
+                <p className="mt-2 text-sm text-neutral-500">Choose a theme for GearPack.</p>
+                <div className="mt-5 flex flex-wrap gap-3">{['light', 'dark', 'system'].map(value => <button key={value} aria-pressed={theme === value} onClick={() => setTheme(value)} className={`secondary-button capitalize ${theme === value ? 'border-emerald-500 text-emerald-700 dark:text-emerald-300' : ''}`}>{value}</button>)}</div>
+            </section>
+            <section className="surface p-6"><h2 className="font-heading text-lg font-semibold">Profile & security</h2><p className="mt-2 text-sm leading-6 text-neutral-500">Update your name, profile photo, and password.</p><Link href="/dashboard/profile" className="secondary-button mt-5">Manage profile</Link></section>
 
             {/* Danger Zone */}
             <div className="rounded-2xl border border-red-200 bg-red-50/50 p-6 dark:border-red-900/30 dark:bg-red-900/10">
@@ -67,7 +57,7 @@ export function SettingsView() {
                 ) : (
                     <div className="rounded-xl bg-white p-4 border border-red-100 shadow-lg dark:bg-neutral-900 dark:border-red-900/30">
                         <p className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
-                            Are you absolutely sure? This will delete all your trips, gear, and messages.
+                            Delete your account? Your gear, trips, and messages will be removed permanently.
                         </p>
                         <div className="flex gap-3">
                             <button

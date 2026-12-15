@@ -1,445 +1,716 @@
-'use client'
+"use client";
 
-import { useState, useEffect, useRef } from 'react'
-import { sendMessage, getConversations, getMessages, createConversation, markAsRead, editMessage, deleteMessage, reactToMessage, archiveConversation } from '@/app/actions/messages'
-import { getFriends } from '@/app/actions/social'
-import { toast } from 'sonner'
-import { MessageBubble } from './MessageBubble'
-import { X } from 'lucide-react'
-import { SocialAvatar } from './SocialAvatar'
+import type { ChatConversation, Friend } from "@/types/entities";
+import type { Message } from "./MessageBubble";
+import { useState, useEffect, useRef, useCallback } from "react";
+import {
+  sendMessage,
+  getConversations,
+  getMessages,
+  getMessage,
+  createConversation,
+  markAsRead,
+  editMessage,
+  deleteMessage,
+  reactToMessage,
+  archiveConversation,
+} from "@/app/actions/messages";
+import { getFriends } from "@/app/actions/social";
+import { toast } from "sonner";
+import { MessageBubble } from "./MessageBubble";
+import { Archive, Plus, X } from "lucide-react";
+import { SocialAvatar } from "./SocialAvatar";
+import {
+  INBOX_CHANGED,
+  refreshInbox,
+  useVisiblePolling,
+} from "@/lib/hooks/use-visible-polling";
+import Link from "next/link";
 
-interface ChatInterfaceProps {
-    currentUserId: string
+function conversationMeta(conversation: ChatConversation, userId: string) {
+  const other = conversation.participants.find(
+    (participant) => participant.user.id !== userId,
+  )?.user;
+  return {
+    name: conversation.isGroup
+      ? conversation.name || "Group chat"
+      : other?.fullName || other?.username || "Conversation",
+    avatar: conversation.isGroup ? null : other?.avatarUrl,
+  };
 }
 
-export function ChatInterface({ currentUserId }: ChatInterfaceProps) {
-    const [activeConversation, setActiveConversation] = useState<any>(null)
-    const [messages, setMessages] = useState<any[]>([])
-    const [newMessage, setNewMessage] = useState('')
-    const [conversations, setConversations] = useState<any[]>([])
-
-    // Rich Messaging State
-    const [replyingTo, setReplyingTo] = useState<any>(null)
-    const [editingMessage, setEditingMessage] = useState<any>(null)
-
-    // New Chat State
-    const [view, setView] = useState<'conversations' | 'new-chat'>('conversations')
-    const [friends, setFriends] = useState<any[]>([])
-    const [selectedFriendIds, setSelectedFriendIds] = useState<string[]>([])
-    const [groupName, setGroupName] = useState('')
-
-    const messagesEndRef = useRef<HTMLDivElement>(null)
-    const inputRef = useRef<HTMLInputElement>(null)
-
-    // Initial Load
-    useEffect(() => {
-        loadConversations()
-        loadFriends()
-    }, [])
-
-    // Poll for messages in active chat
-    useEffect(() => {
-        if (!activeConversation) return
-
-        refreshMessages()
-        // Mark as read immediately on open
-        markAsRead(activeConversation.id, currentUserId)
-
-        const interval = setInterval(() => {
-            refreshMessages(true)
-        }, 3000)
-
-        return () => clearInterval(interval)
-    }, [activeConversation])
-
-    // Scroll to bottom
-    useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-    }, [messages, replyingTo, editingMessage])
-
-    async function loadConversations() {
-        const res = await getConversations(currentUserId)
-        if (res.success && res.data) {
-            setConversations(res.data)
-        }
+export function ChatInterface({
+  currentUserId,
+  initialConversationId,
+}: {
+  currentUserId: string;
+  initialConversationId?: string;
+}) {
+  const [activeId, setActiveId] = useState(initialConversationId || "");
+  const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [newChat, setNewChat] = useState(false);
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [friendError, setFriendError] = useState("");
+  const [loadingFriends, setLoadingFriends] = useState(false);
+  const friendRequestVersion = useRef(0);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [groupName, setGroupName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const active = conversations.find(
+    (conversation) => conversation.id === activeId,
+  );
+  const loadConversations = useCallback(async () => {
+    try {
+      const result = await getConversations(currentUserId);
+      if (!result.success || !result.data) {
+        setError(result.error || "Could not load conversations.");
+        return;
+      }
+      setConversations(result.data);
+      setError("");
+    } catch {
+      setError("Could not load conversations. Try again.");
+    } finally {
+      setLoaded(true);
     }
+  }, [currentUserId]);
+  useVisiblePolling(loadConversations, 15000, INBOX_CHANGED);
 
-    async function loadFriends() {
-        const res = await getFriends(currentUserId)
-        if (res.success && res.data) {
-            setFriends(res.data)
-        }
+  const loadFriends = useCallback(async () => {
+    const version = ++friendRequestVersion.current;
+    setLoadingFriends(true);
+    setFriendError("");
+    try {
+      const result = await getFriends(currentUserId);
+      if (version !== friendRequestVersion.current) return;
+      if (result.success && result.data) setFriends(result.data);
+      else setFriendError(result.error || "Could not load friends.");
+    } catch {
+      if (version === friendRequestVersion.current) setFriendError("Could not load friends. Try again.");
+    } finally {
+      if (version === friendRequestVersion.current) setLoadingFriends(false);
     }
+  }, [currentUserId]);
+  useEffect(() => {
+    const requests = friendRequestVersion;
+    return () => { requests.current++; };
+  }, []);
 
-    async function refreshMessages(background = false) {
-        if (!activeConversation) return
-        const res = await getMessages(activeConversation.id)
-        if (res.success && res.data) {
-            setMessages(res.data)
-            if (!background) {
-                // Refresh list to update "last message" snippet or unread counts if we were tracking them
-                loadConversations()
+  const create = async () => {
+    if (!selected.length || creating) return;
+    setCreating(true);
+    try {
+      const result = await createConversation(
+        currentUserId,
+        selected,
+        groupName,
+      );
+      if (!result.success || !result.data) {
+        toast.error(result.error || "Could not start chat.");
+        return;
+      }
+      const conversation = result.data;
+      setConversations((previous) => [
+        conversation,
+        ...previous.filter((item) => item.id !== conversation.id),
+      ]);
+      setActiveId(conversation.id);
+      setNewChat(false);
+      setSelected([]);
+      setGroupName("");
+    } catch {
+      toast.error("Could not start chat. Try again.");
+    } finally {
+      setCreating(false);
+    }
+  };
+  const archive = async (id: string) => {
+    try {
+      const result = await archiveConversation(id, currentUserId);
+      if (!result.success) {
+        toast.error(result.error || "Could not archive conversation.");
+        return;
+      }
+      setConversations((previous) =>
+        previous.filter((conversation) => conversation.id !== id),
+      );
+      if (activeId === id) setActiveId("");
+      refreshInbox();
+    } catch {
+      toast.error("Could not archive conversation.");
+    }
+  };
+  return (
+    <div className="@container flex h-[calc(100dvh-11rem)] min-h-0 overflow-hidden md:h-[calc(100dvh-7rem)] rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+      <aside
+        aria-label="Conversations"
+        className={`w-full min-h-0 shrink-0 flex-col border-r border-neutral-200 dark:border-neutral-800 @min-[48rem]:flex @min-[48rem]:w-64 ${active ? "hidden" : "flex"}`}
+      >
+        <div className="flex items-center justify-between border-b border-neutral-200 p-4 dark:border-neutral-800">
+          <h1 className="font-heading text-lg font-semibold">Messages</h1>
+          <button
+            aria-label={
+              newChat ? "Cancel new conversation" : "New conversation"
             }
-        }
-    }
-
-    async function handleCreateConversation() {
-        if (selectedFriendIds.length === 0) return
-
-        const res = await createConversation(currentUserId, selectedFriendIds, groupName)
-        if (res.success && res.data) {
-            setActiveConversation(res.data)
-            setView('conversations')
-            setSelectedFriendIds([])
-            setGroupName('')
-            loadConversations()
-        } else {
-            toast.error('Failed to start chat')
-        }
-    }
-
-    async function handleSend() {
-        if (!newMessage.trim() || !activeConversation) return
-
-        const content = newMessage
-        setNewMessage('') // Optimistic clear
-        setReplyingTo(null)
-        setEditingMessage(null)
-
-        if (editingMessage) {
-            const res = await editMessage(editingMessage.id, currentUserId, content)
-            if (!res.success) toast.error('Failed to edit')
-            else refreshMessages()
-        } else {
-            const res = await sendMessage(activeConversation.id, currentUserId, content, replyingTo?.id)
-            if (!res.success) toast.error('Failed to send')
-            else refreshMessages()
-        }
-    }
-
-    const handleReply = (msg: any) => {
-        setReplyingTo(msg)
-        setEditingMessage(null)
-        inputRef.current?.focus()
-    }
-
-    const handleEdit = (msg: any) => {
-        setEditingMessage(msg)
-        setReplyingTo(null)
-        setNewMessage(msg.content)
-        inputRef.current?.focus()
-    }
-
-    const handleDelete = async (msg: any) => {
-        toast.promise(deleteMessage(msg.id, currentUserId), {
-            loading: 'Deleting message...',
-            success: () => {
-                refreshMessages()
-                return 'Message deleted'
-            },
-            error: 'Failed to delete'
-        })
-    }
-
-    const handleReact = async (msgId: string, emoji: string) => {
-        const res = await reactToMessage(msgId, currentUserId, emoji)
-        if (res.success) refreshMessages()
-    }
-
-    const handleArchive = async (e: React.MouseEvent, conversationId: string) => {
-        e.stopPropagation() // Prevent opening chat
-        toast.promise(archiveConversation(conversationId, currentUserId), {
-            loading: 'Archiving chat...',
-            success: () => {
-                loadConversations()
-                setActiveConversation(null)
-                return 'Conversation archived'
-            },
-            error: 'Failed to archive'
-        })
-    }
-
-    const cancelAction = () => {
-        setReplyingTo(null)
-        setEditingMessage(null)
-        setNewMessage('')
-    }
-
-    // Toggle friend selection for new chat
-    const toggleFriendSelection = (friendId: string) => {
-        setSelectedFriendIds(prev =>
-            prev.includes(friendId)
-                ? prev.filter(id => id !== friendId)
-                : [...prev, friendId]
-        )
-    }
-
-    // Helper to get conversation name/avatar
-    const getConversationMeta = (conv: any) => {
-        if (conv.isGroup) {
-            return {
-                name: conv.name || 'Group Chat',
-                avatar: null,
-                isGroup: true
-            }
-        }
-        // DM: Find the other user
-        const otherParticipant = conv.participants.find((p: any) => p.user.id !== currentUserId)
-        return {
-            name: otherParticipant?.user.fullName || otherParticipant?.user.username || 'Unknown',
-            avatar: otherParticipant?.user.avatarUrl,
-            isGroup: false
-        }
-    }
-
-    return (
-        <div className="flex h-[calc(100vh-12rem)] overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900 shadow-sm">
-            {/* Sidebar */}
-            <div className={`w-full flex-col border-r border-neutral-200 bg-neutral-50/50 dark:border-neutral-800 dark:bg-neutral-900/50 md:flex md:w-80 ${activeConversation ? 'hidden' : 'flex'}`}>
-                <div className="border-b border-neutral-200 p-4 dark:border-neutral-800 flex justify-between items-center">
-                    <h2 className="font-heading font-semibold text-neutral-900 dark:text-neutral-100">Messages</h2>
-                    <button
-                        onClick={() => {
-                            setView(view === 'conversations' ? 'new-chat' : 'conversations');
-                            setSelectedFriendIds([]);
-                        }}
-                        className="rounded-full p-2 hover:bg-white dark:hover:bg-neutral-800 transition-colors shadow-sm"
-                    >
-                        {view === 'conversations' ? (
-                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20v-8m0 0V4m0 8h8m-8 0H4" /></svg>
-                        ) : (
-                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
-                        )}
-                    </button>
-                </div>
-
-                <div className="flex-1 overflow-y-auto p-2">
-                    {view === 'new-chat' ? (
-                        <div className="space-y-4 p-2">
-                            <div>
-                                <h3 className="text-xs font-semibold uppercase text-neutral-500 mb-2">Select People</h3>
-                                <div className="space-y-1">
-                                    {friends.map(friend => {
-                                        const isSelected = selectedFriendIds.includes(friend.id)
-                                        return (
-                                            <div
-                                                key={friend.id}
-                                                onClick={() => toggleFriendSelection(friend.id)}
-                                                className={`flex w-full items-center gap-3 rounded-xl p-2 transition-all cursor-pointer ${isSelected
-                                                    ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-100'
-                                                    : 'hover:bg-white dark:hover:bg-neutral-800'
-                                                    }`}
-                                                role="button"
-                                                tabIndex={0}
-                                            >
-                                                <SocialAvatar
-                                                    src={friend.avatarUrl}
-                                                    name={friend.fullName || friend.username}
-                                                    size="sm"
-                                                />
-                                                <span className="text-sm font-medium">{friend.fullName || friend.username}</span>
-                                                {isSelected && (
-                                                    <div className="ml-auto text-emerald-600 dark:text-emerald-400">
-                                                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )
-                                    })}
-                                </div>
-                            </div>
-
-                            {selectedFriendIds.length > 1 && (
-                                <div>
-                                    <label className="text-xs font-semibold uppercase text-neutral-500 mb-2 block">Group Name (Optional)</label>
-                                    <input
-                                        type="text"
-                                        placeholder="e.g. Weekend Hike"
-                                        value={groupName}
-                                        onChange={(e) => setGroupName(e.target.value)}
-                                        className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-500 dark:border-neutral-700 dark:bg-neutral-800"
-                                    />
-                                </div>
-                            )}
-
-                            {selectedFriendIds.length > 0 && (
-                                <button
-                                    onClick={handleCreateConversation}
-                                    className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white shadow-lg shadow-emerald-500/20 hover:bg-emerald-700 active:scale-[0.98] transition-all"
-                                >
-                                    Start Chat ({selectedFriendIds.length})
-                                </button>
-                            )}
-                        </div>
-                    ) : (
-                        <div className="space-y-1">
-                            {conversations.length === 0 && <div className="p-8 text-center text-sm text-neutral-500">No conversations yet.</div>}
-                            {conversations.map(conv => {
-                                const meta = getConversationMeta(conv)
-                                const lastMsg = conv.messages?.[0]
-                                const myParticipant = conv.participants.find((p: any) => p.userId === currentUserId)
-                                const isUnread = lastMsg && myParticipant && (!myParticipant.lastReadAt || new Date(lastMsg.createdAt) > new Date(myParticipant.lastReadAt))
-                                return (
-                                    <div
-                                        key={conv.id}
-                                        onClick={() => setActiveConversation(conv)}
-                                        className={`group relative flex w-full items-start gap-3 rounded-2xl p-3 transition-all cursor-pointer ${activeConversation?.id === conv.id
-                                            ? 'bg-white shadow-sm dark:bg-neutral-800'
-                                            : 'hover:bg-white/50 dark:hover:bg-neutral-800/50'
-                                            }`}
-                                        role="button"
-                                        tabIndex={0}
-                                    >
-                                        <button
-                                            onClick={(e) => handleArchive(e, conv.id)}
-                                            className="absolute right-2 top-2 rounded-full p-1.5 opacity-0 transition-opacity hover:bg-neutral-200 group-hover:opacity-100 dark:hover:bg-neutral-700 text-neutral-400 hover:text-red-500 z-10"
-                                            title="Archive Conversation"
-                                        >
-                                            <X className="h-4 w-4" />
-                                        </button>
-
-                                        <SocialAvatar
-                                            src={meta.avatar}
-                                            name={meta.name}
-                                            isGroup={meta.isGroup}
-                                            size="lg"
-                                        />
-
-                                        <div className="flex flex-1 flex-col items-start min-w-0">
-                                            <div className="flex w-full items-center justify-between">
-                                                <span className={`truncate text-sm ${isUnread ? 'font-bold text-neutral-900 dark:text-white' : 'font-bold text-neutral-900 dark:text-neutral-100'} font-heading`}>{meta.name}</span>
-                                                {isUnread && (
-                                                    <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-sm shadow-emerald-500/50" />
-                                                )}
-                                            </div>
-                                            <span className={`truncate text-xs w-full text-left ${isUnread ? 'font-semibold text-neutral-900 dark:text-white' : 'text-neutral-500'}`}>
-                                                {lastMsg ? (
-                                                    <span className={lastMsg.senderId === currentUserId ? 'text-neutral-400' : ''}>
-                                                        {lastMsg.senderId === currentUserId && 'You: '}{lastMsg.content}
-                                                    </span>
-                                                ) : 'No messages'}
-                                            </span>
-                                        </div>
-                                    </div>
-                                )
-                            })}
-                        </div>
-
-                    )}
-                </div>
-            </div>
-
-            {/* Chat Area */}
-            <div className={`flex flex-1 flex-col ${!activeConversation ? 'hidden md:flex' : 'flex'} bg-neutral-50/30 dark:bg-neutral-900/50`}>
-                {activeConversation ? (
-                    <>
-                        {/* Header */}
-                        <div className="flex items-center justify-between border-b border-neutral-200 bg-white/50 backdrop-blur-md p-4 dark:border-neutral-800 dark:bg-neutral-900/50">
-                            <div className="flex items-center gap-3">
-                                <button
-                                    onClick={() => setActiveConversation(null)}
-                                    className="md:hidden rounded-full p-1 hover:bg-neutral-100"
-                                >
-                                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>
-                                </button>
-
-                                {(() => {
-                                    const meta = getConversationMeta(activeConversation)
-                                    return (
-                                        <>
-                                            <SocialAvatar
-                                                src={meta.avatar}
-                                                name={meta.name}
-                                                isGroup={meta.isGroup}
-                                                size="md"
-                                            />
-                                            <div>
-                                                <h3 className="font-bold text-neutral-900 dark:text-neutral-100 font-heading">{meta.name}</h3>
-                                                {meta.isGroup && (
-                                                    <p className="text-xs text-neutral-500">{activeConversation.participants.length} participants</p>
-                                                )}
-                                            </div>
-                                        </>
-                                    )
-                                })()}
-                            </div>
-                        </div>
-
-                        {/* Messages */}
-                        <div className="flex-1 overflow-y-auto p-4 flex flex-col">
-                            {messages.map((msg, i) => {
-                                const isMe = msg.senderId === currentUserId
-                                const showAvatar = !isMe && (i === 0 || messages[i - 1].senderId !== msg.senderId) // Only first message of streak
-                                const meta = getConversationMeta(activeConversation)
-
-                                return (
-                                    <MessageBubble
-                                        key={msg.id || i}
-                                        message={msg}
-                                        isMe={isMe}
-                                        isGroup={meta.isGroup}
-                                        showAvatar={showAvatar}
-                                        onReply={handleReply}
-                                        onEdit={handleEdit}
-                                        onDelete={handleDelete}
-                                        onReact={handleReact}
-                                    />
-                                )
-                            })}
-                            <div ref={messagesEndRef} />
-                        </div>
-
-                        {/* Input Area */}
-                        <div className="p-4 bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800">
-                            {/* Reply/Edit Context Banner */}
-                            {(replyingTo || editingMessage) && (
-                                <div className="mb-3 flex items-center justify-between rounded-lg border-l-4 border-emerald-500 bg-neutral-50 p-3 shadow-sm dark:bg-neutral-800/50">
-                                    <div className="flex flex-col">
-                                        <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                                            {editingMessage ? 'Editing Message' : `Replying to ${replyingTo.sender.username}`}
-                                        </span>
-                                        <span className="truncate text-sm text-neutral-600 dark:text-neutral-300 max-w-[300px]">
-                                            {editingMessage ? editingMessage.content : replyingTo.content}
-                                        </span>
-                                    </div>
-                                    <button onClick={cancelAction} className="rounded-full p-1 hover:bg-neutral-200 dark:hover:bg-neutral-700">
-                                        <X className="h-4 w-4 text-neutral-500" />
-                                    </button>
-                                </div>
-                            )}
-
-                            <form
-                                onSubmit={(e) => { e.preventDefault(); handleSend(); }}
-                                className="flex gap-2 items-center"
-                            >
-                                <input
-                                    ref={inputRef}
-                                    type="text"
-                                    value={newMessage}
-                                    onChange={(e) => setNewMessage(e.target.value)}
-                                    placeholder={editingMessage ? "Edit message..." : "Message..."}
-                                    className="flex-1 rounded-full border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm focus:border-emerald-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-800 transition-all font-medium"
-                                />
-                                <button
-                                    type="submit"
-                                    disabled={!newMessage.trim()}
-                                    className="rounded-full bg-emerald-600 p-3 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:hover:bg-emerald-600 transition-all shadow-md shadow-emerald-500/20"
-                                >
-                                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></svg>
-                                </button>
-                            </form>
-                        </div>
-                    </>
-                ) : (
-                    <div className="flex h-full flex-col items-center justify-center text-neutral-500">
-                        <div className="mb-6 rounded-full bg-white p-6 shadow-sm dark:bg-neutral-800 ring-1 ring-neutral-200 dark:ring-neutral-700">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" className="text-neutral-400"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
-                        </div>
-                        <h3 className="text-lg font-bold text-neutral-900 dark:text-neutral-100 font-heading">Your Messages</h3>
-                        <p className="text-sm">Select a conversation or start a new group chat.</p>
-                    </div>
-                )}
-            </div>
+            onClick={() => {
+              if (!newChat) void loadFriends();
+              else friendRequestVersion.current++;
+              setNewChat(!newChat);
+              setSelected([]);
+            }}
+            className="rounded-lg p-2 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+          >
+            {newChat ? <X size={20} /> : <Plus size={20} />}
+          </button>
         </div>
-    )
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+          {error && (
+            <div className="mb-3">
+              <p role="alert" className="text-sm text-red-700">
+                {error}
+              </p>
+              <button
+                onClick={() => void loadConversations()}
+                className="mt-2 text-sm text-emerald-700"
+              >
+                Try again
+              </button>
+            </div>
+          )}
+          {newChat ? (
+            <div className="space-y-3">
+              <h3 className="text-sm font-medium">Choose friends</h3>
+              {friendError && <div><p role="alert" className="text-sm text-red-700">{friendError}</p><button onClick={() => void loadFriends()} className="mt-2 text-sm text-emerald-700">Try again</button></div>}
+              {loadingFriends && <p role="status" className="text-sm text-neutral-500">Loading friends…</p>}
+              {!loadingFriends && !friendError && !friends.length && (
+                <p className="text-sm text-neutral-500">
+                  Add a friend first, or open a trip’s crew chat.{" "}
+                  <Link
+                    href="/dashboard/social"
+                    className="text-emerald-700 underline"
+                  >
+                    Find friends
+                  </Link>
+                </p>
+              )}
+              {friends.map((friend) => (
+                <button
+                  key={friend.id}
+                  aria-pressed={selected.includes(friend.id)}
+                  onClick={() =>
+                    setSelected((previous) =>
+                      previous.includes(friend.id)
+                        ? previous.filter((id) => id !== friend.id)
+                        : [...previous, friend.id],
+                    )
+                  }
+                  className={`flex w-full items-center gap-3 rounded-lg p-3 text-left ${selected.includes(friend.id) ? "bg-emerald-100 dark:bg-emerald-950" : "hover:bg-neutral-100 dark:hover:bg-neutral-800"}`}
+                >
+                  <SocialAvatar
+                    src={friend.avatarUrl}
+                    name={friend.fullName || friend.username}
+                    size="sm"
+                  />
+                  {friend.fullName || friend.username}
+                </button>
+              ))}
+              {selected.length > 1 && (
+                <label className="block text-sm">
+                  Group name (optional)
+                  <input
+                    value={groupName}
+                    maxLength={100}
+                    onChange={(event) => setGroupName(event.target.value)}
+                    className="field mt-2"
+                  />
+                </label>
+              )}
+              {selected.length > 0 && (
+                <button
+                  disabled={creating}
+                  onClick={create}
+                  className="primary-button w-full"
+                >
+                  {creating ? "Starting…" : `Start Chat (${selected.length})`}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {!loaded && (
+                <p role="status" className="p-4 text-sm text-neutral-500">
+                  Loading conversations…
+                </p>
+              )}
+              {loaded && !error && !conversations.length && (
+                <p className="p-4 text-sm text-neutral-500">
+                  No conversations yet. Start with a friend or open your trip’s
+                  crew chat.
+                </p>
+              )}
+              {conversations.map((conversation) => {
+                const meta = conversationMeta(conversation, currentUserId);
+                const last = conversation.messages?.[0];
+                const participant = conversation.participants.find(
+                  (item) => item.userId === currentUserId,
+                );
+                const unread =
+                  last &&
+                  !last.deletedAt &&
+                  last.senderId !== currentUserId &&
+                  participant &&
+                  (last.sequence != null
+                    ? last.sequence > participant.lastReadSequence
+                    : new Date(last.createdAt) >
+                      new Date(participant.lastReadAt));
+                return (
+                  <div
+                    key={conversation.id}
+                    className={`group flex items-center rounded-xl ${activeId === conversation.id ? "bg-emerald-50 dark:bg-emerald-950" : "hover:bg-neutral-50 dark:hover:bg-neutral-800"}`}
+                  >
+                    <button
+                      aria-label={`Open ${meta.name}`}
+                      onClick={() => {
+                        setActiveId(conversation.id);
+                        setNewChat(false);
+                      }}
+                      aria-pressed={activeId === conversation.id}
+                      className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left"
+                    >
+                      <SocialAvatar
+                        src={meta.avatar}
+                        name={meta.name}
+                        isGroup={conversation.isGroup}
+                        size="sm"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">
+                          {meta.name}
+                          {unread && (
+                            <span className="ml-2 text-emerald-700">
+                              •<span className="sr-only">Unread</span>
+                            </span>
+                          )}
+                        </span>
+                        <span className="block truncate text-xs text-neutral-500">
+                          {drafts[conversation.id]
+                            ? `Draft: ${drafts[conversation.id]}`
+                            : last?.content || "No messages yet"}
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      aria-label={`Archive ${meta.name}`}
+                      title="Archive conversation"
+                      onClick={() => void archive(conversation.id)}
+                      className="mr-1 rounded-lg p-2 text-neutral-500 hover:bg-neutral-200 dark:hover:bg-neutral-700"
+                    >
+                      <Archive size={16} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </aside>
+      {active ? (
+        <ConversationPane
+          key={active.id}
+          conversation={active}
+          currentUserId={currentUserId}
+          draft={drafts[active.id] || ""}
+          setDraft={(value) =>
+            setDrafts((previous) => ({ ...previous, [active.id]: value }))
+          }
+          back={() => setActiveId("")}
+        />
+      ) : (
+        <div className="hidden flex-1 items-center justify-center p-6 text-center text-sm text-neutral-500 @min-[48rem]:flex">
+          {activeId && loaded
+            ? "This conversation is unavailable. Choose another conversation."
+            : "Choose a conversation or start a new one."}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ConversationPane({
+  conversation,
+  currentUserId,
+  draft,
+  setDraft,
+  back,
+}: {
+  conversation: ChatConversation;
+  currentUserId: string;
+  draft: string;
+  setDraft: (value: string) => void;
+  back: () => void;
+}) {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [reply, setReply] = useState<Message | null>(null);
+  const [editing, setEditing] = useState<Message | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (input) {
+      input.style.height = "auto";
+      input.style.height = `${Math.min(Math.max(input.scrollHeight, 44), 160)}px`;
+    }
+  }, [draft]);
+  const requestVersion = useRef(0);
+  const readThrough = useRef("");
+  const readingId = useRef("");
+  const loadedMessages = useRef<Message[]>([]);
+  const historySyncedAt = useRef(0);
+  useEffect(() => { loadedMessages.current = messages; }, [messages]);
+  const initialized = useRef(false);
+  const pendingSend = useRef<{
+    content: string;
+    replyId?: string;
+    id: string;
+  } | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    const version = requestVersion;
+    return () => {
+      mounted.current = false;
+      version.current++;
+    };
+  }, []);
+  const markVisibleRead = useCallback(async (latest?: Message) => {
+    const scroll = scrollRef.current;
+    if (!latest || !scroll || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 100 || document.visibilityState === "hidden" || latest.id === readThrough.current || latest.id === readingId.current) return;
+    readingId.current = latest.id;
+    try {
+      const result = await markAsRead(conversation.id, currentUserId, latest.id);
+      if (result.success && mounted.current) { readThrough.current = latest.id; refreshInbox(); }
+    } catch { /* Read status will retry when the visible conversation refreshes. */ }
+    finally { readingId.current = ""; }
+  }, [conversation.id, currentUserId]);
+  const refresh = useCallback(async () => {
+    const version = ++requestVersion.current;
+    try {
+      const result = await getMessages(conversation.id);
+      if (!mounted.current || version !== requestVersion.current) return;
+      if (!result.success) {
+        setError(result.error || "Could not load messages.");
+        return;
+      }
+      const nearBottom =
+        !scrollRef.current ||
+        scrollRef.current.scrollHeight -
+          scrollRef.current.scrollTop -
+          scrollRef.current.clientHeight <
+          100;
+      let refreshed = result.data || [];
+      const newestIds = new Set(refreshed.map(message => message.id));
+      const historicalIds = new Set(loadedMessages.current.filter(message => !newestIds.has(message.id)).map(message => message.id));
+      // Refresh history the reader explicitly loaded, at a slower cadence than new messages.
+      if (historicalIds.size && Date.now() - historySyncedAt.current >= 15000) {
+        let next = result.nextCursor;
+        const pageBudget = Math.ceil(loadedMessages.current.length / 30) + 2;
+        for (let page = 0; next && historicalIds.size && page < pageBudget; page++) {
+          const history = await getMessages(conversation.id, next);
+          if (!mounted.current || version !== requestVersion.current) return;
+          if (!history.success) break;
+          refreshed = [...history.data, ...refreshed];
+          history.data.forEach(message => historicalIds.delete(message.id));
+          next = history.nextCursor;
+        }
+        historySyncedAt.current = Date.now();
+      }
+      setMessages((previous) => {
+        const ids = new Set(refreshed.map(message => message.id));
+        return [...previous.filter(message => !ids.has(message.id)), ...refreshed].sort((a, b) =>
+          a.sequence != null && b.sequence != null ? a.sequence - b.sequence : new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id));
+      });
+      if (!initialized.current) setCursor(result.nextCursor || null);
+      initialized.current = true;
+      setLoaded(true);
+      setError("");
+      if (nearBottom)
+        requestAnimationFrame(() => {
+          if (scrollRef.current)
+            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        });
+      if (nearBottom) await markVisibleRead(result.data?.at(-1));
+    } catch {
+      if (mounted.current) setError("Could not load messages. Try again.");
+    }
+  }, [conversation.id, markVisibleRead]);
+  useVisiblePolling(refresh, 3000);
+
+  const older = async () => {
+    if (!cursor || loadingOlder) return;
+    setLoadingOlder(true);
+    const height = scrollRef.current?.scrollHeight || 0;
+    try {
+      const result = await getMessages(conversation.id, cursor);
+      if (!mounted.current) return;
+      if (!result.success) {
+        toast.error(result.error || "Could not load older messages.");
+        return;
+      }
+      setMessages((previous) => {
+        const ids = new Set(previous.map((message) => message.id));
+        return [
+          ...result.data.filter((message) => !ids.has(message.id)),
+          ...previous,
+        ];
+      });
+      setCursor(result.nextCursor || null);
+      historySyncedAt.current = 0;
+      requestAnimationFrame(() => {
+        if (scrollRef.current)
+          scrollRef.current.scrollTop +=
+            scrollRef.current.scrollHeight - height;
+      });
+    } catch {
+      toast.error("Could not load older messages.");
+    } finally {
+      if (mounted.current) setLoadingOlder(false);
+    }
+  };
+  const send = async () => {
+    if (!draft.trim() || sending) return;
+    const content = draft.trim();
+    setSending(true);
+    try {
+      if (
+        !pendingSend.current ||
+        pendingSend.current.content !== content ||
+        pendingSend.current.replyId !== reply?.id
+      )
+        pendingSend.current = {
+          content,
+          replyId: reply?.id,
+          id: crypto.randomUUID(),
+        };
+      const result = editing
+        ? await editMessage(editing.id, currentUserId, content)
+        : await sendMessage(
+            conversation.id,
+            currentUserId,
+            content,
+            reply?.id,
+            pendingSend.current.id,
+          );
+      if (!result.success) {
+        toast.error(
+          result.error || "Could not send your message. Your draft is saved.",
+        );
+        return;
+      }
+      if (editing) {
+        const latest = await getMessage(editing.id);
+        if (latest.success && latest.data && mounted.current)
+          setMessages((previous) =>
+            previous.map((message) =>
+              message.id === editing.id ? latest.data! : message,
+            ),
+          );
+      }
+      setDraft("");
+      pendingSend.current = null;
+      if (!mounted.current) return;
+      setReply(null);
+      setEditing(null);
+      await refresh();
+      refreshInbox();
+      requestAnimationFrame(() => {
+        if (scrollRef.current)
+          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        inputRef.current?.focus();
+      });
+    } catch {
+      toast.error("Could not send your message. Your draft is saved.");
+    } finally {
+      if (mounted.current) setSending(false);
+    }
+  };
+  const mutate = async (
+    id: string,
+    operation: Promise<{ success: boolean; error?: string }>,
+  ) => {
+    try {
+      const result = await operation;
+      if (!result.success) {
+        toast.error(result.error || "Could not update message.");
+        return;
+      }
+      const latest = await getMessage(id);
+      if (latest.success && latest.data && mounted.current)
+        setMessages((previous) =>
+          previous.map((message) =>
+            message.id === id ? latest.data! : message,
+          ),
+        );
+      else await refresh();
+      refreshInbox();
+    } catch {
+      toast.error("Could not update message.");
+    }
+  };
+  const meta = conversationMeta(conversation, currentUserId);
+  return (
+    <section
+      aria-label={`Chat with ${meta.name}`}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <header className="flex shrink-0 items-center gap-3 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
+        <button
+          aria-label="Back to conversations"
+          onClick={back}
+          className="min-h-11 shrink-0 rounded-md px-2 text-sm @min-[48rem]:hidden"
+        >
+          Back
+        </button>
+        <SocialAvatar
+          src={meta.avatar}
+          name={meta.name}
+          isGroup={conversation.isGroup}
+          size="sm"
+        />
+        <h2 className="min-w-0 truncate font-heading font-semibold">
+          {meta.name}
+        </h2>
+      </header>
+      <div ref={scrollRef} aria-label="Message history" onScroll={() => void markVisibleRead(messages.at(-1))} className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-4">
+        {error && (
+          <div className="mb-4">
+            <p role="alert" className="text-sm text-red-700">
+              {error}
+            </p>
+            <button
+              onClick={() => void refresh()}
+              className="mt-2 text-sm text-emerald-700"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+        {!loaded && !error && (
+          <p role="status" className="text-sm text-neutral-500">
+            Loading messages…
+          </p>
+        )}
+        {cursor && (
+          <button
+            onClick={older}
+            disabled={loadingOlder}
+            className="secondary-button mb-4 w-full text-sm"
+          >
+            {loadingOlder ? "Loading…" : "Load older messages"}
+          </button>
+        )}
+        {loaded && !messages.length && (
+          <p className="text-sm text-neutral-500">Start the conversation.</p>
+        )}
+        {messages.map((message, index) => (
+          <MessageBubble
+            key={message.id}
+            message={message}
+            isMe={message.senderId === currentUserId}
+            isGroup={conversation.isGroup}
+            showAvatar={
+              index === 0 || messages[index - 1].senderId !== message.senderId
+            }
+            onReply={(value) => {
+              setReply(value);
+              setEditing(null);
+              inputRef.current?.focus();
+            }}
+            onEdit={(value) => {
+              setEditing(value);
+              setReply(null);
+              setDraft(value.content);
+              inputRef.current?.focus();
+            }}
+            onDelete={(value) =>
+              void mutate(value.id, deleteMessage(value.id, currentUserId))
+            }
+            onReact={(id, emoji) =>
+              void mutate(id, reactToMessage(id, currentUserId, emoji))
+            }
+          />
+        ))}
+      </div>
+      <div className="shrink-0 border-t border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+        {(reply || editing) && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-neutral-100 p-3 text-sm dark:bg-neutral-800">
+            <span className="min-w-0 truncate">
+              {editing
+                ? "Editing message"
+                : `Replying to ${reply?.sender.username}`}
+              : {editing?.content || reply?.content}
+            </span>
+            <button
+              aria-label="Cancel reply or edit"
+              onClick={() => {
+                if (editing) setDraft("");
+                setReply(null);
+                setEditing(null);
+              }}
+              className="rounded-lg p-2"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
+          className="flex items-end gap-2"
+        >
+          <textarea
+            ref={inputRef}
+            aria-label="Message"
+            value={draft}
+            maxLength={5000}
+            rows={1}
+            disabled={sending}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+            placeholder="Message…"
+            className="min-h-11 min-w-0 flex-1 resize-none overflow-y-auto rounded-md border border-neutral-200 bg-white px-3 py-2.5 text-sm leading-5 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/10 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+          />
+          <button
+            type="submit"
+            aria-label={editing ? "Save message" : "Send message"}
+            disabled={!draft.trim() || sending}
+            className="primary-button min-h-11 shrink-0 px-4 py-2.5"
+          >
+            {sending ? "Sending…" : editing ? "Save" : "Send"}
+          </button>
+        </form>
+        <p className="mt-1 text-xs text-neutral-500">
+          Enter to send · Shift + Enter for a new line
+        </p>
+      </div>
+    </section>
+  );
 }

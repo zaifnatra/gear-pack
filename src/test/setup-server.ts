@@ -6,7 +6,7 @@ config({ path: '.env.test' })
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
   revalidateTag: vi.fn(),
-  unstable_cache: vi.fn((fn: Function) => fn),
+  unstable_cache: vi.fn((fn: (...args: unknown[]) => unknown) => fn),
 }))
 
 vi.mock('next/headers', () => ({

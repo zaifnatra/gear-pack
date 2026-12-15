@@ -16,6 +16,9 @@ export async function GET(request: Request, { params }: Params) {
     if (!auth) return unauthorized()
 
     const { id } = await params
+    if (!await isTripParticipant(id, auth.user.id)) {
+        return forbidden('Only accepted trip participants can view the gear list')
+    }
     return respond(await getTripGear(id))
 }
 

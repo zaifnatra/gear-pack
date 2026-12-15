@@ -1,0 +1,11 @@
+import { markSold } from "@/lib/services/marketplace";
+import { getApiUser } from "@/lib/supabase/api";
+import { respond, unauthorized } from "@/lib/api/respond";
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const auth = await getApiUser(request);
+  if (!auth) return unauthorized();
+  return respond(await markSold(auth.user.id, (await context.params).id));
+}

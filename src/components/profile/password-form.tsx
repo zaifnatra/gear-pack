@@ -8,8 +8,8 @@ import { updatePassword } from '@/app/dashboard/profile/actions'
 import { useState } from 'react'
 
 const PasswordSchema = z.object({
-    password: z.string().min(6, "Password must be at least 6 characters"),
-    confirmPassword: z.string().min(6, "Password must be at least 6 characters"),
+    password: z.string().min(8, "Password must be at least 8 characters").max(128),
+    confirmPassword: z.string().min(8, "Password must be at least 8 characters").max(128),
 }).refine((data) => data.password === data.confirmPassword, {
     message: "Passwords don't match",
     path: ["confirmPassword"],
@@ -39,7 +39,7 @@ export function PasswordForm() {
                 toast.success('Password updated successfully')
                 reset()
             }
-        } catch (error) {
+        } catch {
             toast.error('Something went wrong')
         } finally {
             setIsPending(false)
@@ -56,6 +56,7 @@ export function PasswordForm() {
                 </label>
                 <input
                     id="new-password"
+                    autoComplete="new-password"
                     type="password"
                     {...register('password')}
                     className="flex h-10 w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"
@@ -72,6 +73,7 @@ export function PasswordForm() {
                 </label>
                 <input
                     id="confirm-password"
+                    autoComplete="new-password"
                     type="password"
                     {...register('confirmPassword')}
                     className="flex h-10 w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"

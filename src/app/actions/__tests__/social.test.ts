@@ -5,7 +5,7 @@ import {
   respondToFriendRequest,
   cancelFriendRequest,
   searchUsers,
-} from '@/app/actions/social'
+} from '@/lib/services/social'
 import { cleanDatabase, createTestUser } from '@/test/db'
 
 describe('social actions', () => {
@@ -106,7 +106,7 @@ describe('social actions', () => {
     it('excludes the searching user from results', async () => {
       const result = await searchUsers('testuser', alice.id)
       expect(result.success).toBe(true)
-      const ids = result.data?.map(u => u.id) ?? []
+      const ids = result.data?.map((u) => u.id) ?? []
       expect(ids).not.toContain(alice.id)
     })
   })

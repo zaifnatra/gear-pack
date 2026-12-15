@@ -1,0 +1,42 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import MarketplacePage from '@/app/marketplace/page';
+import ListingPage from '@/app/marketplace/[id]/page';
+import MyMarketplacePage from '@/app/dashboard/marketplace/page';
+import type { PublicListing } from '@/lib/services/marketplace';
+const mocks = vi.hoisted(() => ({ viewer: vi.fn(), browse: vi.fn(), listing: vi.fn(), ownReservation: vi.fn(), ownListings: vi.fn(), reservations: vi.fn(), push: vi.fn() }));
+vi.mock('@/lib/action-auth', () => ({ getActionUserId: mocks.viewer }));
+vi.mock('@/app/actions/marketplace', () => ({ browseListings: mocks.browse, getListing: mocks.listing, getMyReservation: mocks.ownReservation, getMyListings: mocks.ownListings, getMyReservations: mocks.reservations, reserveListing: vi.fn(), cancelReservation: vi.fn(), markSold: vi.fn(), withdrawListing: vi.fn(), openListingConversation: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push, refresh: vi.fn() }), redirect: (path: string) => { throw new Error(path); }, notFound: () => { throw new Error('not found'); } }));
+const listing: PublicListing = { id: 'listing', title: 'Trail tent', description: 'Good condition tent', priceCents: 4500, currency: 'CAD', pickupArea: 'Toronto', imageUrl: null, brand: null, weightGrams: null, categoryName: 'Shelter', condition: 'GOOD', status: 'ACTIVE', seller: { id: 'seller', username: 'seller', fullName: null, avatarUrl: null }, reservedUntil: null, createdAt: new Date(), updatedAt: new Date() };
+describe('Marketplace routes', () => {
+  beforeEach(() => { vi.clearAllMocks(); mocks.viewer.mockResolvedValue(null); mocks.browse.mockResolvedValue({ success: true, data: [listing], nextCursor: null }); mocks.listing.mockResolvedValue({ success: true, data: listing }); });
+  it('shows the real gear feed and search without a signup wall', async () => {
+    render(await MarketplacePage({ searchParams: Promise.resolve({}) }));
+    expect(screen.getByRole('heading', { name: 'Used gear', level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Trail tent/ })).toHaveAttribute('href', '/marketplace/listing');
+    expect(screen.getByRole('textbox', { name: 'Search gear' })).toBeInTheDocument();
+    expect(screen.queryByText(/create an account/i)).not.toBeInTheDocument();
+  });
+  it('shows an honest empty state with a way to clear category filters', async () => {
+    mocks.browse.mockResolvedValue({ success: true, data: [], nextCursor: null });
+    render(await MarketplacePage({ searchParams: Promise.resolve({ category: 'Shelter' }) }));
+    expect(screen.getByRole('heading', { name: 'No matching gear' })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Clear filters' })[0]).toHaveAttribute('href', '/marketplace');
+    expect(screen.queryByText('Trail tent')).not.toBeInTheDocument();
+  });
+  it('keeps guest listing details public and checks no private reservations', async () => {
+    render(await ListingPage({ params: Promise.resolve({ id: 'listing' }) }));
+    expect(screen.getByRole('heading', { name: 'Trail tent', level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign in to reserve' })).toHaveAttribute('href', '/login?next=%2Fmarketplace%2Flisting');
+    expect(mocks.ownReservation).not.toHaveBeenCalled();
+  });
+  it('gives each owned listing one management destination and preserves republishing', async () => {
+    mocks.viewer.mockResolvedValue('seller');
+    mocks.reservations.mockResolvedValue({ success: true, data: [] });
+    mocks.ownListings.mockResolvedValue({ success: true, data: [{ ...listing, status: 'WITHDRAWN', gearId: 'gear', reservedBy: null }] });
+    render(await MyMarketplacePage());
+    expect(screen.getByRole('link', { name: /Trail tent.*Republish item/ })).toHaveAttribute('href', '/dashboard/marketplace/new?gear=gear');
+    expect(screen.getAllByRole('link', { name: /Trail tent/ })).toHaveLength(1);
+  });
+});

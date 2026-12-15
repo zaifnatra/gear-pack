@@ -1,35 +1,21 @@
-'use client'
+"use client";
 
-import { useState } from 'react'
-import { SearchDialog } from './SearchDialog'
+import { useEffect, useState } from "react";
+import { Search } from "lucide-react";
+import { SearchDialog } from "./SearchDialog";
 
-interface GlobalSearchTriggerProps {
-    currentUserId: string
-}
+export function GlobalSearchTrigger({ currentUserId }: { currentUserId: string }) {
+  const [isOpen, setIsOpen] = useState(false);
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setIsOpen(open => !open);
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, []);
 
-export function GlobalSearchTrigger({ currentUserId }: GlobalSearchTriggerProps) {
-    const [isOpen, setIsOpen] = useState(false)
-
-    return (
-        <>
-            <button
-                onClick={() => setIsOpen(true)}
-                className="relative w-full max-w-md group"
-            >
-                <div className="absolute left-2.5 top-2.5 text-neutral-400 group-hover:text-emerald-600 transition-colors">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
-                </div>
-                <div
-                    className="flex h-10 w-full items-center rounded-full border border-neutral-200/60 bg-white/50 pl-10 pr-4 text-sm text-neutral-500 transition-all hover:bg-white hover:shadow-sm hover:border-emerald-200 dark:border-neutral-800 dark:bg-neutral-800/50 dark:hover:bg-neutral-800"
-                >
-                    Search gear, trips, people...
-                </div>
-            </button>
-            <SearchDialog
-                isOpen={isOpen}
-                onClose={() => setIsOpen(false)}
-                currentUserId={currentUserId}
-            />
-        </>
-    )
+  return <><button type="button" aria-label="Search gear, trips, and people" aria-haspopup="dialog" onClick={() => setIsOpen(true)} className="flex h-10 w-10 shrink-0 items-center justify-center gap-2 rounded-md border border-transparent text-sm text-neutral-500 hover:bg-neutral-50 dark:hover:bg-neutral-800 lg:w-full lg:max-w-sm lg:justify-start lg:border-neutral-200 lg:bg-neutral-50 lg:px-3 lg:hover:border-emerald-300 dark:lg:border-neutral-800 dark:lg:bg-neutral-900"><Search size={17} aria-hidden="true" className="shrink-0" /><span className="hidden min-w-0 flex-1 truncate text-left lg:block">Search your basecamp</span><kbd className="hidden shrink-0 rounded border border-neutral-200 px-1.5 py-0.5 text-[10px] dark:border-neutral-700 xl:block">⌘ / Ctrl K</kbd></button>{isOpen && <SearchDialog isOpen onClose={() => setIsOpen(false)} currentUserId={currentUserId} />}</>;
 }
