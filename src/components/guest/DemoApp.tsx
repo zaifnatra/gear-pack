@@ -634,12 +634,6 @@ export function DemoApp({
                         Water, a light layer, and a good pair of shoes.
                       </p>
                     )}
-                    <Link
-                      href="/try/plan"
-                      className="mt-6 inline-flex items-center gap-2 text-sm text-[#36523b] dark:text-emerald-400"
-                    >
-                      Make your own packing plan
-                    </Link>
                   </section>
                   <aside>
                     <div className="mb-6 border-b border-neutral-200 pb-6 dark:border-neutral-800">

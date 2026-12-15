@@ -75,10 +75,10 @@ export function PublicAppShell({
         </nav>
         <div className="mt-auto border-t border-neutral-200 pt-5 dark:border-neutral-800">
           <Link
-            href={signedIn ? "/dashboard/marketplace" : "/try/plan"}
+            href={signedIn ? "/dashboard/marketplace" : "/try?view=friends"}
             className="text-sm text-[#36523b] dark:text-emerald-400"
           >
-            {signedIn ? "My listings" : "Your packing plan"}
+            {signedIn ? "My listings" : "Browse friends’ closets"}
           </Link>
         </div>
       </aside>
