@@ -196,11 +196,9 @@ export function DemoApp({
   const [chatContext, setChatContext] = useState("crew");
   const [sellerName, setSellerName] = useState("Seller");
   const [sellerItem, setSellerItem] = useState("");
-  const [sellerMessages, setSellerMessages] = useState<
-    { person: string; text: string }[]
-  >([]);
+  const [sellerChats, setSellerChats] = useState<Record<string, DemoMessage[]>>({});
   const [demoVersion, setDemoVersion] = useState(0);
-  const [draft, setDraft] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
   const openTrip = (id = "algonquin") => {
     setSelected(id);
@@ -219,7 +217,7 @@ export function DemoApp({
     (selected === "custom" ? setCustomGear : setGear)((previous) =>
       previous.map((entry) =>
         entry.id === item.id
-          ? { ...entry, carrier, packed: carrier ? entry.packed : false }
+          ? { ...entry, carrier, packed: false }
           : entry,
       ),
     );
@@ -253,7 +251,11 @@ export function DemoApp({
     ? customTrip
     : trips.find(trip => trip.id === crewChatTripId) || trips[0];
   const chatCrew = chatTrip.id === "custom" ? customFriends : chatTrip.id === "bruce" ? ["Sam"] : ["Sam", "Alex"];
-  const currentMessages = chatContext === "crew" ? messages[chatTrip.id] || [] : sellerMessages;
+  const sellerKey = JSON.stringify([sellerName, sellerItem]);
+  const conversationKey = chatContext === "crew" ? `crew:${chatTrip.id}` : `seller:${sellerKey}`;
+  const draft = drafts[conversationKey] || "";
+  const setDraft = (text: string) => setDrafts(previous => ({ ...previous, [conversationKey]: text }));
+  const currentMessages = chatContext === "crew" ? messages[chatTrip.id] || [] : sellerChats[sellerKey] || [];
   const packed = activeGear.filter((item) => item.packed).length;
   const weight = activeGear
     .filter((item) => item.carrier === "You")
@@ -273,11 +275,11 @@ export function DemoApp({
     setCustomGear([]);
     setGear(sampleGear);
     setDemoVersion((previous) => previous + 1);
-    setSellerMessages([]);
+    setSellerChats({});
     setActivity(initialActivity);
     setMessages(initialCrewMessages);
     setCrewChatTripId("algonquin");
-    setDraft("");
+    setDrafts({});
     setSection("Basecamp");
   };
 
@@ -439,9 +441,7 @@ export function DemoApp({
                           Canadian Rockies
                         </span>
                         <span className="flex items-center gap-2 text-sm">
-                          {chatContext === "crew"
-                            ? "Open trip"
-                            : "Open listing"}
+                          Open trip
                         </span>
                       </div>
                     </div>
@@ -608,6 +608,8 @@ export function DemoApp({
                               type="checkbox"
                               aria-label={`Packed ${item.name}`}
                               checked={item.packed}
+                              disabled={!item.carrier}
+                              title={!item.carrier ? "Choose who carries this item before packing it" : undefined}
                               onChange={() => pack(item)}
                               className="size-5 shrink-0 accent-[#3b5b43]"
                             />
@@ -773,13 +775,10 @@ export function DemoApp({
               <DemoMarketplace
                 key={demoVersion}
                 onChat={(seller, item) => {
-                  if (seller !== sellerName || item !== sellerItem)
-                    setSellerMessages([]);
                   setSellerName(seller);
                   setSellerItem(item);
                   setChatContext("seller");
                   setView("Messages");
-                  setDraft("");
                 }}
               />
             </div>
@@ -808,7 +807,7 @@ export function DemoApp({
                     {chatContext === "crew" ? "Open trip" : "Open listing"}
                   </button>
                 </div>
-                {chatContext === "seller" && !sellerMessages.length && (
+                {chatContext === "seller" && !currentMessages.length && (
                   <p className="mb-6 text-sm text-neutral-500">
                     Try a pickup message. Nothing is sent to a real seller.
                   </p>
@@ -843,7 +842,7 @@ export function DemoApp({
                       ...previous,
                       [chatTrip.id]: [...(previous[chatTrip.id] || []), { person: "You", text }],
                     }));
-                    else setSellerMessages(previous => [...previous, { person: "You", text }]);
+                    else setSellerChats(previous => ({ ...previous, [sellerKey]: [...(previous[sellerKey] || []), { person: "You", text }] }));
                     setDraft("");
                     if (chatContext === "crew")
                       announce("sent a message to the crew.");

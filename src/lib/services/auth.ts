@@ -1,8 +1,7 @@
 import { LoginSchema, RegistrationSchema, ResetSchema } from '@/lib/auth-schemas'
 import { getAppOrigin } from '@/lib/urls'
 import { prisma } from '@/lib/prisma'
-import { createDefaultPreferenceStore } from '@/lib/ai/preferences'
-import type { Prisma } from '@prisma/client'
+import { syncAuthUser } from '@/lib/services/users'
 import { createClient as createSupabaseClient, type Session } from '@supabase/supabase-js'
 
 const appOrigin = getAppOrigin()
@@ -58,8 +57,8 @@ export async function loginWithPassword(login: string, password: string) {
     }
 
     return { success: true, data: { session: toSessionPayload(data.session) } }
-  } catch (error) {
-    console.error('Login failed:', error)
+  } catch {
+    console.error(JSON.stringify({ event: 'native_login_failed' }))
     return { success: false, error: 'Login failed' }
   }
 }
@@ -117,20 +116,8 @@ export async function register(input: {
       return { success: false, error: 'Failed to create account' }
     }
 
-    try {
-      await prisma.user.create({
-        data: {
-          id: data.user.id,
-          email: input.email,
-          fullName: input.fullName,
-          username: input.username,
-          preferences: createDefaultPreferenceStore() as unknown as Prisma.InputJsonValue,
-        },
-      })
-    } catch (dbError) {
-      console.error('Failed to create user in DB:', dbError)
-      return { success: false, error: 'Failed to create user profile' }
-    }
+    const profile = await syncAuthUser({ userId: data.user.id, email: input.email, username: input.username, fullName: input.fullName })
+    if (!profile.success) return profile
 
     return {
       success: true,
@@ -139,8 +126,8 @@ export async function register(input: {
         session: data.session ? toSessionPayload(data.session) : null,
       },
     }
-  } catch (error) {
-    console.error('Registration failed:', error)
+  } catch {
+    console.error(JSON.stringify({ event: 'native_registration_failed' }))
     return { success: false, error: 'Registration failed' }
   }
 }
@@ -160,8 +147,8 @@ export async function requestPasswordReset(email: string) {
     }
 
     return { success: true }
-  } catch (error) {
-    console.error('Password reset failed:', error)
+  } catch {
+    console.error(JSON.stringify({ event: 'native_password_reset_failed' }))
     return { success: false, error: 'Password reset failed' }
   }
 }

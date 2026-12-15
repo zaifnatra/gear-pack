@@ -112,6 +112,31 @@ describe('authentication controls', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('try again')
   })
 
+  it('ignores repeated submissions while authentication is pending and permits a retry', async () => {
+    let finish!: (value: unknown) => void
+    mocks.signIn.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    render(<AuthForm />)
+    const form = screen.getByLabelText('Password').closest('form')!
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    await waitFor(() => expect(mocks.signIn).toHaveBeenCalledTimes(1))
+    finish({ success: false, error: 'Please retry' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Please retry')
+    fireEvent.submit(form)
+    await waitFor(() => expect(mocks.signIn).toHaveBeenCalledTimes(2))
+  })
+  it('does not submit email authentication while Google is connecting', async () => {
+    let finish!: (value: unknown) => void
+    mocks.oauth.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    render(<AuthForm />)
+    await userEvent.click(screen.getByRole('button', { name: 'Continue with Google' }))
+    fireEvent.submit(screen.getByLabelText('Password').closest('form')!)
+    expect(mocks.signIn).not.toHaveBeenCalled()
+    finish({ error: { message: 'Google unavailable' } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Google unavailable')
+    fireEvent.submit(screen.getByLabelText('Password').closest('form')!)
+    await waitFor(() => expect(mocks.signIn).toHaveBeenCalledTimes(1))
+  })
   it('never calls auth providers when preview credentials are missing', async () => {
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', '')
     render(<AuthForm />)

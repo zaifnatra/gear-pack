@@ -1,8 +1,6 @@
 "use client";
 
-import { toast } from "sonner";
-
-import { useTransition, useState } from "react";
+import { useTransition, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { deleteTrip } from "@/app/actions/trips";
 import { TripChatButton } from "./TripChatButton";
@@ -26,22 +24,27 @@ export function TripActions({
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const deleting = useRef(false);
 
   const confirmDelete = () => {
-    setShowDeleteModal(false);
+    if (deleting.current) return;
+    deleting.current = true;
+    setDeleteError("");
 
     startTransition(async () => {
       try {
         const res = await deleteTrip(tripId, currentUserId);
         if (res.success) {
+          setShowDeleteModal(false);
           router.push("/dashboard/trips");
           router.refresh();
         } else {
-          toast.error(res.error || "Failed to delete trip");
+          setDeleteError(res.error || "Failed to delete trip");
         }
       } catch {
-        toast.error("Could not complete this request. Please try again.");
-      }
+        setDeleteError("Could not delete this trip. Please try again.");
+      } finally { deleting.current = false; }
     });
   };
 
@@ -79,7 +82,7 @@ export function TripActions({
               Trip options
             </summary>
             <button
-              onClick={() => setShowDeleteModal(true)}
+              onClick={() => { setDeleteError(""); setShowDeleteModal(true); }}
               disabled={isPending}
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50/50 px-4 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/30 dark:bg-red-900/10 dark:text-red-400 dark:hover:bg-red-900/20"
             >
@@ -104,7 +107,7 @@ export function TripActions({
 
           <Modal
             isOpen={showDeleteModal}
-            onClose={() => setShowDeleteModal(false)}
+            onClose={() => { if (!deleting.current) setShowDeleteModal(false); }}
             title="Delete Trip"
           >
             <div className="space-y-4">
@@ -114,6 +117,7 @@ export function TripActions({
               </p>
               <div className="flex justify-end gap-3">
                 <button
+                  disabled={isPending}
                   onClick={() => setShowDeleteModal(false)}
                   className="rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
                 >
@@ -121,11 +125,13 @@ export function TripActions({
                 </button>
                 <button
                   onClick={confirmDelete}
+                  disabled={isPending}
                   className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700"
                 >
                   Delete Trip
                 </button>
               </div>
+              {deleteError && <p role="alert" className="text-sm text-red-700">{deleteError}</p>}
             </div>
           </Modal>
         </>

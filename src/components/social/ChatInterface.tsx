@@ -59,6 +59,7 @@ export function ChatInterface({
   const [selected, setSelected] = useState<string[]>([]);
   const [groupName, setGroupName] = useState("");
   const [creating, setCreating] = useState(false);
+  const createBusy = useRef(false);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const active = conversations.find(
@@ -102,7 +103,8 @@ export function ChatInterface({
   }, []);
 
   const create = async () => {
-    if (!selected.length || creating) return;
+    if (!selected.length || createBusy.current) return;
+    createBusy.current = true;
     setCreating(true);
     try {
       const result = await createConversation(
@@ -126,6 +128,7 @@ export function ChatInterface({
     } catch {
       toast.error("Could not start chat. Try again.");
     } finally {
+      createBusy.current = false;
       setCreating(false);
     }
   };
@@ -157,7 +160,9 @@ export function ChatInterface({
             aria-label={
               newChat ? "Cancel new conversation" : "New conversation"
             }
+            disabled={creating}
             onClick={() => {
+              if (createBusy.current) return;
               if (!newChat) void loadFriends();
               else friendRequestVersion.current++;
               setNewChat(!newChat);
@@ -183,7 +188,7 @@ export function ChatInterface({
             </div>
           )}
           {newChat ? (
-            <div className="space-y-3">
+            <fieldset disabled={creating} className="space-y-3">
               <h3 className="text-sm font-medium">Choose friends</h3>
               {friendError && <div><p role="alert" className="text-sm text-red-700">{friendError}</p><button onClick={() => void loadFriends()} className="mt-2 text-sm text-emerald-700">Try again</button></div>}
               {loadingFriends && <p role="status" className="text-sm text-neutral-500">Loading friends…</p>}
@@ -202,13 +207,14 @@ export function ChatInterface({
                 <button
                   key={friend.id}
                   aria-pressed={selected.includes(friend.id)}
-                  onClick={() =>
+                  onClick={() => {
+                    if (createBusy.current) return;
                     setSelected((previous) =>
                       previous.includes(friend.id)
                         ? previous.filter((id) => id !== friend.id)
                         : [...previous, friend.id],
-                    )
-                  }
+                    );
+                  }}
                   className={`flex w-full items-center gap-3 rounded-lg p-3 text-left ${selected.includes(friend.id) ? "bg-emerald-100 dark:bg-emerald-950" : "hover:bg-neutral-100 dark:hover:bg-neutral-800"}`}
                 >
                   <SocialAvatar
@@ -225,7 +231,7 @@ export function ChatInterface({
                   <input
                     value={groupName}
                     maxLength={100}
-                    onChange={(event) => setGroupName(event.target.value)}
+                    onChange={(event) => { if (!createBusy.current) setGroupName(event.target.value); }}
                     className="field mt-2"
                   />
                 </label>
@@ -239,7 +245,7 @@ export function ChatInterface({
                   {creating ? "Starting…" : `Start Chat (${selected.length})`}
                 </button>
               )}
-            </div>
+            </fieldset>
           ) : (
             <div className="space-y-2">
               {!loaded && (
@@ -362,6 +368,19 @@ function ConversationPane({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reply, setReply] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
+  const composeBeforeEdit = useRef<{ draft: string; reply: Message | null } | null>(null);
+  const originalDraftSetter = useRef(setDraft);
+  const sendBusy = useRef(false);
+  useEffect(() => () => {
+    if (composeBeforeEdit.current) originalDraftSetter.current(composeBeforeEdit.current.draft);
+  }, []);
+  const cancelEditing = () => {
+    const original = composeBeforeEdit.current;
+    composeBeforeEdit.current = null;
+    setDraft(original?.draft || "");
+    setReply(original?.reply || null);
+    setEditing(null);
+  };
   const [reportingMessage, setReportingMessage] = useState<Message | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -488,7 +507,8 @@ function ConversationPane({
     }
   };
   const send = async () => {
-    if (!draft.trim() || sending) return;
+    if (!draft.trim() || sendBusy.current) return;
+    sendBusy.current = true;
     const content = draft.trim();
     setSending(true);
     try {
@@ -518,18 +538,18 @@ function ConversationPane({
         return;
       }
       if (editing) {
-        const latest = await getMessage(editing.id);
-        if (latest.success && latest.data && mounted.current)
+        const latest = await getMessage(editing.id).catch(() => null);
+        if (latest?.success && latest.data && mounted.current)
           setMessages((previous) =>
             previous.map((message) =>
               message.id === editing.id ? latest.data! : message,
             ),
           );
       }
-      setDraft("");
+      if (editing) cancelEditing();
+      else { setDraft(""); setReply(null); }
       pendingSend.current = null;
       if (!mounted.current) return;
-      setReply(null);
       setEditing(null);
       await refresh();
       refreshInbox();
@@ -541,6 +561,7 @@ function ConversationPane({
     } catch {
       toast.error("Could not send your message. Your draft is saved.");
     } finally {
+      sendBusy.current = false;
       if (mounted.current) setSending(false);
     }
   };
@@ -635,11 +656,18 @@ function ConversationPane({
               index === 0 || messages[index - 1].senderId !== message.senderId
             }
             onReply={(value) => {
+              if (sendBusy.current) return;
+              if (composeBeforeEdit.current) {
+                setDraft(composeBeforeEdit.current.draft);
+                composeBeforeEdit.current = null;
+              }
               setReply(value);
               setEditing(null);
               inputRef.current?.focus();
             }}
             onEdit={(value) => {
+              if (sendBusy.current) return;
+              if (!composeBeforeEdit.current) composeBeforeEdit.current = { draft, reply };
               setEditing(value);
               setReply(null);
               setDraft(value.content);
@@ -666,10 +694,11 @@ function ConversationPane({
             </span>
             <button
               aria-label="Cancel reply or edit"
+              disabled={sending}
               onClick={() => {
-                if (editing) setDraft("");
-                setReply(null);
-                setEditing(null);
+                if (editing) cancelEditing();
+                else setReply(null);
+                inputRef.current?.focus();
               }}
               className="rounded-lg p-2"
             >

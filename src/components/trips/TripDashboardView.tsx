@@ -2,7 +2,7 @@
 
 import { refreshInbox } from "@/lib/hooks/use-visible-polling";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { TripCard } from "@/components/trips/TripCard";
 import { Map, Plus } from "lucide-react";
@@ -39,12 +39,14 @@ export function TripDashboardView({
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(initialCreateOpen);
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
+  const creationBusy = useRef(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<TripFilter>("upcoming");
   const trips = filterTrips(initialTrips, query, filter);
   const upcomingCount = initialTrips.filter((trip) => !isPastTrip(trip)).length;
 
   const handleSuccess = () => {
+    creationBusy.current = false;
     setIsCreateModalOpen(false);
     router.refresh();
   };
@@ -212,10 +214,10 @@ export function TripDashboardView({
 
       <Modal
         isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
+        onClose={() => { if (!creationBusy.current) setIsCreateModalOpen(false); }}
         title="Create a trip"
       >
-        <CreateTripModal userId={userId} onSuccess={handleSuccess} initialFriendId={initialFriendId} />
+        <CreateTripModal userId={userId} onSuccess={handleSuccess} initialFriendId={initialFriendId} onBusyChange={busy => { creationBusy.current = busy; }} />
       </Modal>
     </div>
   );
