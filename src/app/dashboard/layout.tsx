@@ -20,13 +20,13 @@ export default async function DashboardLayout({
       <Suspense fallback={null}>
         <AIChat isPaid={!!dbUser?.isPaid} />
       </Suspense>
-      <div className="relative flex min-h-dvh flex-col bg-[#fafbf8] dark:bg-neutral-950 md:flex-row overflow-hidden font-sans">
+      <div className="relative flex h-dvh min-h-0 overflow-hidden bg-[#fafbf8] font-sans dark:bg-neutral-950">
         {/* Desktop Sidebar */}
-        <div className="z-20 hidden md:flex h-dvh">
+        <div className="z-20 hidden h-dvh shrink-0 md:flex">
           <Sidebar />
         </div>
 
-        <div className="relative z-10 flex min-w-0 flex-1 flex-col h-dvh overflow-hidden">
+        <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Top Header */}
           <AppHeader />
 
@@ -36,7 +36,7 @@ export default async function DashboardLayout({
           </a>
           <main
             id="dashboard-content"
-            className="flex-1 overflow-y-auto p-4 pb-24 md:p-6 md:pb-6 scrollbar-thin scrollbar-thumb-neutral-200 dark:scrollbar-thumb-neutral-800"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-24 pt-6 sm:px-6 md:pb-8 lg:px-8 lg:pt-8 scrollbar-thin scrollbar-thumb-neutral-200 dark:scrollbar-thumb-neutral-800"
           >
             <div className="mx-auto max-w-7xl">{children}</div>
           </main>

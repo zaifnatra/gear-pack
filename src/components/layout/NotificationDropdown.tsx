@@ -18,6 +18,23 @@ import { Bell, Check, RefreshCw } from "lucide-react";
 import type { Notification } from "@prisma/client";
 import { usePathname } from "next/navigation";
 
+function notificationDestination(value: string | null) {
+  if (!value?.startsWith("/") || /[\\\u0000-\u0020]/.test(value)) return null;
+  try {
+    const url = new URL(value, "https://gearpack.invalid");
+    if (url.origin !== "https://gearpack.invalid") return null;
+    // Reject normalized traversal and restrict notifications to app destinations.
+    if (url.pathname !== value.split(/[?#]/)[0]) return null;
+    return url.pathname === "/dashboard" ||
+      url.pathname.startsWith("/dashboard/") ||
+      /^\/marketplace(?:\/[a-zA-Z0-9_-]+)?$/.test(url.pathname)
+      ? `${url.pathname}${url.search}${url.hash}`
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function NotificationDropdown({ userId }: { userId: string }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -190,6 +207,7 @@ export function NotificationDropdown({ userId }: { userId: string }) {
             )}
             <ul className="space-y-1">
               {notifications.map((note) => {
+                const destination = notificationDestination(note.link);
                 const content = (
                   <>
                     <span className="block text-sm leading-6">
@@ -202,18 +220,15 @@ export function NotificationDropdown({ userId }: { userId: string }) {
                       })}
                       {note.isRead ? " · Read" : " · Unread"}
                     </span>
-                    {note.link && <span className="sr-only">View</span>}
+                    {destination && <span className="sr-only">View</span>}
                   </>
                 );
                 const classes = `block w-full rounded-lg p-3 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800 ${note.isRead ? "" : "bg-emerald-50 dark:bg-emerald-950"}`;
-                const safeLink =
-                  note.link?.startsWith("/dashboard") &&
-                  !note.link.includes("\\");
                 return (
                   <li key={note.id}>
-                    {safeLink ? (
+                    {destination ? (
                       <Link
-                        href={note.link!}
+                        href={destination}
                         onClick={() => {
                           void read(note);
                           setOpenPath(null);

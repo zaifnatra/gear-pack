@@ -5,9 +5,10 @@ import { refreshInbox } from "@/lib/hooks/use-visible-polling";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { TripCard } from "@/components/trips/TripCard";
-import { Map, Plus, Search } from "lucide-react";
+import { Map, Plus } from "lucide-react";
 import { TripSummary, TripFilter, filterTrips, isPastTrip } from "@/lib/trips";
 import { Modal } from "@/components/ui/Modal";
+import { SocialAvatar } from "@/components/social/SocialAvatar";
 import { CreateTripModal } from "@/components/trips/CreateTripModal";
 import { respondToTripInvite } from "@/app/actions/trips";
 import { toast } from "sonner";
@@ -69,25 +70,25 @@ export function TripDashboardView({
   };
 
   return (
-    <div className="space-y-7">
-      <header className="flex items-center justify-between gap-4">
+    <div className="min-w-0 space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-heading text-3xl font-semibold tracking-tight">Trips</h1>
         <button
           onClick={() => setIsCreateModalOpen(true)}
-          className="primary-button shrink-0"
+          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-md bg-emerald-800 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-900 dark:bg-emerald-700 dark:hover:bg-emerald-600"
         >
           <Plus size={17} />
           Create a trip
         </button>
       </header>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-4 dark:border-neutral-800">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-neutral-200 pb-4 dark:border-neutral-800">
         <div aria-label="Filter trips" className="flex flex-wrap gap-1">
           {(["upcoming", "past", "all"] as const).map((value) => (
             <button
               key={value}
               aria-pressed={filter === value}
               onClick={() => setFilter(value)}
-              className={`rounded-lg px-4 py-2.5 text-sm font-medium capitalize ${filter === value ? "bg-emerald-900 text-white dark:bg-emerald-800" : "text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"}`}
+              className={`min-h-10 rounded-md px-3 py-2 text-sm font-medium capitalize ${filter === value ? "bg-emerald-900 text-white dark:bg-emerald-800" : "text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"}`}
             >
               {value}{" "}
               <span className="ml-1 text-xs opacity-70">
@@ -100,17 +101,13 @@ export function TripDashboardView({
             </button>
           ))}
         </div>
-        <div className="relative w-full sm:w-72">
-          <Search
-            size={17}
-            className="absolute left-3 top-3 text-neutral-400"
-          />
+        <div className="w-full sm:w-64 sm:shrink-0">
           <input
             aria-label="Search trips"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search trips or locations"
-            className="field pl-10"
+            className="field"
           />
         </div>
       </div>
@@ -133,19 +130,7 @@ export function TripDashboardView({
                       {trip.name}
                     </h3>
                     <div className="mt-1 flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
-                      <div className="h-5 w-5 overflow-hidden rounded-full bg-neutral-200">
-                        {trip.organizer.avatarUrl ? (
-                          <img
-                            src={trip.organizer.avatarUrl}
-                            alt={trip.organizer.username}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-[10px] font-medium">
-                            {trip.organizer.username.slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
-                      </div>
+                      <SocialAvatar src={trip.organizer.avatarUrl} name={trip.organizer.fullName || trip.organizer.username} size="sm" className="h-5 w-5 text-[10px]" />
                       <span>
                         Invited by{" "}
                         {trip.organizer.fullName || trip.organizer.username}

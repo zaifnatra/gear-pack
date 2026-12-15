@@ -74,6 +74,7 @@ describe("inbox reliability regressions", () => {
   it("concurrent retries send one message and preserve rich reply data", async () => {
     const id = await dm();
     const parent = await chat.sendMessage(id, friend.id, "Where?");
+    expect(parent.data!.updatedAt.getTime()).toBe(parent.data!.createdAt.getTime());
     const results = await Promise.all(
       Array.from({ length: 5 }, () =>
         chat.sendMessage(
@@ -112,6 +113,17 @@ describe("inbox reliability regressions", () => {
     await chat.markAsRead(id, owner.id, second.data!.id);
     await chat.markAsRead(id, owner.id, first.data!.id);
     expect((await chat.getUnreadMessageCount(owner.id)).count).toBe(0);
+  });
+  it("keeps the latest live message visible and unread after a newer message is deleted", async () => {
+    const id = await dm();
+    const live = await chat.sendMessage(id, friend.id, "Bring the tent");
+    const deleted = await chat.sendMessage(id, friend.id, "Wrong meeting point");
+    expect((await chat.deleteMessage(deleted.data!.id, friend.id)).success).toBe(true);
+    const inbox = await chat.getConversations(owner.id);
+    expect(inbox.data![0].messages[0].id).toBe(live.data!.id);
+    expect(inbox.data![0].messages[0].content).toBe("Bring the tent");
+    expect((await chat.getUnreadMessageCount(owner.id)).count).toBe(1);
+    expect((await chat.getMessages(id)).data.find(message => message.id === deleted.data!.id)?.deletedAt).not.toBeNull();
   });
   it("does not mark a later message read when timestamps are identical", async () => {
     const id = await dm();

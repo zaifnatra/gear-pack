@@ -217,6 +217,7 @@ export async function sendMessage(
           throw new Error("Message identifier already used");
         return existing;
       }
+      const createdAt = new Date();
       const created = await tx.message.create({
         data: {
           conversationId,
@@ -224,7 +225,8 @@ export async function sendMessage(
           content,
           replyToId,
           clientMessageId,
-          createdAt: new Date(),
+          createdAt,
+          updatedAt: createdAt,
         },
         include: messageInclude,
       });
@@ -320,6 +322,7 @@ export async function getConversations(userId: string) {
         },
         messages: {
           take: 1,
+          where: { deletedAt: null },
           orderBy: { sequence: "desc" },
         },
       },

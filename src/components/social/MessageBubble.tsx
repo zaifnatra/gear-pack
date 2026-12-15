@@ -66,7 +66,7 @@ export function MessageBubble({
   return (
     <div
       className={cn(
-        "group flex gap-3 mb-1 w-full",
+        "group flex w-full gap-2",
         isMe ? "justify-end" : "justify-start",
       )}
     >
@@ -87,7 +87,7 @@ export function MessageBubble({
 
       <div
         className={cn(
-          "flex min-w-0 flex-col max-w-[85%] sm:max-w-[75%]",
+          "flex min-w-0 max-w-[calc(100%-2.5rem)] flex-col sm:max-w-[80%]",
           isMe ? "items-end" : "items-start",
         )}
       >
@@ -101,12 +101,12 @@ export function MessageBubble({
         {/* Container for Bubble + Actions */}
         <div
           className={cn(
-            "relative flex min-w-0 flex-col gap-1",
-            isMe ? "items-end" : "items-start",
+            "relative flex min-w-0 items-start gap-1",
+            isMe ? "flex-row-reverse" : "flex-row",
           )}
         >
           {/* Message Content */}
-          <div className="flex flex-col">
+          <div className="min-w-0 flex-1">
             {/* Reply Context */}
             {message.replyTo && (
               <div
@@ -129,7 +129,7 @@ export function MessageBubble({
 
             <div
               className={cn(
-                "relative whitespace-pre-wrap break-words [overflow-wrap:anywhere] px-4 py-2 text-[15px] leading-relaxed shadow-sm transition-all",
+                "relative whitespace-pre-wrap break-words [overflow-wrap:anywhere] px-3 py-2 text-sm leading-5",
                 isMe
                   ? "bg-emerald-600 text-white rounded-[1.25rem] rounded-tr-sm"
                   : "bg-white text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100 rounded-[1.25rem] rounded-tl-sm border border-neutral-100 dark:border-neutral-700",
@@ -185,16 +185,27 @@ export function MessageBubble({
             )}
           </div>
 
-          {/* Hover Actions */}
+          {/* Options share the message row and never reserve another line. */}
           {!isDeleted && (
-            <details className="relative">
+            <details
+              className="shrink-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 open:opacity-100"
+              onKeyDown={event => {
+                if (event.key === "Escape") {
+                  event.currentTarget.open = false;
+                  event.currentTarget.querySelector("summary")?.focus();
+                }
+              }}
+              onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+              }}
+            >
               <summary
                 aria-label="Message options"
                 className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
               >
                 <MoreHorizontal size={18} />
               </summary>
-              <div className="flex flex-wrap gap-1 rounded-lg border border-neutral-200 bg-white p-1 dark:border-neutral-700 dark:bg-neutral-900">
+              <div className={cn("absolute top-0 z-20 flex gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-md dark:border-neutral-700 dark:bg-neutral-900", isMe ? "right-0" : "left-0")}>
                 <ActionsButton
                   onClick={() => onReact(message.id, "❤️")}
                   icon={<Smile className="h-4 w-4" />}
@@ -239,12 +250,16 @@ function ActionsButton({
 }) {
   return (
     <button
-      onClick={onClick}
+      onClick={event => {
+        onClick();
+        event.currentTarget.closest("details")?.removeAttribute("open");
+      }}
       aria-label={label}
       title={label}
-      className="min-h-11 min-w-11 rounded-full bg-neutral-100 p-2.5 text-neutral-500 hover:bg-white hover:text-emerald-600 hover:shadow-sm dark:bg-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-700 dark:hover:text-emerald-400 transition-all"
+      className="flex min-h-11 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
     >
       {icon}
+      <span>{label}</span>
     </button>
   );
 }

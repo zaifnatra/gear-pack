@@ -97,6 +97,25 @@ describe("header menu controls", () => {
     await userEvent.click(screen.getByText("Trip invitation"));
     await waitFor(() => expect(mocks.read).toHaveBeenCalledWith("note"));
   });
+  it.each(["/marketplace/listing-123", "/dashboard/social/friend/closet", "/dashboard/trips/123?chat=open"])("opens supported notification destination %s", async link => {
+    mocks.notifications.mockResolvedValue({ success: true, data: [{ ...note, link }] });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByRole("link", { name: /Trip invitation/ })).toHaveAttribute("href", link);
+  });
+  it.each([
+    "https://outside.example/dashboard", "//outside.example/dashboard", "/dashboard\\outside",
+    "/dashboard-other", "/marketplace-other", "/marketplace/id/../../login",
+    "/dashboard/../../login", "/marketplace/id%2F..", "/dashboard\nunsafe", "/dashboard/../profile",
+  ])("keeps unsafe or unsupported notification destination %s as a read-only action", async link => {
+    mocks.notifications.mockResolvedValue({ success: true, data: [{ ...note, link }] });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const action = await screen.findByRole("button", { name: /Trip invitation/ });
+    expect(screen.queryByRole("link", { name: /Trip invitation/ })).not.toBeInTheDocument();
+    await userEvent.click(action);
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledWith("note"));
+  });
   it("shows notification load failures instead of treating them as an empty inbox", async () => {
     mocks.notifications.mockResolvedValue({ success: false });
     render(<NotificationDropdown userId="owner" />);

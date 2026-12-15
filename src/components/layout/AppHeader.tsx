@@ -11,40 +11,41 @@ export async function AppHeader() {
   const userProfile = user ? await getAccountProfile(user.id) : null;
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-neutral-200/80 bg-white dark:bg-neutral-900 dark:border-neutral-800">
-      <div className="flex h-16 items-center justify-between px-4 md:px-6">
+    <header className="sticky top-0 z-40 w-full shrink-0 border-b border-neutral-200/80 bg-white dark:bg-neutral-900 dark:border-neutral-800">
+      <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         {/* Left: Logo & Mobile Profile */}
-        <div className="flex items-center gap-4">
+        <div className="flex shrink-0 items-center md:hidden">
           <Link
             href="/dashboard"
+            aria-label="GearPack home"
             className="flex items-center gap-2 font-bold text-xl tracking-tight text-emerald-900 dark:text-emerald-400 font-heading"
           >
             <Image
               width={32}
               height={32}
               src="/logo-light.svg"
-              alt="Gear-Pack"
+              alt=""
               className="h-8 w-auto dark:hidden"
             />
             <Image
               width={32}
               height={32}
               src="/logo-dark.svg"
-              alt="Gear-Pack"
+              alt=""
               className="hidden h-8 w-auto dark:block"
             />
           </Link>
         </div>
 
         {/* Center: Search (Hidden on small mobile, visible on larger screens) */}
-        <div className="flex flex-1 items-center justify-end px-3 md:justify-center md:px-6">
+        <div className="flex min-w-0 flex-1 items-center justify-end md:justify-start">
           {userProfile && (
             <GlobalSearchTrigger currentUserId={userProfile.id} />
           )}
         </div>
 
         {/* Right: Actions */}
-        <div className="flex items-center gap-2 md:gap-4">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           {userProfile && (
             <NotificationDropdown
               key={userProfile.id}

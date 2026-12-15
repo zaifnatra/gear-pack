@@ -51,6 +51,9 @@ export function ChatInterface({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [newChat, setNewChat] = useState(false);
   const [friends, setFriends] = useState<Friend[]>([]);
+  const [friendError, setFriendError] = useState("");
+  const [loadingFriends, setLoadingFriends] = useState(false);
+  const friendRequestVersion = useRef(0);
   const [selected, setSelected] = useState<string[]>([]);
   const [groupName, setGroupName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -76,22 +79,25 @@ export function ChatInterface({
   }, [currentUserId]);
   useVisiblePolling(loadConversations, 15000, INBOX_CHANGED);
 
+  const loadFriends = useCallback(async () => {
+    const version = ++friendRequestVersion.current;
+    setLoadingFriends(true);
+    setFriendError("");
+    try {
+      const result = await getFriends(currentUserId);
+      if (version !== friendRequestVersion.current) return;
+      if (result.success && result.data) setFriends(result.data);
+      else setFriendError(result.error || "Could not load friends.");
+    } catch {
+      if (version === friendRequestVersion.current) setFriendError("Could not load friends. Try again.");
+    } finally {
+      if (version === friendRequestVersion.current) setLoadingFriends(false);
+    }
+  }, [currentUserId]);
   useEffect(() => {
-    if (!newChat) return;
-    let active = true;
-    getFriends(currentUserId)
-      .then((result) => {
-        if (!active) return;
-        if (result.success && result.data) setFriends(result.data);
-        else setError(result.error || "Could not load friends.");
-      })
-      .catch(() => {
-        if (active) setError("Could not load friends.");
-      });
-    return () => {
-      active = false;
-    };
-  }, [newChat, currentUserId]);
+    const requests = friendRequestVersion;
+    return () => { requests.current++; };
+  }, []);
 
   const create = async () => {
     if (!selected.length || creating) return;
@@ -138,10 +144,10 @@ export function ChatInterface({
     }
   };
   return (
-    <div className="flex h-[calc(100dvh-12rem)] min-h-96 overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+    <div className="@container flex h-[calc(100dvh-11rem)] min-h-0 overflow-hidden md:h-[calc(100dvh-7rem)] rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
       <aside
         aria-label="Conversations"
-        className={`w-full min-h-0 shrink-0 flex-col border-r border-neutral-200 dark:border-neutral-800 md:flex md:w-72 ${active ? "hidden" : "flex"}`}
+        className={`w-full min-h-0 shrink-0 flex-col border-r border-neutral-200 dark:border-neutral-800 @min-[48rem]:flex @min-[48rem]:w-64 ${active ? "hidden" : "flex"}`}
       >
         <div className="flex items-center justify-between border-b border-neutral-200 p-4 dark:border-neutral-800">
           <h1 className="font-heading text-lg font-semibold">Messages</h1>
@@ -150,6 +156,8 @@ export function ChatInterface({
               newChat ? "Cancel new conversation" : "New conversation"
             }
             onClick={() => {
+              if (!newChat) void loadFriends();
+              else friendRequestVersion.current++;
               setNewChat(!newChat);
               setSelected([]);
             }}
@@ -158,7 +166,7 @@ export function ChatInterface({
             {newChat ? <X size={20} /> : <Plus size={20} />}
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-3">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
           {error && (
             <div className="mb-3">
               <p role="alert" className="text-sm text-red-700">
@@ -175,7 +183,9 @@ export function ChatInterface({
           {newChat ? (
             <div className="space-y-3">
               <h3 className="text-sm font-medium">Choose friends</h3>
-              {!friends.length && (
+              {friendError && <div><p role="alert" className="text-sm text-red-700">{friendError}</p><button onClick={() => void loadFriends()} className="mt-2 text-sm text-emerald-700">Try again</button></div>}
+              {loadingFriends && <p role="status" className="text-sm text-neutral-500">Loading friends…</p>}
+              {!loadingFriends && !friendError && !friends.length && (
                 <p className="text-sm text-neutral-500">
                   Add a friend first, or open a trip’s crew chat.{" "}
                   <Link
@@ -319,7 +329,7 @@ export function ChatInterface({
           back={() => setActiveId("")}
         />
       ) : (
-        <div className="hidden flex-1 items-center justify-center p-6 text-center text-sm text-neutral-500 md:flex">
+        <div className="hidden flex-1 items-center justify-center p-6 text-center text-sm text-neutral-500 @min-[48rem]:flex">
           {activeId && loaded
             ? "This conversation is unavailable. Choose another conversation."
             : "Choose a conversation or start a new one."}
@@ -352,8 +362,19 @@ function ConversationPane({
   const [editing, setEditing] = useState<Message | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (input) {
+      input.style.height = "auto";
+      input.style.height = `${Math.min(Math.max(input.scrollHeight, 44), 160)}px`;
+    }
+  }, [draft]);
   const requestVersion = useRef(0);
   const readThrough = useRef("");
+  const readingId = useRef("");
+  const loadedMessages = useRef<Message[]>([]);
+  const historySyncedAt = useRef(0);
+  useEffect(() => { loadedMessages.current = messages; }, [messages]);
   const initialized = useRef(false);
   const pendingSend = useRef<{
     content: string;
@@ -369,6 +390,16 @@ function ConversationPane({
       version.current++;
     };
   }, []);
+  const markVisibleRead = useCallback(async (latest?: Message) => {
+    const scroll = scrollRef.current;
+    if (!latest || !scroll || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 100 || document.visibilityState === "hidden" || latest.id === readThrough.current || latest.id === readingId.current) return;
+    readingId.current = latest.id;
+    try {
+      const result = await markAsRead(conversation.id, currentUserId, latest.id);
+      if (result.success && mounted.current) { readThrough.current = latest.id; refreshInbox(); }
+    } catch { /* Read status will retry when the visible conversation refreshes. */ }
+    finally { readingId.current = ""; }
+  }, [conversation.id, currentUserId]);
   const refresh = useCallback(async () => {
     const version = ++requestVersion.current;
     try {
@@ -384,18 +415,27 @@ function ConversationPane({
           scrollRef.current.scrollTop -
           scrollRef.current.clientHeight <
           100;
+      let refreshed = result.data || [];
+      const newestIds = new Set(refreshed.map(message => message.id));
+      const historicalIds = new Set(loadedMessages.current.filter(message => !newestIds.has(message.id)).map(message => message.id));
+      // Refresh history the reader explicitly loaded, at a slower cadence than new messages.
+      if (historicalIds.size && Date.now() - historySyncedAt.current >= 15000) {
+        let next = result.nextCursor;
+        const pageBudget = Math.ceil(loadedMessages.current.length / 30) + 2;
+        for (let page = 0; next && historicalIds.size && page < pageBudget; page++) {
+          const history = await getMessages(conversation.id, next);
+          if (!mounted.current || version !== requestVersion.current) return;
+          if (!history.success) break;
+          refreshed = [...history.data, ...refreshed];
+          history.data.forEach(message => historicalIds.delete(message.id));
+          next = history.nextCursor;
+        }
+        historySyncedAt.current = Date.now();
+      }
       setMessages((previous) => {
-        const latest = result.data || [];
-        const ids = new Set(latest.map((message) => message.id));
-        return [
-          ...previous.filter((message) => !ids.has(message.id)),
-          ...latest,
-        ].sort((a, b) =>
-          a.sequence != null && b.sequence != null
-            ? a.sequence - b.sequence
-            : new Date(a.createdAt).getTime() -
-                new Date(b.createdAt).getTime() || a.id.localeCompare(b.id),
-        );
+        const ids = new Set(refreshed.map(message => message.id));
+        return [...previous.filter(message => !ids.has(message.id)), ...refreshed].sort((a, b) =>
+          a.sequence != null && b.sequence != null ? a.sequence - b.sequence : new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id));
       });
       if (!initialized.current) setCursor(result.nextCursor || null);
       initialized.current = true;
@@ -406,26 +446,11 @@ function ConversationPane({
           if (scrollRef.current)
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         });
-      const latest = result.data?.at(-1);
-      if (
-        latest &&
-        latest.id !== readThrough.current &&
-        document.visibilityState !== "hidden"
-      ) {
-        const marked = await markAsRead(
-          conversation.id,
-          currentUserId,
-          latest.id,
-        );
-        if (marked.success) {
-          readThrough.current = latest.id;
-          refreshInbox();
-        }
-      }
+      if (nearBottom) await markVisibleRead(result.data?.at(-1));
     } catch {
       if (mounted.current) setError("Could not load messages. Try again.");
     }
-  }, [conversation.id, currentUserId]);
+  }, [conversation.id, markVisibleRead]);
   useVisiblePolling(refresh, 3000);
 
   const older = async () => {
@@ -447,6 +472,7 @@ function ConversationPane({
         ];
       });
       setCursor(result.nextCursor || null);
+      historySyncedAt.current = 0;
       requestAnimationFrame(() => {
         if (scrollRef.current)
           scrollRef.current.scrollTop +=
@@ -542,13 +568,13 @@ function ConversationPane({
   return (
     <section
       aria-label={`Chat with ${meta.name}`}
-      className="flex min-w-0 flex-1 flex-col"
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <header className="flex items-center gap-3 border-b border-neutral-200 p-4 dark:border-neutral-800">
+      <header className="flex shrink-0 items-center gap-3 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800">
         <button
           aria-label="Back to conversations"
           onClick={back}
-          className="rounded-md p-2 text-sm md:hidden"
+          className="min-h-11 shrink-0 rounded-md px-2 text-sm @min-[48rem]:hidden"
         >
           Back
         </button>
@@ -562,7 +588,7 @@ function ConversationPane({
           {meta.name}
         </h2>
       </header>
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div ref={scrollRef} aria-label="Message history" onScroll={() => void markVisibleRead(messages.at(-1))} className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-4">
         {error && (
           <div className="mb-4">
             <p role="alert" className="text-sm text-red-700">
@@ -622,7 +648,7 @@ function ConversationPane({
           />
         ))}
       </div>
-      <div className="border-t border-neutral-200 p-3 dark:border-neutral-800">
+      <div className="shrink-0 border-t border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
         {(reply || editing) && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-neutral-100 p-3 text-sm dark:bg-neutral-800">
             <span className="min-w-0 truncate">
@@ -656,7 +682,7 @@ function ConversationPane({
             aria-label="Message"
             value={draft}
             maxLength={5000}
-            rows={2}
+            rows={1}
             disabled={sending}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -670,13 +696,13 @@ function ConversationPane({
               }
             }}
             placeholder="Message…"
-            className="field min-w-0 flex-1 resize-none"
+            className="min-h-11 min-w-0 flex-1 resize-none overflow-y-auto rounded-md border border-neutral-200 bg-white px-3 py-2.5 text-sm leading-5 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/10 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
           />
           <button
             type="submit"
             aria-label={editing ? "Save message" : "Send message"}
             disabled={!draft.trim() || sending}
-            className="primary-button"
+            className="primary-button min-h-11 shrink-0 px-4 py-2.5"
           >
             {sending ? "Sending…" : editing ? "Save" : "Send"}
           </button>

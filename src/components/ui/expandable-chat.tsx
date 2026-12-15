@@ -37,6 +37,7 @@ interface ExpandableChatProps extends React.HTMLAttributes<HTMLDivElement> {
     icon?: React.ReactNode;
     isOpen?: boolean;
     onOpenChange?: (isOpen: boolean) => void;
+    showToggle?: boolean;
 }
 
 const ExpandableChat: React.FC<ExpandableChatProps> = ({
@@ -47,6 +48,7 @@ const ExpandableChat: React.FC<ExpandableChatProps> = ({
     children,
     isOpen: controlledIsOpen,
     onOpenChange,
+    showToggle = true,
     ...props
 }) => {
     const [internalIsOpen, setInternalIsOpen] = useState(false);
@@ -95,18 +97,19 @@ const ExpandableChat: React.FC<ExpandableChatProps> = ({
                 <Button
                     variant="ghost"
                     size="icon"
-                    className="absolute top-4 right-4 sm:hidden text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-full z-[110]"
+                    aria-label="Close assistant"
+                    className={cn("absolute top-4 right-4 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-full z-[110]", showToggle && "sm:hidden")}
                     onClick={toggleChat}
                 >
                     <X className="h-5 w-5" />
                 </Button>
             </div>
-            <ExpandableChatToggle
+            {showToggle && <ExpandableChatToggle
                 icon={icon}
                 isOpen={isOpen}
                 toggleChat={toggleChat}
                 className="relative z-[100]"
-            />
+            />}
         </div>
     );
 };

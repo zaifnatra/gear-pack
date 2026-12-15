@@ -197,7 +197,8 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
       icon={<Bot className="h-6 w-6" />}
       isOpen={isOpen}
       onOpenChange={handleOpenChange}
-      className="border-none shadow-2xl" // External override if needed, but component handles it.
+      showToggle={false}
+      className="border-none"
     >
       <ExpandableChatHeader className="flex-col items-start gap-0.5 px-6 py-5 bg-transparent border-none">
         <h2 className="text-lg font-semibold flex items-center gap-2 text-neutral-900 dark:text-neutral-100 tracking-tight">

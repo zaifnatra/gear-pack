@@ -36,13 +36,22 @@ describe("message options", () => {
     options.focus();
     await userEvent.keyboard("{Enter}");
     await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+    await userEvent.click(options);
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await userEvent.click(options);
     await userEvent.click(screen.getByRole("button", { name: "React" }));
+    await userEvent.click(options);
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(callbacks.onReply).toHaveBeenCalledWith(message);
     expect(callbacks.onEdit).toHaveBeenCalledWith(message);
     expect(callbacks.onReact).toHaveBeenCalledWith("message", "❤️");
     expect(callbacks.onDelete).toHaveBeenCalledWith(message);
+    expect(options.closest("details")).not.toHaveAttribute("open");
+    await userEvent.click(options);
+    options.focus();
+    await userEvent.keyboard("{Escape}");
+    expect(options.closest("details")).not.toHaveAttribute("open");
+    expect(options).toHaveFocus();
   });
   it("does not expose editing or deletion for messages from others", async () => {
     render(

@@ -305,4 +305,52 @@ describe("chat controls", () => {
     expect(mocks.send.mock.calls[0][4]).toBeTruthy();
     expect(mocks.send.mock.calls[0][4]).toBe(mocks.send.mock.calls[1][4]);
   });
+  it("retries the failed friend fetch without reloading conversations", async () => {
+    mocks.friends.mockRejectedValueOnce(new Error("offline"));
+    render(<ChatInterface currentUserId="owner" />);
+    await userEvent.click(await screen.findByRole("button", { name: "New conversation" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load friends");
+    const conversationRequests = mocks.conversations.mock.calls.length;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: /Alex/ })).toBeInTheDocument();
+    expect(mocks.friends).toHaveBeenCalledTimes(2);
+    expect(mocks.conversations).toHaveBeenCalledTimes(conversationRequests);
+  });
+  it("marks fetched messages read only after the reader returns to the bottom", async () => {
+    let resolve!: (value: unknown) => void;
+    mocks.messages.mockReturnValue(new Promise(done => { resolve = done; }));
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const history = await screen.findByLabelText("Message history");
+    Object.defineProperties(history, { scrollHeight: { value: 1000, configurable: true }, clientHeight: { value: 100, configurable: true }, scrollTop: { value: 0, writable: true, configurable: true } });
+    await act(async () => resolve({ success: true, data: [{ id: "unseen", sequence: 1, content: "New incoming message", senderId: "friend", sender: { id: "friend", username: "Friend", fullName: null, avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), reactions: [] }] }));
+    expect(await screen.findByText("New incoming message")).toBeInTheDocument();
+    expect(mocks.read).not.toHaveBeenCalled();
+    history.scrollTop = 900;
+    fireEvent.scroll(history);
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledWith("chat", "owner", "unseen"));
+  });
+  it.each(["edited", "deleted"])("refreshes %s messages in history the reader loaded", async operation => {
+    let changed = false;
+    const message = (id: string, sequence: number, content: string) => ({ id, sequence, content, senderId: "owner", sender: { id: "owner", username: "Owner", fullName: null, avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), reactions: [] });
+    mocks.messages.mockImplementation((_: string, cursor?: string) => Promise.resolve(cursor ? { success: true, data: [{ ...message("older", 1, changed ? operation === "deleted" ? "Message deleted" : "Updated old message" : "Original old message"), deletedAt: changed && operation === "deleted" ? new Date() : null }], nextCursor: null } : { success: true, data: [message("latest", 31, "Latest message")], nextCursor: "older-page" }));
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Load older messages" }));
+    expect(await screen.findByText("Original old message")).toBeInTheDocument();
+    changed = true;
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByText(operation === "deleted" ? "Message deleted" : "Updated old message")).toBeInTheDocument();
+    expect(screen.queryByText("Original old message")).not.toBeInTheDocument();
+  });
+
+  it("returns to the conversation list and restores an unsent multiline draft", async () => {
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const input = await screen.findByLabelText("Message");
+    fireEvent.change(input, { target: { value: "Meet Saturday\nBring the tent" } });
+    await userEvent.click(screen.getByRole("button", { name: "Back to conversations" }));
+    expect(screen.queryByLabelText("Message")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open Weekend crew" }));
+    expect(await screen.findByLabelText("Message")).toHaveValue("Meet Saturday\nBring the tent");
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
 });
