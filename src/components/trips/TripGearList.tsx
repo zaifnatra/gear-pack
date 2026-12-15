@@ -41,7 +41,8 @@ export function TripGearList({
   const filteredList = selectedList.filter(
     (item) => !hidePacked || !item.isPacked,
   );
-  const packed = selectedList.filter((item) => item.isPacked).length;
+  const activeList = selectedList.filter(item => !item.returnedAt);
+  const packed = activeList.filter((item) => item.isPacked).length;
 
   const mutateItem = async (
     id: string,
@@ -111,7 +112,7 @@ export function TripGearList({
       </div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-500">
         <span>
-          {packed} of {selectedList.length} gear entries packed
+          {packed} of {activeList.length} gear entries packed
         </span>
         <label className="flex cursor-pointer items-center gap-2">
           <input

@@ -509,3 +509,20 @@ model AccountDeletionJob {
   updatedAt DateTime @default(now()) @updatedAt
   @@index([status, nextAttemptAt])
 }
+
+// A discarded object path must never become a new persisted image reference.
+model DiscardedUpload {
+  bucket      String   @db.VarChar(20)
+  path        String   @db.VarChar(200)
+  discardedAt DateTime @default(now())
+
+  @@id([bucket, path])
+}
+
+model AssistantTurnLease {
+  userId    String   @id
+  token     String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}

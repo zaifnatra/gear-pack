@@ -1,6 +1,7 @@
 import { GearSchema } from "@/lib/api/schemas";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
+import { validateGearUpload } from "@/lib/services/gear-uploads";
 import type { Condition } from "@prisma/client";
 
 export type GearItemInput = {
@@ -28,7 +29,7 @@ export async function getGearItems(userId: string, includePrivateNotes = true) {
     return { success: true, data: includePrivateNotes ? gear : gear.map(item => ({ ...item, notes: null })) };
   } catch (error) {
     console.error("Failed to fetch gear:", error);
-    return { success: false, error: "Failed to fetch gear" };
+    return { success: false, error: "Failed to fetch gear", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -36,28 +37,32 @@ export async function createGearItem(userId: string, data: GearItemInput) {
   try {
     const parsed = GearSchema.safeParse(data);
     if (!parsed.success)
-      return { success: false, error: parsed.error.issues[0].message };
+      return { success: false, data: undefined, error: parsed.error.issues[0].message };
     data = parsed.data;
-    if (!(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, error: "You are changing gear too quickly. Please try again later." };
+    if (!(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, data: undefined, error: "You are changing gear too quickly. Please try again later." };
     if (data.weightGrams !== undefined && data.weightGrams < 0) {
-      return { success: false, error: "Weight cannot be negative" };
+      return { success: false, data: undefined, error: "Weight cannot be negative" };
     }
 
-    const newItem = await prisma.gearItem.create({
-      data: {
-        user: { connect: { id: userId } },
-        name: data.name,
-        brand: data.brand || null,
-        weightGrams: data.weightGrams ?? null,
-        category: { connect: { id: data.categoryId } },
-        condition: (data.condition as Condition) || "GOOD",
-        imageUrl: data.imageUrl || null,
-      },
+    return await prisma.$transaction(async tx => {
+      const imageError = await validateGearUpload(tx, userId, data.imageUrl);
+      if (imageError) return { success: false, data: undefined, error: imageError, code: "BAD_REQUEST" as const };
+      const newItem = await tx.gearItem.create({
+        data: {
+          user: { connect: { id: userId } },
+          name: data.name,
+          brand: data.brand || null,
+          weightGrams: data.weightGrams ?? null,
+          category: { connect: { id: data.categoryId } },
+          condition: (data.condition as Condition) || "GOOD",
+          imageUrl: data.imageUrl || null,
+        },
+      });
+      return { success: true, data: newItem };
     });
-    return { success: true, data: newItem };
   } catch (error) {
     console.error("Failed to create gear item:", error);
-    return { success: false, error: "Failed to create gear item" };
+    return { success: false, data: undefined, error: "Failed to create gear item", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -69,37 +74,42 @@ export async function updateGearItem(
   try {
     const parsed = GearSchema.safeParse(data);
     if (!parsed.success)
-      return { success: false, error: parsed.error.issues[0].message };
+      return { success: false, data: undefined, error: parsed.error.issues[0].message };
     data = parsed.data;
-    if (!(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, error: "You are changing gear too quickly. Please try again later." };
-    // Verify ownership
-    const existing = await prisma.gearItem.findUnique({
-      where: { id: gearId },
+    if (!(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, data: undefined, error: "You are changing gear too quickly. Please try again later." };
+    return await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
+      // Verify ownership
+      const existing = await tx.gearItem.findUnique({
+        where: { id: gearId },
+      });
+
+      if (!existing || existing.userId !== userId) {
+        return { success: false, data: undefined, error: "Unauthorized or not found" };
+      }
+
+      if (data.weightGrams !== undefined && data.weightGrams < 0) {
+        return { success: false, data: undefined, error: "Weight cannot be negative" };
+      }
+
+      const imageError = await validateGearUpload(tx, userId, data.imageUrl, existing.imageUrl);
+      if (imageError) return { success: false, data: undefined, error: imageError, code: "BAD_REQUEST" as const };
+      const updatedItem = await tx.gearItem.update({
+        where: { id: gearId },
+        data: {
+          name: data.name,
+          brand: data.brand || null,
+          weightGrams: data.weightGrams ?? null,
+          categoryId: data.categoryId,
+          condition: (data.condition as Condition) || "GOOD",
+          imageUrl: data.imageUrl || null,
+        },
+      });
+      return { success: true, data: updatedItem };
     });
-
-    if (!existing || existing.userId !== userId) {
-      return { success: false, error: "Unauthorized or not found" };
-    }
-
-    if (data.weightGrams !== undefined && data.weightGrams < 0) {
-      return { success: false, error: "Weight cannot be negative" };
-    }
-
-    const updatedItem = await prisma.gearItem.update({
-      where: { id: gearId },
-      data: {
-        name: data.name,
-        brand: data.brand || null,
-        weightGrams: data.weightGrams ?? null,
-        categoryId: data.categoryId,
-        condition: (data.condition as Condition) || "GOOD",
-        imageUrl: data.imageUrl || null,
-      },
-    });
-    return { success: true, data: updatedItem };
   } catch (error) {
     console.error("Failed to update gear item:", error);
-    return { success: false, error: "Failed to update gear item" };
+    return { success: false, data: undefined, error: "Failed to update gear item", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -130,6 +140,6 @@ export async function deleteGearItem(gearId: string, userId: string) {
     });
   } catch (error) {
     console.error("Failed to delete gear item:", error);
-    return { success: false, error: "Failed to delete gear item" };
+    return { success: false, error: "Failed to delete gear item", code: "UNAVAILABLE" as const };
   }
 }

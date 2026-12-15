@@ -26,7 +26,10 @@ export interface BackboardToolCall {
 /** Shape of a run object returned by the Backboard API */
 export interface BackboardRun {
     id?: string
+    message_id?: string
     run_id?: string
+    role?: string
+    content?: BackboardMessage['content'] | null
     status?: string
     tool_calls?: BackboardToolCall[]
     required_action?: {

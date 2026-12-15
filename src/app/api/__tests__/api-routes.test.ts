@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client"
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import type { User } from '@supabase/supabase-js'
 
@@ -135,7 +136,11 @@ describe('API v1 routes', () => {
         it('deletes all application data on account deletion', async () => {
             authAs(user)
             // This plain local database has no Supabase Storage schema.
-            const metadata = vi.spyOn(prisma, '$queryRaw').mockResolvedValueOnce([])
+            const originalRaw = prisma.$queryRaw.bind(prisma)
+            const metadata = vi.spyOn(prisma, '$queryRaw').mockImplementation(((query: TemplateStringsArray | Prisma.Sql, ...values: unknown[]) => {
+                if (Array.isArray(query) && query.join('').includes('FROM storage.objects')) return Promise.resolve([])
+                return originalRaw(query, ...values)
+            }) as typeof prisma.$queryRaw)
             const res = await deleteAccountRoute(jsonRequest('DELETE'))
             metadata.mockRestore()
             expect(res.status).toBe(200)

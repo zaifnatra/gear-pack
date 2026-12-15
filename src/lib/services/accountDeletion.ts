@@ -2,15 +2,18 @@ import { prisma } from '@/lib/prisma'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 const RETRY_MESSAGE = 'Account deletion could not finish. It is saved for retry; you can also retry here.'
+const RUNNING_MESSAGE = 'Account deletion is already running. Please check again shortly.'
+const unavailable = (error: string) => ({ success: false as const, error, code: 'UNAVAILABLE' as const })
+type ClaimedJob = { id: string; userId: string; attempts: number }
 
 /** Persist intent before any external deletion. Never erase an outstanding physical loan. */
 export async function requestAccountDeletion(userId: string) {
-  if (!createAdminClient()) return { success: false, error: 'Account deletion is not configured. Your account has not been changed.' }
+  if (!createAdminClient()) return unavailable('Account deletion is not configured. Your account has not been changed.')
+  let persisted = false
   try {
     const result = await prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`
       const gear = await tx.gearItem.findMany({ where: { userId }, select: { id: true }, orderBy: { id: 'asc' } })
-      // Use the same gear locks as pickup, assignment and marketplace writes.
       const carried = await tx.tripGear.findMany({ where: { OR: [{ carriedById: userId }, { trip: { organizerId: userId } }] }, select: { gearId: true } })
       for (const id of [...new Set([...gear.map(g => g.id), ...carried.map(g => g.gearId)])].sort()) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${id}`}, 0))`
@@ -21,67 +24,95 @@ export async function requestAccountDeletion(userId: string) {
       const job = await tx.accountDeletionJob.upsert({ where: { userId }, create: { userId }, update: {} })
       return { job }
     })
-    if ('error' in result) return { success: false, error: result.error }
+    if ('error' in result) return { success: false as const, error: result.error, code: 'CONFLICT' as const }
+    persisted = true
     return processAccountDeletion(result.job.id, true)
   } catch {
     console.error(JSON.stringify({ event: 'account_deletion_enqueue_failed' }))
-    return { success: false, error: RETRY_MESSAGE }
+    return unavailable(persisted ? RETRY_MESSAGE : 'Could not save your deletion request. Your account has not been deleted. Please try again.')
   }
 }
 
-/** A lease survives request failures. Expired leases can be recovered by maintenance. */
-export async function processAccountDeletion(id: string, immediate = false) {
+async function currentResult(id: string) {
+  const job = await prisma.accountDeletionJob.findUnique({ where: { id }, select: { status: true } })
+  return job?.status === 'COMPLETE' ? { success: true as const } : { success: false as const, error: RUNNING_MESSAGE, code: 'CONFLICT' as const }
+}
+
+async function beforeDeadline<T>(work: PromiseLike<T>, deadline: number): Promise<T> {
+  const remaining = deadline - Date.now()
+  if (remaining <= 0) throw new Error('deadline')
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([Promise.resolve(work), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('deadline')), remaining) })])
+  } finally { if (timer) clearTimeout(timer) }
+}
+
+/** Each atomic claim returns its attempt number, which fences every subsequent write. */
+export async function processAccountDeletion(id: string, immediate = false, deadline = Date.now() + 25_000) {
   const now = new Date()
-  const claimed = await prisma.accountDeletionJob.updateMany({
-    where: { id, status: { not: 'COMPLETE' }, OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }], ...(immediate ? {} : { nextAttemptAt: { lte: now } }) },
-    data: { status: 'RUNNING', lockedUntil: new Date(now.getTime() + 10 * 60_000), attempts: { increment: 1 } },
-  })
-  if (!claimed.count) {
-    const job = await prisma.accountDeletionJob.findUnique({ where: { id }, select: { status: true } })
-    return job?.status === 'COMPLETE' ? { success: true } : { success: false, error: 'Account deletion is already running. Please check again shortly.' }
-  }
-  const job = await prisma.accountDeletionJob.findUniqueOrThrow({ where: { id } })
+  const [job] = await prisma.$queryRaw<ClaimedJob[]>`
+    UPDATE "AccountDeletionJob" SET "status" = 'RUNNING', "lockedUntil" = ${new Date(now.getTime() + 60_000)}, "attempts" = "attempts" + 1, "updatedAt" = ${now}
+    WHERE "id" = ${id} AND "status" <> 'COMPLETE' AND ("lockedUntil" IS NULL OR "lockedUntil" <= ${now})
+      AND (${immediate} OR "nextAttemptAt" <= ${now})
+    RETURNING "id", "userId", "attempts"
+  `
+  if (!job) return currentResult(id)
   let phase = 'photos'
   try {
-    const admin = createAdminClient()
+    const admin = createAdminClient({ signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) })
     if (!admin) throw new Error('unconfigured')
+    const stillOwned = async () => !!(await beforeDeadline(prisma.accountDeletionJob.findFirst({ where: { id, status: 'RUNNING', attempts: job.attempts, lockedUntil: { gt: new Date() } }, select: { id: true } }), deadline))
     for (let batch = 0; batch < 100; batch++) {
-      const objects = await prisma.$queryRaw<{ bucket_id: string; name: string }[]>`
+      if (!(await stillOwned())) return currentResult(id)
+      const objects = await beforeDeadline(prisma.$queryRaw<{ bucket_id: string; name: string }[]>`
         SELECT bucket_id, name FROM storage.objects
         WHERE owner_id = ${job.userId} AND bucket_id IN ('gear', 'avatars', 'trips')
         ORDER BY bucket_id, name LIMIT 100
-      `
+      `, deadline)
       if (!objects.length) break
       for (const bucket of new Set(objects.map(o => o.bucket_id))) {
-        const { error } = await admin.storage.from(bucket).remove(objects.filter(o => o.bucket_id === bucket).map(o => o.name))
+        const { error } = await beforeDeadline(admin.storage.from(bucket).remove(objects.filter(o => o.bucket_id === bucket).map(o => o.name)), deadline)
         if (error) throw new Error('storage')
       }
       if (batch === 99) throw new Error('batch_limit')
     }
     phase = 'auth'
-    const { error } = await admin.auth.admin.deleteUser(job.userId)
+    if (!(await stillOwned())) return currentResult(id)
+    const { error } = await beforeDeadline(admin.auth.admin.deleteUser(job.userId), deadline)
     if (error && error.code !== 'user_not_found' && error.status !== 404) throw new Error('auth')
     phase = 'database'
-    await prisma.$transaction(async tx => {
+    const completed = await prisma.$transaction(async tx => {
+      // Claim completion first to lock the row; any cleanup failure rolls it back.
+      const owned = await tx.accountDeletionJob.updateMany({ where: { id, status: 'RUNNING', attempts: job.attempts, lockedUntil: { gt: new Date() } }, data: { status: 'COMPLETE', lockedUntil: null, lastError: null } })
+      if (!owned.count) return false
       await tx.marketplaceListing.deleteMany({ where: { sellerId: job.userId } })
       await tx.marketplaceListing.updateMany({ where: { reservedById: job.userId, status: 'RESERVED' }, data: { status: 'ACTIVE', reservedById: null, reservedUntil: null } })
       await tx.user.deleteMany({ where: { id: job.userId } })
-      await tx.accountDeletionJob.update({ where: { id }, data: { status: 'COMPLETE', lockedUntil: null, lastError: null } })
+      return true
     })
-    return { success: true }
+    return completed ? { success: true as const } : currentResult(id)
   } catch {
-    // Store only a phase label. Provider responses may contain personal data.
-    await prisma.accountDeletionJob.update({ where: { id }, data: { status: 'FAILED', lockedUntil: null, lastError: phase, nextAttemptAt: new Date(Date.now() + Math.min(24 * 60, 2 ** Math.min(job.attempts, 10)) * 60_000) } })
+    const failed = await prisma.accountDeletionJob.updateMany({ where: { id, status: 'RUNNING', attempts: job.attempts }, data: { status: 'FAILED', lockedUntil: null, lastError: phase, nextAttemptAt: new Date(Date.now() + Math.min(24 * 60, 2 ** Math.min(job.attempts, 10)) * 60_000) } })
+    if (!failed.count) return currentResult(id)
     console.error(JSON.stringify({ event: 'account_deletion_retry_needed', phase }))
-    return { success: false, error: phase === 'photos' ? 'Could not finish removing your photos. Deletion is saved for retry; you can retry here.' : RETRY_MESSAGE }
+    return unavailable(phase === 'photos' ? 'Could not finish removing your photos. Deletion is saved for retry; you can retry here.' : RETRY_MESSAGE)
   }
 }
 
-export async function runMaintenance() {
-  const now = new Date()
-  const jobs = await prisma.accountDeletionJob.findMany({ where: { status: { not: 'COMPLETE' }, nextAttemptAt: { lte: now }, OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] }, orderBy: { nextAttemptAt: 'asc' }, take: 5, select: { id: true } })
-  let completed = 0
-  for (const job of jobs) if ((await processAccountDeletion(job.id)).success) completed++
-  const expired = await prisma.rateLimitBucket.deleteMany({ where: { windowEnd: { lt: now } } })
-  return { attempted: jobs.length, completed, expiredBuckets: expired.count }
+/** Drain fairly within the serverless budget; a slow job cannot monopolize the run. */
+export async function runMaintenance(budgetMs = 45_000, jobBudgetMs = 15_000) {
+  const deadline = Date.now() + budgetMs
+  const expired = await prisma.rateLimitBucket.deleteMany({ where: { windowEnd: { lt: new Date() } } })
+  const expiredAssistantLeases = await prisma.assistantTurnLease.deleteMany({ where: { expiresAt: { lte: new Date() } } })
+  let attempted = 0, completed = 0
+  while (Date.now() < deadline && attempted < 100) {
+    const now = new Date()
+    const jobs = await prisma.accountDeletionJob.findMany({ where: { status: { not: 'COMPLETE' }, nextAttemptAt: { lte: now }, OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] }, orderBy: [{ nextAttemptAt: 'asc' }, { id: 'asc' }], take: Math.min(2, 100 - attempted), select: { id: true } })
+    if (!jobs.length) break
+    attempted += jobs.length
+    const results = await Promise.allSettled(jobs.map(job => processAccountDeletion(job.id, false, Math.min(deadline, Date.now() + jobBudgetMs))))
+    completed += results.filter(result => result.status === 'fulfilled' && result.value.success).length
+  }
+  const remaining = await prisma.accountDeletionJob.count({ where: { status: { not: 'COMPLETE' } } })
+  return { attempted, completed, remaining, expiredBuckets: expired.count, expiredAssistantLeases: expiredAssistantLeases.count }
 }

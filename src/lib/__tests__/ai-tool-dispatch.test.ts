@@ -22,6 +22,7 @@ it("binds model-generated gear mutations to the authenticated caller", async () 
   await pollRun(
     "thread",
     {
+      run_id: "run",
       status: "requires_action",
       tool_calls: [
         {

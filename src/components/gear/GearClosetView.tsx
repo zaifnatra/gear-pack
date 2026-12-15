@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Backpack, Download, Plus, Search } from "lucide-react";
 import { GearGrid } from "@/components/gear/GearGrid";
@@ -26,6 +26,7 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
   const [category, setCategory] = useState("");
   const [sort, setSort] = useState<GearSort>("name");
   const router = useRouter();
+  const formBusy = useRef(false);
   const categories = Array.from(
     new Map(
       initialItems.map((item) => [
@@ -45,10 +46,12 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
     setIsAddModalOpen(true);
   };
   const handleClose = () => {
+    if (formBusy.current) return;
     setIsAddModalOpen(false);
     setEditingItem(null);
   };
   const handleSuccess = () => {
+    formBusy.current = false;
     handleClose();
     router.refresh();
   };
@@ -196,6 +199,7 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
         title={editingItem ? "Edit gear" : "Add new gear"}
       >
         <GearForm
+          onBusyChange={busy => { formBusy.current = busy; }}
           userId={userId}
           onSuccess={handleSuccess}
           initialData={

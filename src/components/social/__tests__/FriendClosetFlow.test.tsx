@@ -16,6 +16,11 @@ const items = [
 ];
 
 describe("friends closet flow", () => {
+  it("opens requests directly when following an invitation notification", () => {
+    render(<SocialDashboardView userId="me" friends={[]} requests={[]} sentRequests={[]} initialView="requests" />);
+    expect(screen.getByRole("button", { name: "Requests" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("heading", { name: "Received" })).toBeInTheDocument();
+  });
   beforeEach(() => { vi.clearAllMocks(); mocks.search.mockResolvedValue({ success: true, data: [alex] }); mocks.send.mockResolvedValue({ success: true }); });
   it("filters existing friends and opens the selected friend's authorized closet route", async () => {
     render(<FriendList friends={[alex, sam]} />);

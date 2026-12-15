@@ -5,6 +5,17 @@ import { getActionUserId, unauthorizedAction } from '@/lib/action-auth'
 import { areFriends } from '@/lib/services/social'
 import * as gearService from '@/lib/services/gear'
 import type { GearItemInput } from '@/lib/services/gear'
+import { discardGearUploads as discardUploads } from '@/lib/services/gear-uploads'
+import { createClient } from '@/lib/supabase/server'
+import { checkRateLimit } from '@/lib/rate-limit'
+
+export async function discardGearUploads(paths: string[]) {
+  const userId = await getActionUserId()
+  if (!userId) return unauthorizedAction
+  if (!(await checkRateLimit(`gear-upload-discard:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, error: 'Please wait before removing more images.', code: 'RATE_LIMITED' as const }
+  const client = await createClient({ timeoutMs: 10_000 })
+  return discardUploads(userId, paths, selected => client.storage.from('gear').remove(selected))
+}
 
 export async function getGearItems(userId: string) {
   const callerId = await getActionUserId()

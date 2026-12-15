@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { NotificationType } from "@prisma/client";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { lockFriendshipPair } from "./friendship-lock";
 
 export async function searchUsers(query: string, currentUserId: string) {
   if (query.length < 2) return { success: true, data: [] };
@@ -39,7 +40,7 @@ export async function searchUsers(query: string, currentUserId: string) {
     return { success: true, data: users };
   } catch (error) {
     console.error("Search users error:", error);
-    return { success: false, error: "Failed to search users" };
+    return { success: false, error: "Failed to search users", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -63,21 +64,21 @@ export async function sendFriendRequest(senderId: string, receiverId: string) {
       };
     }
 
-    // Check if exists
-    const existing = await prisma.friendship.findFirst({
-      where: {
-        OR: [
-          { userId: senderId, friendId: receiverId },
-          { userId: receiverId, friendId: senderId },
-        ],
-      },
-    });
+    return await prisma.$transaction(async (tx) => {
+      await lockFriendshipPair(tx, senderId, receiverId);
+      const existing = await tx.friendship.findFirst({
+        where: {
+          OR: [
+            { userId: senderId, friendId: receiverId },
+            { userId: receiverId, friendId: senderId },
+          ],
+        },
+      });
 
-    if (existing) {
-      return { success: false, error: "Friendship or request already exists" };
-    }
+      if (existing) {
+        return { success: false, error: "Friendship or request already exists" };
+      }
 
-    await prisma.$transaction(async (tx) => {
       const request = await tx.friendship.create({
         data: { userId: senderId, friendId: receiverId, status: "PENDING" },
       });
@@ -91,15 +92,14 @@ export async function sendFriendRequest(senderId: string, receiverId: string) {
           type: NotificationType.FRIEND_REQUEST,
           sourceId: request.id,
           message: `${sender.fullName || sender.username} sent you a friend request`,
-          link: "/dashboard/social",
+          link: "/dashboard/social?view=requests",
         },
       });
+      return { success: true };
     });
-
-    return { success: true };
   } catch (error) {
     console.error("Send request error:", error);
-    return { success: false, error: "Failed to send request" };
+    return { success: false, error: "Failed to send request", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -112,17 +112,22 @@ export async function respondToFriendRequest(
       return { success: false, error: "Invalid response" };
     const pending = await prisma.friendship.findUnique({
       where: { id: requestId },
-      select: { status: true },
+      select: { status: true, userId: true, friendId: true },
     });
     if (!pending || pending.status !== "PENDING")
       return { success: false, error: "Request is no longer pending." };
     await prisma.$transaction(async (tx) => {
+      await lockFriendshipPair(tx, pending.userId, pending.friendId);
       const request = await tx.friendship.findUniqueOrThrow({
         where: { id: requestId },
         include: { friend: true },
       });
       if (request.status !== "PENDING")
         throw new Error("Request is no longer pending");
+      if (await tx.friendship.findFirst({ where: { status: "BLOCKED", OR: [
+        { userId: request.userId, friendId: request.friendId },
+        { userId: request.friendId, friendId: request.userId },
+      ] }, select: { id: true } })) throw new Error("Request is no longer available");
       if (status === "DECLINED")
         await tx.friendship.delete({
           where: { id: requestId, status: "PENDING" },
@@ -156,7 +161,7 @@ export async function respondToFriendRequest(
     return { success: true };
   } catch (error) {
     console.error("Respond request error:", error);
-    return { success: false, error: "Failed to respond to request" };
+    return { success: false, error: "Failed to respond to request", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -191,7 +196,7 @@ export async function getFriends(userId: string) {
     return { success: true, data: friends };
   } catch (error) {
     console.error("Get friends error:", error);
-    return { success: false, error: "Failed to get friends" };
+    return { success: false, error: "Failed to get friends", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -213,7 +218,7 @@ export async function getPendingRequests(userId: string) {
     return { success: true, data: requests };
   } catch (error) {
     console.error("Get requests error:", error);
-    return { success: false, error: "Failed to get requests" };
+    return { success: false, error: "Failed to get requests", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -235,7 +240,7 @@ export async function getSentRequests(userId: string) {
     return { success: true, data: requests };
   } catch (error) {
     console.error("Get sent requests error:", error);
-    return { success: false, error: "Failed to get sent requests" };
+    return { success: false, error: "Failed to get sent requests", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -250,22 +255,25 @@ export async function cancelFriendRequest(requestId: string, userId: string) {
       return { success: false, error: "Unauthorized" };
     }
 
-    await prisma.$transaction([
-      prisma.friendship.delete({ where: { id: requestId } }),
-      prisma.notification.updateMany({
+    return await prisma.$transaction(async tx => {
+      await lockFriendshipPair(tx, request.userId, request.friendId);
+      const current = await tx.friendship.findUnique({ where: { id: requestId } });
+      if (!current || current.userId !== userId || current.status !== "PENDING")
+        return { success: false, error: "Request is no longer pending." };
+      await tx.friendship.delete({ where: { id: requestId, status: "PENDING" } });
+      await tx.notification.updateMany({
         where: {
           sourceId: requestId,
           userId: request.friendId,
           type: "FRIEND_REQUEST",
         },
         data: { isRead: true },
-      }),
-    ]);
-
-    return { success: true };
+      });
+      return { success: true };
+    });
   } catch (error) {
     console.error("Cancel request error:", error);
-    return { success: false, error: "Failed to cancel request" };
+    return { success: false, error: "Failed to cancel request", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -343,7 +351,7 @@ export async function getPublicProfile(
     };
   } catch (error) {
     console.error("Get public profile error:", error);
-    return { success: false, error: "Failed to fetch profile" };
+    return { success: false, error: "Failed to fetch profile", code: "UNAVAILABLE" as const };
   }
 }
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ListingControls } from "../ListingControls";
 import { ListingForm, parseListingPrice } from "../ListingForm";
@@ -44,6 +44,18 @@ const listing: PublicListing = {
   updatedAt: new Date(),
 };
 describe("Marketplace controls", () => {
+  it("expires an owned reservation without retaining message/cancel controls", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<ListingControls listing={{ ...listing, status: "RESERVED", reservedUntil: new Date(Date.now() + 1000) }} viewerId="buyer" reservation={{ conversationId: "chat", reservedUntil: new Date(Date.now() + 1000) }} />);
+      expect(screen.getByRole("button", { name: "Message seller" })).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(1001));
+      expect(screen.getByRole("button", { name: "Reserve for 24 hours" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancel reservation" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Reserved for you.")).not.toBeInTheDocument();
+      expect(mocks.refresh).toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.reserve.mockResolvedValue({

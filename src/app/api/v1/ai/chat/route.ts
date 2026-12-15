@@ -1,4 +1,4 @@
-import { sendAIMessage } from '@/lib/services/aiChat'
+import { AIRateLimitError, AITurnBusyError, sendAIMessage } from '@/lib/services/aiChat'
 import { getApiUser } from '@/lib/supabase/api'
 import { forbidden, parseBody, tooManyRequests, unauthorized } from '@/lib/api/respond'
 import { checkRateLimit } from '@/lib/rate-limit'
@@ -34,7 +34,9 @@ export async function POST(request: Request) {
 
         return NextResponse.json({ success: true, data: result.response })
     } catch (error) {
-        console.error('AI chat failed:', error)
+        if (error instanceof AITurnBusyError) return NextResponse.json({ success: false, code: 'CONFLICT', error: error.message }, { status: 409 })
+        if (error instanceof AIRateLimitError) return tooManyRequests(error.message)
+        console.error(JSON.stringify({ event: 'ai_chat_failed' }))
         return NextResponse.json({ success: false, error: 'PackBot is unavailable right now. Please try again.' }, { status: 502 })
     }
 }

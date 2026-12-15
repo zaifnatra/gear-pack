@@ -5,6 +5,7 @@ import { canAccessMessage } from './messages'
 import { canViewTrip } from './tripAccess'
 import { areFriends } from './social'
 import { z } from 'zod'
+import { lockFriendshipPair } from './friendship-lock'
 
 export const ReportInputSchema = z.object({
   targetType: z.enum(ReportTargetType),
@@ -43,7 +44,7 @@ async function canReportTarget(reporterId: string, input: ReportInput) {
   }
 }
 
-export async function createReport(reporterId: string, input: ReportInput): Promise<{success:boolean;error?:string;data?:{id:string}}> {
+export async function createReport(reporterId: string, input: ReportInput): Promise<{success:boolean;code?:"UNAVAILABLE"|"FORBIDDEN";error?:string;data?:{id:string}}> {
   const parsed = ReportInputSchema.safeParse(input)
   if (!parsed.success) return { success: false, error: 'Choose an accessible item and describe the issue in 500 characters or fewer.' }
   try {
@@ -59,7 +60,7 @@ export async function createReport(reporterId: string, input: ReportInput): Prom
     })
   } catch (error) {
     console.error('Failed to create report:', error)
-    return { success: false, error: 'Failed to submit report' }
+    return { success: false, error: 'Failed to submit report', code: 'UNAVAILABLE' as const }
   }
 }
 
@@ -89,9 +90,9 @@ async function reportedPreview(targetType: ReportTargetType, targetId: string): 
 }
 
 export type ModerationReport = Prisma.ReportGetPayload<{include:{reporter:{select:typeof publicIdentity}}}> & {preview:string|null;targetUrl:string|null;canWithdrawListing?:boolean}
-export async function getModerationReports(actorId: string, status: ReportStatus = 'OPEN', cursor?: string): Promise<{success:boolean;authorized:boolean;error?:string;data?:ModerationReport[];nextCursor?:string|null;operationalCounts?:{failedAccountDeletions:number;pendingAccountDeletions:number}}> {
+export async function getModerationReports(actorId: string, status: ReportStatus = 'OPEN', cursor?: string): Promise<{success:boolean;authorized:boolean;code?:"UNAVAILABLE"|"FORBIDDEN";error?:string;data?:ModerationReport[];nextCursor?:string|null;operationalCounts?:{failedAccountDeletions:number;pendingAccountDeletions:number}}> {
   try {
-    if (!(await isModerator(actorId))) return { success: false, authorized: false, error: 'Moderator access required.' }
+    if (!(await isModerator(actorId))) return { success: false, authorized: false, error: 'Moderator access required.', code: 'FORBIDDEN' as const }
     if (!ReportStatusSchema.safeParse(status).success || (cursor !== undefined && !z.string().min(1).max(100).safeParse(cursor).success))
       return { success: false, authorized: true, error: 'Choose a valid queue filter.' }
     const reports = await prisma.report.findMany({ where: { status }, include: { reporter: { select: publicIdentity } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 26, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) })
@@ -102,13 +103,13 @@ export async function getModerationReports(actorId: string, status: ReportStatus
     return { success: true, authorized: true, data, nextCursor: reports.length > 25 ? data.at(-1)?.id ?? null : null, operationalCounts }
   } catch (error) {
     console.error('Failed to load reports:', error)
-    return { success: false, authorized: true, error: 'Could not load the review queue.' }
+    return { success: false, authorized: true, error: 'Could not load the review queue.', code: 'UNAVAILABLE' as const }
   }
 }
 
 export async function updateReportStatus(actorId: string, reportId: string, status: ReportStatus) {
   try {
-    if (!(await isModerator(actorId))) return { success: false, error: 'Moderator access required.' }
+    if (!(await isModerator(actorId))) return { success: false, error: 'Moderator access required.', code: 'FORBIDDEN' as const }
     if (!z.string().min(1).max(100).safeParse(reportId).success || !ReportStatusSchema.safeParse(status).success)
       return { success: false, error: 'Choose a valid review status.' }
     const report = await prisma.report.findUnique({ where: { id: reportId }, select: { id: true } })
@@ -117,13 +118,13 @@ export async function updateReportStatus(actorId: string, reportId: string, stat
     return { success: true }
   } catch (error) {
     console.error('Failed to update report:', error)
-    return { success: false, error: 'Could not save the review decision.' }
+    return { success: false, error: 'Could not save the review decision.', code: 'UNAVAILABLE' as const }
   }
 }
 
 export async function withdrawReportedListing(actorId: string, reportId: string) {
   try {
-    if (!(await isModerator(actorId))) return { success: false, error: 'Moderator access required.' }
+    if (!(await isModerator(actorId))) return { success: false, error: 'Moderator access required.', code: 'FORBIDDEN' as const }
     if (!z.string().min(1).max(100).safeParse(reportId).success) return { success: false, error: 'Choose a valid report.' }
     return await prisma.$transaction(async tx => {
       const report = await tx.report.findUnique({ where: { id: reportId }, select: { targetId: true, targetType: true } })
@@ -145,7 +146,7 @@ export async function withdrawReportedListing(actorId: string, reportId: string)
     })
   } catch (error) {
     console.error('Failed to withdraw reported listing:', error)
-    return { success: false, error: 'Could not remove this listing. Try again.' }
+    return { success: false, error: 'Could not remove this listing. Try again.', code: 'UNAVAILABLE' as const }
   }
 }
 
@@ -180,16 +181,20 @@ export async function blockUser(blockerId: string, targetId: string) {
 
     // Replace any existing relationship (friendship, pending request)
     // with a single BLOCKED edge owned by the blocker
-    await prisma.$transaction([
-      prisma.friendship.deleteMany({
+    await prisma.$transaction(async tx => {
+      await lockFriendshipPair(tx, blockerId, targetId)
+      const previous = await tx.friendship.findMany({ where: { OR: [
+        { userId: blockerId, friendId: targetId }, { userId: targetId, friendId: blockerId },
+      ] }, select: { id: true } })
+      await tx.friendship.deleteMany({
         where: {
           OR: [
             { userId: blockerId, friendId: targetId, status: { not: 'BLOCKED' } },
             { userId: targetId, friendId: blockerId, status: { not: 'BLOCKED' } },
           ],
         },
-      }),
-      prisma.friendship.upsert({
+      })
+      await tx.friendship.upsert({
         where: { userId_friendId: { userId: blockerId, friendId: targetId } },
         update: { status: 'BLOCKED' },
         create: {
@@ -197,29 +202,36 @@ export async function blockUser(blockerId: string, targetId: string) {
           friendId: targetId,
           status: 'BLOCKED',
         },
-      }),
-    ])
+      })
+      if (previous.length) await tx.notification.updateMany({
+        where: { type: 'FRIEND_REQUEST', sourceId: { in: previous.map(edge => edge.id) }, userId: { in: [blockerId, targetId] }, isRead: false },
+        data: { isRead: true },
+      })
+    })
 
     return { success: true }
   } catch (error) {
     console.error('Failed to block user:', error)
-    return { success: false, error: 'Failed to block user' }
+    return { success: false, error: 'Failed to block user', code: 'UNAVAILABLE' as const }
   }
 }
 
 export async function unblockUser(blockerId: string, targetId: string) {
   try {
-    await prisma.friendship.deleteMany({
+    await prisma.$transaction(async tx => {
+      await lockFriendshipPair(tx, blockerId, targetId)
+      await tx.friendship.deleteMany({
       where: {
         userId: blockerId,
         friendId: targetId,
         status: 'BLOCKED',
       },
+      })
     })
 
     return { success: true }
   } catch (error) {
     console.error('Failed to unblock user:', error)
-    return { success: false, error: 'Failed to unblock user' }
+    return { success: false, error: 'Failed to unblock user', code: 'UNAVAILABLE' as const }
   }
 }

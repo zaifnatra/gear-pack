@@ -13,6 +13,10 @@ const members = [{ id: "owner", name: "Alex" }, { id: "carrier", name: "Sam" }, 
 const item = { id: "tent-row", quantity: 1, carriedById: "carrier", ownerApproval: "PENDING" as const, carrierAcceptance: "PENDING" as const, handedOverAt: null, returnRequestedAt: null, returnedAt: null, gear: { name: "Tent", userId: "owner" } };
 const listItem = (changes = {}) => ({ ...item, tripId: "trip", gearId: "gear", isShared: true, isPacked: false, carrier: { id: "carrier", username: "sam", fullName: "Sam", avatarUrl: null }, gear: { ...item.gear, weightGrams: 1000, brand: null }, ...changes } as unknown as TripGearDetails);
 describe("gear assignments and physical handoffs", () => {
+  it("excludes returned gear from achievable packing progress", () => {
+    render(<TripGearList tripId="trip" currentUserId="carrier" organizerId="organizer" members={members} gearList={[listItem({ isPacked: true }), listItem({ id: "returned-row", isPacked: true, returnedAt: new Date() })]} />);
+    expect(screen.getByText("1 of 1 gear entries packed")).toBeInTheDocument();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.update.mockResolvedValue({ success: true });

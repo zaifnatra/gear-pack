@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { cleanDatabase, createTestCategory, createTestUser } from '@/test/db'
 import { createTrip } from '@/lib/services/trips'
+import { addGearPlanToTrip } from '@/lib/services/tripGear'
 import { applyPlannedKit, createReviewedTrip, getTripPlanContext } from '@/lib/services/tripPlans'
 import { GET as getImport, POST as postImport } from '@/app/api/v1/trips/import/route'
 import { GET as getKit, POST as postKit } from '@/app/api/v1/trips/[id]/kit/route'
@@ -72,6 +73,38 @@ describe('reviewed demo import and reusable crew kits', () => {
     expect((await applyPlannedKit(owner.id, result.tripId, [friendGear.id])).success).toBe(true)
     const proposed = await prisma.tripGear.findUniqueOrThrow({ where: { tripId_gearId: { tripId: result.tripId, gearId: friendGear.id } } })
     expect(proposed).toMatchObject({ isPacked: false, ownerApproval: 'PENDING', carrierAcceptance: 'PENDING', carriedById: friend.id })
+    expect((await prisma.trip.findUniqueOrThrow({ where: { id: result.tripId } })).plannedKit).toEqual([])
+  })
+  it('treats a completed kit submission and mixed applied/pending items as idempotent', async () => {
+    const extra = await prisma.gearItem.create({ data: { userId: friend.id, categoryId: friendGear.categoryId, name: 'Real pot' } })
+    await prisma.tripGear.create({ data: { tripId: sourceId, gearId: extra.id, carriedById: friend.id, isShared: true, ownerApproval: 'ACCEPTED', carrierAcceptance: 'ACCEPTED' } })
+    const result = await createReviewedTrip(owner.id, input({ sourceTripId: sourceId, gearIds: [friendGear.id, extra.id] }))
+    if (!result.success) throw new Error(result.error)
+    await prisma.participant.update({ where: { userId_tripId: { userId: friend.id, tripId: result.tripId } }, data: { status: 'ACCEPTED' } })
+    expect((await applyPlannedKit(owner.id, result.tripId, [friendGear.id])).success).toBe(true)
+    const afterFirst = await prisma.notification.count()
+    expect((await applyPlannedKit(owner.id, result.tripId, [friendGear.id])).success).toBe(true)
+    expect(await prisma.notification.count()).toBe(afterFirst)
+    expect((await applyPlannedKit(owner.id, result.tripId, [friendGear.id, randomUUID()])).success).toBe(false)
+    expect((await applyPlannedKit(owner.id, result.tripId, [friendGear.id, extra.id])).success).toBe(true)
+    const afterMixed = await prisma.notification.count()
+    expect((await applyPlannedKit(owner.id, result.tripId, [friendGear.id, extra.id])).success).toBe(true)
+    expect(await prisma.notification.count()).toBe(afterMixed)
+    expect(await prisma.tripGear.count({ where: { tripId: result.tripId } })).toBe(2)
+    expect((await prisma.trip.findUniqueOrThrow({ where: { id: result.tripId } })).plannedKit).toEqual([])
+    expect((await applyPlannedKit(outsider.id, result.tripId, [friendGear.id])).success).toBe(false)
+  })
+  it('recovers a cleanup failure after the gear proposal committed', async () => {
+    const result = await createReviewedTrip(owner.id, input({ sourceTripId: sourceId, gearIds: [friendGear.id] }))
+    if (!result.success) throw new Error(result.error)
+    await prisma.participant.update({ where: { userId_tripId: { userId: friend.id, tripId: result.tripId } }, data: { status: 'ACCEPTED' } })
+    // Simulate the durable state after proposal commit but before reference cleanup.
+    expect((await addGearPlanToTrip(owner.id, { tripId: result.tripId, gearItems: [{ gearId: friendGear.id, quantity: 1, isShared: true, carriedById: friend.id }] })).success).toBe(true)
+    expect((await prisma.trip.findUniqueOrThrow({ where: { id: result.tripId } })).plannedKit).toHaveLength(1)
+    expect(await prisma.tripGear.count({ where: { tripId: result.tripId } })).toBe(1)
+    const notifications = await prisma.notification.count()
+    expect((await applyPlannedKit(owner.id, result.tripId, [friendGear.id])).success).toBe(true)
+    expect(await prisma.notification.count()).toBe(notifications)
     expect((await prisma.trip.findUniqueOrThrow({ where: { id: result.tripId } })).plannedKit).toEqual([])
   })
   it('rejects reused gear after friendship changes and gear still physically on loan', async () => {

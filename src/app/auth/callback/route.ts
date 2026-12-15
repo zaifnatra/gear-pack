@@ -11,11 +11,15 @@ export async function GET(request: Request) {
     const code = searchParams.get('code')
     // if "next" is in param, use it as the redirect URL
     const next = safeRedirectPath(searchParams.get('next'))
+    const errorDestination = new URL('/login', appOrigin)
+    errorDestination.searchParams.set('error', 'auth')
+    errorDestination.searchParams.set('next', next)
 
     if (!code) {
-        return NextResponse.redirect(`${appOrigin}/login?error=auth`)
+        return NextResponse.redirect(errorDestination)
     }
 
+    try {
     const cookieStore = await cookies()
     const supabase = createServerClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -42,7 +46,7 @@ export async function GET(request: Request) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code)
 
     if (error || !data?.session?.user) {
-        return NextResponse.redirect(`${appOrigin}/login?error=auth`)
+        return NextResponse.redirect(errorDestination)
     }
 
     const user = data.session.user
@@ -61,4 +65,8 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.redirect(`${appOrigin}${next}`)
+    } catch {
+        console.error('Could not complete sign-in callback')
+        return NextResponse.redirect(errorDestination)
+    }
 }

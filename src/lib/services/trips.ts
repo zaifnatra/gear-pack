@@ -1,3 +1,4 @@
+import { validateGearUpload } from "@/lib/services/gear-uploads";
 export { canViewTrip } from "./tripAccess";
 import { TripSchema } from "@/lib/api/schemas";
 import { prisma } from "@/lib/prisma";
@@ -425,19 +426,23 @@ export async function updateTripImage(
   try {
     const trip = await prisma.trip.findUnique({
       where: { id: tripId },
-      select: { organizerId: true },
+      select: { organizerId: true, imageUrl: true },
     });
 
     if (!trip || trip.organizerId !== userId) {
       return { success: false, error: "Unauthorized" };
     }
 
-    await prisma.trip.update({
-      where: { id: tripId },
-      data: { imageUrl },
-    });
+    return await prisma.$transaction(async tx => {
+      const imageError = await validateGearUpload(tx, userId, imageUrl, trip.imageUrl, true);
+      if (imageError) return { success: false, error: imageError, code: "BAD_REQUEST" as const };
+      await tx.trip.update({
+        where: { id: tripId },
+        data: { imageUrl },
+      });
 
-    return { success: true };
+      return { success: true };
+    });
   } catch (error) {
     console.error("Failed to update trip image:", error);
     return { success: false, error: "Failed to update image" };

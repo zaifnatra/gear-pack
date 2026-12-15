@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation'
 import { getTripWeather, TripWeather } from '@/app/actions/weather'
 import { Modal } from '@/components/ui/Modal'
 import { ImageUpload } from '@/components/ui/ImageUpload'
+import { ImageSaveRejectedError } from '@/lib/image-upload'
 import { updateTripImage } from '@/app/actions/trips'
 
 import { TripSummary, tripDayCount } from '@/lib/trips'
@@ -164,7 +165,7 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
                 <div className="flex justify-center">
                     <ImageUpload initialUrl={trip.imageUrl} onUploadComplete={async url => {
                         const result = await updateTripImage(trip.id, url, currentUserId)
-                        if (!result.success) throw new Error(result.error || 'Could not update the cover image.')
+                        if (!result.success) throw new ImageSaveRejectedError(result.error || 'Could not update the cover image.')
                         setIsEditImageOpen(false)
                         router.refresh()
                     }} />
