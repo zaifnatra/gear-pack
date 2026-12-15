@@ -2,6 +2,12 @@
 
 Release history; the latest reliability verification is recorded first below.
 
+## Blocked physical returns through the API — December 15, 2026
+
+The first live interaction-release pass exposed an API preflight mismatch: the locked service allowed an existing physical loan to be returned after blocking, but the API rejected the request before reaching it. The preflight now permits only the assigned carrier's return request and the owner's receipt confirmation after recorded pickup. Other mutations, wrong roles, and returns before pickup remain denied. A database-backed API regression covers those boundaries and repeat receipt confirmation.
+
+The initial production pass passed 183 feature checks but failed seven return/deletion checks; it is not counted as a successful feature pass. All 70 unsigned API boundaries, 14 public routes, and 8 CAD checks passed. All 57 pre-existing core records were retained and all disposable accounts were removed. The follow-up release's final live results are recorded in its pull request.
+
 ## Interaction and access recovery — December 15, 2026
 
 Local verification passed **355 database-backed tests and 393 client/unit tests (748 total)**, TypeScript, and ESLint with zero errors and six existing native-image warnings. The production webpack build passed. No schema migration is needed for this release.

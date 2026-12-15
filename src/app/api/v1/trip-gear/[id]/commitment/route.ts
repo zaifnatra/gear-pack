@@ -9,9 +9,9 @@ export async function POST(request: Request, { params }: Params) {
   const auth = await getApiUser(request)
   if (!auth) return unauthorized()
   const { id } = await params
-  if (!await isTripGearAccessible(id, auth.user.id))
-    return forbidden('Only the organizer, owner, or carrier can manage this gear')
   const parsed = await parseBody(request, z.object({ action: GearCommitmentSchema }).strict())
   if (parsed.response) return parsed.response
+  if (!await isTripGearAccessible(id, auth.user.id, parsed.data.action))
+    return forbidden('Only the organizer, owner, or carrier can manage this gear')
   return respond(await setGearCommitment(id, auth.user.id, parsed.data.action))
 }

@@ -67,6 +67,30 @@ describe('crew gear handoffs', () => {
     expect((await setGearCommitment(row.id, owner.id, 'CONFIRM_RETURN')).success).toBe(false)
     expect((await setGearCommitment(row.id, owner.id, 'OWNER_ACCEPT')).success).toBe(false)
   })
+  it('allows blocked physical returns through the API while denying unrelated roles and new sharing', async () => {
+    const row = await accepted()
+    const context = { params: Promise.resolve({ id: row.id }) }
+    const decide = async (userId: string, action: string) => {
+      session.userId = userId
+      return commitment(new Request('http://localhost/api/v1/trip-gear/' + row.id + '/commitment', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+      }), context)
+    }
+    await prisma.friendship.create({ data: { userId: carrier.id, friendId: owner.id, status: 'BLOCKED' } })
+    expect((await decide(carrier.id, 'REQUEST_RETURN')).status).toBe(403)
+    await prisma.tripGear.update({ where: { id: row.id }, data: { handedOverAt: new Date() } })
+    expect((await decide(outsider.id, 'REQUEST_RETURN')).status).toBe(403)
+    expect((await decide(carrier.id, 'CONFIRM_RETURN')).status).toBe(403)
+    expect((await decide(owner.id, 'OWNER_ACCEPT')).status).toBe(403)
+    const requested = await decide(carrier.id, 'REQUEST_RETURN')
+    expect(requested.status).toBe(200)
+    expect((await requested.json()).data.returnRequestedAt).toBeTruthy()
+    const received = await decide(owner.id, 'CONFIRM_RETURN')
+    expect(received.status).toBe(200)
+    expect((await received.json()).data.returnedAt).toBeTruthy()
+    expect((await decide(owner.id, 'CONFIRM_RETURN')).status).toBe(200)
+    expect((await prisma.gearItem.findUniqueOrThrow({ where: { id: gear.id } })).userId).toBe(owner.id)
+  })
   it('auto-accepts only the actual caller’s roles for their own gear', async () => {
     const own = await addGearToTrip(trip.id, gear.id, owner.id)
     expect(own.data).toMatchObject({ ownerApproval: 'ACCEPTED', carrierAcceptance: 'ACCEPTED', carriedById: owner.id })

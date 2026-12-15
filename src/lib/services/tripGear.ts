@@ -522,9 +522,15 @@ export async function addMultipleGearToTrip(
  * Ownership guard used by the API layer: verifies a trip-gear row belongs to
  * a trip the user has joined before allowing mutations.
  */
-export async function isTripGearAccessible(tripGearId: string, userId: string) {
+export async function isTripGearAccessible(tripGearId: string, userId: string, action?: GearCommitmentAction) {
   const item = await prisma.tripGear.findUnique({ where: { id: tripGearId }, include: detailInclude });
   if (!item || !(await fullyJoined(prisma, item.tripId, [userId])) ||
       ![item.trip.organizerId, item.gear.userId, item.carriedById].includes(userId)) return false;
+  // Returning an existing physical loan must remain possible after a block.
+  // The locked service still rechecks membership, account state, and the decision.
+  if (item.handedOverAt && (
+    (action === "REQUEST_RETURN" && userId === (item.carriedById ?? item.gear.userId)) ||
+    (action === "CONFIRM_RETURN" && userId === item.gear.userId)
+  )) return true;
   return !(await blockedPairs(prisma, [[userId, item.gear.userId], [userId, item.carriedById ?? item.gear.userId], [item.gear.userId, item.carriedById ?? item.gear.userId]]));
 }
