@@ -14,6 +14,16 @@ Five authentication email templates preserve `{{ .ConfirmationURL }}` and use th
 
 A read-only Backboard assistant lookup returned HTTP 401 with the configured production credentials. Provider failures are handled and tested, but genuine production replies remain blocked pending updated credentials. Moderator access was configured for the uniquely verified `zaif` account. No real conversations or listings were used to test moderation.
 
+## Reliability production release
+
+[PR #32](https://github.com/zaifnatra/gear-pack/pull/32) merged as `6d4609fea7aedf46dab20d74cb284bf7181eec99` after application CI passed, and deployed to [GearPack](https://gear-pack.vercel.app) as Vercel deployment `JA7NL4Q24x4LdAx8DrfhmxCgGb73`.
+
+All **178 live feature checks, 70 unsigned API boundaries, 14 public entry/deep links, and 8 CAD marketplace checks passed**. The route harness was updated to expect the already-shipped Canadian marketplace copy. New live cases exercised carrier/quantity reassignment, owner approval, carrier acceptance, pickup permissions, unreturned-loan deletion guards, return requests and receipt confirmation, retained gear ownership, reviewed source kits, fresh invitations, and idempotent import/application retries. These checks used only disposable synthetic accounts, trips, messages, reports, and photos. All test accounts and uploaded photos were removed.
+
+The two additive private-table migrations completed on Supabase. All 147 pre-release records remain present, Prisma reports no schema drift, and `DiscardedUpload`/`AssistantTurnLease` have RLS enabled with direct reads denied to `anon` and `authenticated`. This verifies record retention and functional behavior, not sustained capacity or a complete browser/accessibility audit.
+
+The themed email templates are committed but **not applied to hosted Supabase**. Browser permissions blocked dashboard editing and visual preview. The built-in sender/footer may remain provider-branded; configuring a verified custom SMTP sender is separate work. Production PackBot still needs valid credentials after the read-only assistant lookup returned 401. The user's screenshot confirms reset-email delivery, while actual signup confirmation and password-change completion remain unverified.
+
 ## Earlier automated results
 
 | Check                                            | Result                                                                                                                                            |
