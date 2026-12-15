@@ -18,7 +18,7 @@ GearPack lets hiking friends browse each other’s gear closets and build trips 
 | Assistant      | Backboard                                   | PackBot threads, conversation history, and tool calls for outdoor planning. Access is gated by the user's `isPaid` field.                                             |
 | Weather        | Open-Meteo                                  | Forecast data for trip coordinates and dates.                                                                                                                         |
 | Testing        | Vitest, Testing Library, Happy DOM          | Database-backed service/API tests, interactive component tests, and unit tests.                                                                                       |
-| Delivery       | GitHub Actions, Docker                      | Automated checks and a single application container.                                                                                                                  |
+| Delivery       | Vercel, GitHub Actions, Docker               | Vercel hosts Next.js; GitHub Actions runs checks. Docker provides an optional application container.                                                                    |
 
 ## How it works
 

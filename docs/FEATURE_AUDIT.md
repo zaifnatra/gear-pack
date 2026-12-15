@@ -10,7 +10,7 @@ This is a feature-by-feature verification record and prioritized next phase. It 
 | Signup-free trip planning | Browser friend selection, closet gear selection, carrying/packing, reload, optional signup; component state/recovery tests | Automatically import a demo trip after account creation |
 | Demo chat and marketplace | Browser sample reservation/cancellation, seller chat, crew chat; per-trip message/navigation regression | Demo is explicitly sample data |
 | Email/username login, Google, logout | Real production browser login, invalid-password error, intended redirect, reload persistence, logout/route guards, Google return | Real mailbox signup/confirmation/reset delivery remains unverified |
-| Profile and avatars | Profile CRUD API, owner-folder Storage upload/public bytes, client upload failure/auth-expiry/retry regressions | Full signed-in browser upload pass |
+| Profile and avatars | Profile CRUD API, owner-folder Storage upload/public bytes, actual browser upload/save/reload, client upload failure/auth-expiry/retry regressions | Broader avatar format/device checks |
 | Appearance/settings | Component theme controls and interrupted-deletion retry regression | Broader visual theme/accessibility audit |
 | Closet gear | Live create/read/edit/delete, weight/name/URL validation, owner/outsider checks, real image upload/bytes; local transaction tests | Import/reusable kits are future features |
 | Friends/closets | Live request/accept/cancel, pending/sent lists, profile/closet privacy, block/unblock; local reverse-block regressions | Discoverable web block/report/unfriend controls; preserve friend context into real trip creation |
@@ -23,7 +23,7 @@ This is a feature-by-feature verification record and prioritized next phase. It 
 | Weather | Real production forecast and invalid-date error; client stale-response/error recovery; server deadlines | Provider-wide outages and historical/far-future forecast limits |
 | PackBot | Local tool authorization, bounded input and client history/draft/dismissal recovery regressions | Real Backboard response still unverified; paid access is gated, no billing/upgrade flow |
 | Waitlist | Database-backed validation/duplicate tests; visible Join control, draft retention and polling recovery regressions | Public abuse protection; consider retiring this pre-launch page |
-| Account deletion | Local real-DB/provider regressions for owned photos, failed cleanup/retry, batch removal and account lifecycle | Hosted upload-then-delete check recorded below; cross-provider failures still need durable jobs |
+| Account deletion | Local real-DB/provider regressions for owned photos, failed cleanup/retry, batch removal; hosted deletion while owning photos, other owner preserved | Cross-provider failures still need durable jobs |
 | Database/storage security | RLS/grant/constraint/migration tests, live cross-account upload/delete denial and private projection checks | Shared rate limiting, error monitoring, sustained load and recovery drills |
 
 Every protected API method was inventoried directly from route exports: **63 live unsigned requests returned 401**. Public auth registration/reset are intentionally excluded from that guard check; public marketplace GET endpoints remain accessible. This is an authentication boundary check, not complete behavioral coverage for every API method.
@@ -53,4 +53,8 @@ Shared packing, gear lists and borrowing alone are already offered by [RuckList]
 
 ## Release evidence
 
-Local suites, production rollout and final hosted checks are recorded in QA.md after completion. Production integration fixtures are disposable accounts/listings/trips/messages/uploads, with cleanup restricted to those fixtures. Real users' conversations and listings are not used for mutation testing.
+Release `c87900c` is live at https://gear-pack.vercel.app and passed application CI. The local suites passed **257 backend and 255 client/unit tests (512 total)**; types and the production build passed, with zero lint errors and eight existing native-image warnings. All **151 live integration checks, 63 unsigned API boundary checks and 14 public entry/deep-link checks passed**. These are different verification layers, not a code-coverage percentage or load-test claim.
+
+Browser checks exercised guest friend/gear selection, carrying/packing persistence, reservations/cancellation and seller chat. A disposable signed-in account uploaded/saved an avatar, edited a profile, created/edited gear, created a solo trip through native date entry, added closet gear, packed it and reloaded successfully. Assistant Escape dismissal and Google login were verified. All synthetic accounts and uploads were removed, and the original Google session restored. Real users' conversations and listings were not used for mutation testing.
+
+Email signup/confirmation/reset delivery, password-change completion and genuine Backboard responses remain separate verification gaps. Password changes require the user to complete credential entry. This report does not claim every live UI button or every failure combination was exercised. See [QA.md](QA.md) for release history.
