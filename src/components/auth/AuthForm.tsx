@@ -132,50 +132,29 @@ export function AuthForm({
   };
 
   return (
-    <main className="relative grid min-h-dvh bg-white text-neutral-900 lg:grid-cols-2">
-      <div className="absolute inset-0 bg-neutral-900 lg:hidden">
-        <Image
-          src={publicAsset("/signinpicture.jpeg")}
-          alt=""
-          fill
-          priority
-          sizes="100vw"
-          className="object-cover opacity-65"
-        />
-        <div className="absolute inset-0 bg-black/20" />
-      </div>
-      <div className="relative hidden min-h-dvh items-center justify-center overflow-hidden bg-neutral-900 lg:flex">
+    <main className="grid min-h-dvh bg-[#fafbf8] text-neutral-800 lg:grid-cols-[1fr_1.1fr]">
+      <div className="relative h-40 overflow-hidden bg-neutral-900 sm:h-52 lg:h-auto lg:min-h-dvh">
         <Image
           src={publicAsset("/signinpicture.jpeg")}
           alt="Hiking adventure in the mountains"
           fill
           priority
-          sizes="50vw"
+          sizes="(min-width:1024px) 48vw, 100vw"
           className="object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/35 to-black/10" />
-        <div className="relative max-w-xl px-12 xl:px-16">
-          <p className="font-heading text-[clamp(3rem,4.5vw,4.5rem)] font-bold leading-[1.08] tracking-tight text-white">
-            Know who’s bringing what.
-          </p>
-          <p className="mt-6 max-w-sm text-base leading-7 text-white/85">
-            Make a trip packing list, share the gear, and head out with your
-            crew.
-          </p>
-        </div>
       </div>
-      <div className="relative flex min-h-dvh items-center justify-center p-5 sm:p-10 lg:px-12 lg:py-10">
-        <div className="w-full max-w-[420px] rounded-2xl bg-white/95 p-7 shadow-2xl backdrop-blur-sm sm:p-9 lg:rounded-none lg:bg-white lg:p-0 lg:shadow-none lg:backdrop-blur-none">
-          <div className="mb-8 text-center">
+      <div className="flex items-center justify-center px-6 py-8 sm:px-10 sm:py-12 lg:px-16">
+        <div className="w-full max-w-sm">
+          <div className="mb-7">
             <Link
-              href="/"
-              aria-label="GearPack home"
-              className="mb-8 inline-flex items-center gap-2.5 font-heading text-xl font-semibold tracking-tight"
+              href={demoTrip ? "/try?view=trips&trip=custom" : "/try"}
+              aria-label="GearPack demo"
+              className="mb-9 inline-flex items-center gap-2.5 font-heading text-xl font-semibold tracking-tight"
             >
-              <Image src="/logo-light.svg" alt="" width={36} height={36} />
+              <Image src="/logo-light.svg" alt="" width={28} height={28} />
               GearPack
             </Link>
-            <h1 className="font-heading text-3xl font-bold tracking-tight">
+            <h1 className="font-heading text-3xl font-medium tracking-tight">
               {view === "login"
                 ? "Welcome back"
                 : view === "signup"
@@ -184,14 +163,14 @@ export function AuthForm({
             </h1>
             <p className="mt-2 text-sm leading-6 text-neutral-500">
               {view === "login"
-                ? "Sign in to open your trips and packing lists."
+                ? "Your crew and gear, all here."
                 : view === "signup"
-                  ? "Create an account to organize your gear and plan your next trip."
+                  ? "Open your closet. Plan with friends."
                   : "Enter your email and we’ll send you a reset link."}
             </p>
           </div>
           {status?.type === "success" ? (
-            <div role="status" className="rounded-2xl bg-emerald-50 p-6">
+            <div role="status" className="border-y border-neutral-200 py-6">
               <h3 className="font-heading text-xl font-semibold">
                 Check your inbox.
               </h3>
@@ -435,12 +414,9 @@ export function AuthForm({
               </p>
             </>
           )}
-          <Link href={demoTrip ? "/try?view=trips&trip=custom" : "/try"} className="secondary-button mt-6 w-full">
+          <Link href={demoTrip ? "/try?view=trips&trip=custom" : "/try"} className="mt-6 block border-t border-neutral-200 pt-5 text-center text-sm font-medium text-[#36523b]">
             {demoTrip ? "Back to your demo trip" : "Use without an account"}
           </Link>
-          <p className="mt-2 text-center text-xs text-neutral-500">
-            Start packing now. Sign in when you need online collaboration.
-          </p>
           {!configured && (
             <p className="mt-5 text-center text-xs text-neutral-400">
               Sign-in is unavailable in this preview.
