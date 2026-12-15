@@ -46,7 +46,7 @@ flowchart TD
     Services --> AI[Backboard · PackBot]
 ```
 
-For example, adding gear to a trip follows this path. Both the website and API verify membership; the service also checks that the equipment belongs to the caller.
+Adding gear to a trip verifies accepted membership. Shared gear can come from the caller or an accepted friend who has joined the trip; personal gear must belong to the caller. Ownership stays with the closet owner.
 
 ```mermaid
 sequenceDiagram
@@ -59,7 +59,7 @@ sequenceDiagram
     Action->>Auth: Resolve session user
     Auth-->>Action: Authenticated user ID
     Action->>Service: Verify accepted trip membership
-    Service->>DB: Check membership and gear ownership
+    Service->>DB: Check membership, friendship, and closet access
     Service->>DB: Add equipment to the packing list
     DB-->>Service: Saved records
     Service-->>Action: Success or a useful error
