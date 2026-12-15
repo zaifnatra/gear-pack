@@ -62,3 +62,7 @@ The original landing photo, four dashboard banners, and category illustrations n
 5. Verify the landing, banners, category thumbnails, and a real user upload in the deployed browser. Inspect requests for successful remote image responses. Rollback can restore the previous public base URL and rebuild; retained local files also support an unconfigured deployment.
 
 A bucket stores the original bytes; an image URL tells the browser where to fetch them. Next.js optimizes those remote photos on configured hosts. A public URL is readable by anyone who has it, so these buckets are only for shareable photos.
+
+## Current production release
+
+On December 15, 2026, release `ea6582150cd8304ffccfbaa057f30afdeb438b9f` was deployed to https://gear-pack.vercel.app in the existing `gear-pack` Vercel project. Deployment `HFmMsKCeR1r9r3LfMiUz1HJCQkBD` is ready. Application CI and 44 canonical-runtime integration checks passed; original data retention was verified. See [QA](QA.md#production-verification--december-15-2026) for coverage and remaining provider checks. PR #29 remains open; production was deployed from the approved feature branch using the official Vercel CLI.
