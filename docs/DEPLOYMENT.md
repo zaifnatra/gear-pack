@@ -11,7 +11,7 @@ The interactive `/try` demo works without Supabase. Personal plans at `/try/plan
 ## Configure Supabase
 
 1. Create a project in a region near the planned Vercel runtime. Store credentials in provider environment settings, never in Git or chat.
-2. Set application connection `DATABASE_URL` and schema connection `DIRECT_URL`. Select a connection mode and application pool size for the runtime using [Supabase's connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres) and [Prisma setup](https://supabase.com/docs/guides/database/prisma). The runtime defaults to five connections per instance; validate the total connection budget before increasing serverless concurrency. Test transactions through the chosen pooler.
+2. Set application connection `DATABASE_URL` to the Supabase transaction pooler on port 6543 for Vercel, with `DATABASE_POOL_MAX=2`. Set schema connection `DIRECT_URL` to the direct/session connection on port 5432. See [Supabase's connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres) and [Prisma setup](https://supabase.com/docs/guides/database/prisma). Validate the total connection budget before increasing serverless concurrency. Test transactions through the chosen pooler.
 3. On a **new empty application database**, apply the committed baseline using `npx prisma migrate deploy`, then `npx prisma db seed`. The CLI uses `DIRECT_URL` when provided. Run migrations as an explicit release step, not on every web request.
 4. Protect the application tables from direct browser Data API access. Either exclude their schema from exposure or enable tested RLS policies. Prisma's server credentials and shared service checks are the application access boundary; do not accidentally expose the same tables through permissive REST permissions.
 5. Configure email/password Auth, working verification/reset email delivery, site URL, and `/auth/callback` allowlist. Google OAuth can follow after the email flow passes.
@@ -29,7 +29,7 @@ Import this GitHub repository using the Next.js preset. Use Node 24, `npm ci`, a
 | `NEXT_PUBLIC_SUPABASE_URL`      | Supabase project URL                                                                |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public client key                                                                   |
 | `DATABASE_URL`                  | Runtime PostgreSQL connection                                                       |
-| `DATABASE_POOL_MAX`             | Runtime connections per instance, defaults to 5; plan aggregate capacity            |
+| `DATABASE_POOL_MAX`             | Set to 2 for this deployment; plan aggregate capacity across instances              |
 | `DIRECT_URL`                    | Schema/seed connection for release tooling, only where required                     |
 | `SUPABASE_SERVICE_ROLE_KEY`     | Server-only account administration; required for the existing delete-account action |
 

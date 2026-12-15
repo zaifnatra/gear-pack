@@ -15,7 +15,7 @@ Open [localhost:3000](http://localhost:3000). The welcome screen renders immedia
 ### Connect Supabase
 
 1. Create a Supabase project. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.local`.
-2. Set `DATABASE_URL` to the PostgreSQL connection for application queries. With Prisma’s pg adapter, use a direct or session-pooler connection. Set `DIRECT_URL` if schema commands use a different direct connection.
+2. Set `DATABASE_URL` to the PostgreSQL connection for application queries. For Supabase on Vercel, use the transaction pooler on port 6543 and set `DATABASE_POOL_MAX=2`. Use port 5432 for the direct/session migration connection in `DIRECT_URL`. Local PostgreSQL can use its normal direct connection for both.
 3. Set `NEXT_PUBLIC_APP_ORIGIN` to the actual app URL. In Supabase Auth URL Configuration, set the site URL and allow `/auth/callback` on your local and deployed origins.
 4. To enable Google sign-in, configure the Google provider in Supabase Auth. Google credentials belong in Supabase’s provider configuration.
 5. Apply `supabase/storage-policies.sql` before deploying the uploader. It provisions public `gear` and `avatars` image buckets with owner-folder write policies and restrictive guards. New uploads use verified user IDs and UUID filenames; migrate legacy root-level objects deliberately. Publish site photos with `scripts/upload-site-assets.mjs` and configure `NEXT_PUBLIC_ASSET_BASE_URL`; see [image setup](DEPLOYMENT.md#site-photos-and-image-urls).
