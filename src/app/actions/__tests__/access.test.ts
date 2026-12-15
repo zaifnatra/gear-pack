@@ -147,7 +147,7 @@ describe("web action access boundaries", () => {
       data: { userId: owner.id, categoryId: category.id, name: "Tent" },
     });
     const row = await prisma.tripGear.create({
-      data: { tripId: trip.id, gearId: item.id },
+      data: { tripId: trip.id, gearId: item.id, carriedById: owner.id, ownerApproval: "ACCEPTED", carrierAcceptance: "ACCEPTED" },
     });
     expect((await packing.getTripGear(trip.id)).success).toBe(false);
     expect((await packing.togglePacked(row.id, true)).success).toBe(false);

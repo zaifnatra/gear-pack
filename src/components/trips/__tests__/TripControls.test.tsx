@@ -99,6 +99,16 @@ describe("trip controls", () => {
     expect(mocks.invite).toHaveBeenCalledWith("new-trip", "friend-a", "owner");
   });
 
+  it("retains the closet friend as the initial invitation choice", async () => {
+    render(<CreateTripModal userId="owner" initialFriendId="friend-a" onSuccess={vi.fn()} />);
+    expect(await screen.findByRole("checkbox", { name: /Maya/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Leo/ })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Continue with 1 friend" }));
+    await userEvent.type(screen.getByLabelText("Trip Name"), "Closet trip");
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    await waitFor(() => expect(mocks.invite).toHaveBeenCalledWith("new-trip", "friend-a", "owner"));
+  });
   it("keeps entered data and shows backend errors when creation fails", async () => {
     mocks.create.mockResolvedValue({
       success: false,
@@ -217,8 +227,14 @@ describe("trip controls", () => {
       isShared: true,
       isPacked: false,
       quantity: 1,
-      carriedById: null,
+      carriedById: "owner",
       carrier: null,
+      ownerApproval: "ACCEPTED" as const,
+      carrierAcceptance: "ACCEPTED" as const,
+      handedOverAt: null,
+      returnRequestedAt: null,
+      returnedAt: null,
+      updatedAt: new Date(),
       gear: {
         id: "gear",
         name: "Tent",
@@ -281,6 +297,7 @@ describe("trip controls", () => {
             ...gear[0],
             id: "other",
             isShared: false,
+            carriedById: "other",
             gear: {
               ...gear[0].gear,
               userId: "other",
@@ -302,7 +319,7 @@ describe("trip controls", () => {
       <TripGearList
         tripId="trip"
         currentUserId="owner"
-        gearList={[{ ...gear[0], isPacked: true }]}
+        gearList={[{ ...gear[0], isPacked: true, carriedById: null }]}
       />,
     );
     expect(screen.getByText("No carrier assigned")).toBeInTheDocument();

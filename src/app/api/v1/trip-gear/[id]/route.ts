@@ -1,4 +1,4 @@
-import { isTripGearAccessible, removeGearFromTrip, togglePacked } from '@/lib/services/tripGear'
+import { isTripGearAccessible, removeGearFromTrip, updateTripGear } from '@/lib/services/tripGear'
 import { getApiUser } from '@/lib/supabase/api'
 import { forbidden, parseBody, respond, unauthorized } from '@/lib/api/respond'
 import { z } from 'zod'
@@ -6,8 +6,10 @@ import { z } from 'zod'
 type Params = { params: Promise<{ id: string }> }
 
 const PackedSchema = z.object({
-    isPacked: z.boolean(),
-})
+    isPacked: z.boolean().optional(),
+    quantity: z.number().int().min(1).max(100).optional(),
+    carriedById: z.string().min(1).max(100).optional(),
+}).strict().refine(data => Object.keys(data).length > 0, 'Choose a change')
 
 export async function PATCH(request: Request, { params }: Params) {
     const auth = await getApiUser(request)
@@ -21,7 +23,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const parsed = await parseBody(request, PackedSchema)
     if (parsed.response) return parsed.response
 
-    return respond(await togglePacked(id, parsed.data.isPacked))
+    return respond(await updateTripGear(id, auth.user.id, parsed.data))
 }
 
 export async function DELETE(request: Request, { params }: Params) {
@@ -33,6 +35,6 @@ export async function DELETE(request: Request, { params }: Params) {
         return forbidden('Only trip participants can modify the gear list')
     }
 
-    const result = await removeGearFromTrip(id)
+    const result = await removeGearFromTrip(id, auth.user.id)
     return respond({ success: result.success, ...(result.error ? { error: result.error } : {}) })
 }

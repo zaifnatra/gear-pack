@@ -1,0 +1,100 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { prisma } from '@/lib/prisma'
+import { cleanDatabase, createTestCategory, createTestUser } from '@/test/db'
+import { createTrip } from '@/lib/services/trips'
+import { applyPlannedKit, createReviewedTrip, getTripPlanContext } from '@/lib/services/tripPlans'
+import { GET as getImport, POST as postImport } from '@/app/api/v1/trips/import/route'
+import { GET as getKit, POST as postKit } from '@/app/api/v1/trips/[id]/kit/route'
+vi.mock('@/lib/supabase/api', () => ({ getApiUser: vi.fn().mockResolvedValue(null) }))
+vi.mock('@/lib/action-auth', () => ({ getActionUserId: vi.fn().mockResolvedValue(null), unauthorizedAction: { success: false, error: 'Sign in to continue.' } }))
+import * as actions from '@/app/actions/tripPlans'
+
+describe('reviewed demo import and reusable crew kits', () => {
+  let owner: Awaited<ReturnType<typeof createTestUser>>, friend: typeof owner, outsider: typeof owner
+  let ownGear: Awaited<ReturnType<typeof prisma.gearItem.create>>, friendGear: typeof ownGear, sourceId: string
+  const input = (patch: Record<string, unknown> = {}) => ({ importKey: randomUUID(), trip: { name: 'Reviewed trip', startDate: '2027-03-01', type: 'OVERNIGHT', difficulty: 'MODERATE', visibility: 'FRIENDS_ONLY' }, friendIds: [friend.id], gearIds: [ownGear.id], ...patch })
+  beforeEach(async () => {
+    await cleanDatabase()
+    owner = await createTestUser(); friend = await createTestUser(); outsider = await createTestUser()
+    await prisma.friendship.create({ data: { userId: owner.id, friendId: friend.id, status: 'ACCEPTED' } })
+    const category = await createTestCategory()
+    ownGear = await prisma.gearItem.create({ data: { userId: owner.id, categoryId: category.id, name: 'Real tent', notes: 'Private owner note' } })
+    friendGear = await prisma.gearItem.create({ data: { userId: friend.id, categoryId: category.id, name: 'Real stove', notes: 'Private friend note' } })
+    const source = await createTrip(owner.id, { name: 'Previous crew trip', startDate: '2027-02-01', type: 'OVERNIGHT', difficulty: 'MODERATE' })
+    expect(source.success).toBe(true); sourceId = source.data!.id
+    await prisma.participant.create({ data: { userId: friend.id, tripId: sourceId, status: 'ACCEPTED' } })
+    await prisma.tripGear.createMany({ data: [ownGear, friendGear].map(gear => ({ tripId: sourceId, gearId: gear.id, carriedById: gear.userId, isShared: true, isPacked: true, ownerApproval: 'ACCEPTED', carrierAcceptance: 'ACCEPTED' })) })
+  })
+  afterAll(cleanDatabase)
+  it('atomically imports real owned gear and invitations once under concurrent retries', async () => {
+    const reviewed = input()
+    const results = await Promise.all(Array.from({ length: 4 }, () => createReviewedTrip(owner.id, reviewed)))
+    expect(results.every(result => result.success)).toBe(true)
+    const ids = results.flatMap(result => result.success ? [result.tripId] : [])
+    expect(new Set(ids).size).toBe(1)
+    const created = await prisma.trip.findUniqueOrThrow({ where: { id: ids[0] }, include: { participants: true, gearList: true } })
+    expect(created.participants.find(person => person.userId === friend.id)?.status).toBe('INVITED')
+    expect(created.gearList).toHaveLength(1)
+    expect(created.gearList[0]).toMatchObject({ gearId: ownGear.id, carriedById: owner.id, isPacked: false, ownerApproval: 'ACCEPTED', carrierAcceptance: 'ACCEPTED' })
+    expect(await prisma.notification.count({ where: { sourceId: created.id } })).toBe(1)
+    expect(await prisma.user.count()).toBe(3); expect(await prisma.gearItem.count()).toBe(2)
+    expect((await createReviewedTrip(owner.id, reviewed)).success).toBe(true)
+  })
+  it('rejects sample IDs, foreign closets, blocked friends and unavailable listings without creating a trip', async () => {
+    expect((await createReviewedTrip(owner.id, input({ gearIds: ['tent'] }))).success).toBe(false)
+    expect((await createReviewedTrip(owner.id, input({ gearIds: [friendGear.id] }))).success).toBe(false)
+    expect((await createReviewedTrip(owner.id, input({ friendIds: [outsider.id] }))).success).toBe(false)
+    await prisma.friendship.create({ data: { userId: friend.id, friendId: owner.id, status: 'BLOCKED' } })
+    expect((await createReviewedTrip(owner.id, input())).success).toBe(false)
+    await prisma.marketplaceListing.create({ data: { sellerId: owner.id, gearId: ownGear.id, title: 'Tent', description: 'Listing', pickupArea: 'Toronto', categoryName: 'Shelter', condition: 'GOOD', priceCents: 1000 } })
+    expect((await createReviewedTrip(owner.id, input({ friendIds: [] }))).success).toBe(false)
+    expect(await prisma.trip.count()).toBe(1)
+  })
+  it('keeps reusable manifests private and excludes unconfirmed equipment', async () => {
+    expect((await getTripPlanContext(outsider.id, sourceId)).success).toBe(false)
+    expect((await createReviewedTrip(outsider.id, input({ sourceTripId: sourceId, friendIds: [], gearIds: [] }))).success).toBe(false)
+    await prisma.tripGear.update({ where: { tripId_gearId: { tripId: sourceId, gearId: friendGear.id } }, data: { ownerApproval: 'PENDING' } })
+    const review = await getTripPlanContext(owner.id, sourceId)
+    expect(review.success && review.items.map(item => item.gearId)).toEqual([ownGear.id])
+    expect(JSON.stringify(review)).not.toMatch(/Private owner note|Private friend note|notes|email/)
+    expect((await createReviewedTrip(owner.id, input({ sourceTripId: sourceId, gearIds: [friendGear.id] }))).success).toBe(false)
+  })
+  it('retains friend kit proposals until they join and starts fresh commitments', async () => {
+    const result = await createReviewedTrip(owner.id, input({ sourceTripId: sourceId, gearIds: [ownGear.id, friendGear.id] }))
+    expect(result.success).toBe(true); if (!result.success) throw new Error(result.error)
+    const pending = await prisma.trip.findUniqueOrThrow({ where: { id: result.tripId }, include: { gearList: true } })
+    expect(pending.gearList.map(item => item.gearId)).toEqual([ownGear.id])
+    expect(pending.plannedKit).toEqual([{ gearId: friendGear.id, ownerId: friend.id, quantity: 1, isShared: true }])
+    expect((await getTripPlanContext(friend.id, undefined, result.tripId)).success).toBe(false)
+    expect((await applyPlannedKit(owner.id, result.tripId, [friendGear.id])).success).toBe(false)
+    await prisma.participant.update({ where: { userId_tripId: { userId: friend.id, tripId: result.tripId } }, data: { status: 'ACCEPTED' } })
+    expect((await applyPlannedKit(owner.id, result.tripId, [friendGear.id])).success).toBe(true)
+    const proposed = await prisma.tripGear.findUniqueOrThrow({ where: { tripId_gearId: { tripId: result.tripId, gearId: friendGear.id } } })
+    expect(proposed).toMatchObject({ isPacked: false, ownerApproval: 'PENDING', carrierAcceptance: 'PENDING', carriedById: friend.id })
+    expect((await prisma.trip.findUniqueOrThrow({ where: { id: result.tripId } })).plannedKit).toEqual([])
+  })
+  it('rejects reused gear after friendship changes and gear still physically on loan', async () => {
+    await prisma.tripGear.update({ where: { tripId_gearId: { tripId: sourceId, gearId: ownGear.id } }, data: { handedOverAt: new Date() } })
+    expect((await createReviewedTrip(owner.id, input({ friendIds: [] }))).success).toBe(false)
+    await prisma.friendship.deleteMany()
+    const context = await getTripPlanContext(owner.id, sourceId)
+    expect(context.success && context.items.some(item => item.gearId === friendGear.id)).toBe(false)
+  })
+  it('guards every new API and action route before reading trip or closet data', async () => {
+    const request = new Request('http://localhost/api/v1/trips/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input()) })
+    expect((await getImport(new Request('http://localhost/api/v1/trips/import'))).status).toBe(401)
+    expect((await postImport(request)).status).toBe(401)
+    expect((await getKit(new Request('http://localhost'), { params: Promise.resolve({ id: sourceId }) })).status).toBe(401)
+    expect((await postKit(request, { params: Promise.resolve({ id: sourceId }) })).status).toBe(401)
+    expect((await actions.getTripPlanContext(sourceId)).success).toBe(false)
+    expect((await actions.createReviewedTrip(input())).success).toBe(false)
+    expect((await actions.applyPlannedKit(sourceId, [ownGear.id])).success).toBe(false)
+  })
+  it('does not add new commitments or invitations to accounts pending deletion', async () => {
+    await prisma.accountDeletionJob.create({ data: { userId: friend.id } })
+    expect((await createReviewedTrip(owner.id, input())).success).toBe(false)
+    expect(await prisma.trip.count()).toBe(1)
+    expect(await prisma.notification.count()).toBe(0)
+  })
+})

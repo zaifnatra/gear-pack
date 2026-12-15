@@ -34,6 +34,7 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 import { signIn, signUp, resetPassword } from "@/app/actions/auth";
 import { deleteAccount, syncAuthUser } from "@/lib/services/users";
+import { processAccountDeletion, runMaintenance } from "@/lib/services/accountDeletion";
 import { createListing, reserveListing } from "@/lib/services/marketplace";
 
 const form = (values: Record<string, string>) => {
@@ -222,6 +223,54 @@ describe("auth workflows with provider responses isolated", () => {
     expect(mocks.removeFiles.mock.calls[0][1]).toHaveLength(100);
     expect(mocks.removeFiles.mock.calls[1][1]).toHaveLength(5);
     expect(mocks.storageObjects).toEqual([{ owner_id: other.id, bucket_id: "gear", name: `${other.id}/keep.png` }]);
+  });
+  it("recovers a persisted provider failure and prevents profile recreation", async () => {
+    const user = await createTestUser();
+    mocks.deleteAuth.mockResolvedValueOnce({ error: { message: "private provider response" } });
+    expect((await deleteAccount(user.id)).success).toBe(false);
+    const job = await prisma.accountDeletionJob.findUniqueOrThrow({ where: { userId: user.id } });
+    expect(job).toMatchObject({ status: "FAILED", attempts: 1, lastError: "auth", lockedUntil: null });
+    expect((await syncAuthUser({ userId: user.id, email: user.email })).success).toBe(false);
+    await prisma.accountDeletionJob.update({ where: { id: job.id }, data: { nextAttemptAt: new Date(0) } });
+    mocks.deleteAuth.mockResolvedValue({ error: { code: "user_not_found", status: 404 } });
+    expect(await runMaintenance()).toMatchObject({ attempted: 1, completed: 1 });
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).toBeNull();
+    expect((await syncAuthUser({ userId: user.id, email: user.email })).success).toBe(false);
+    expect((await processAccountDeletion(job.id, true)).success).toBe(true);
+  });
+  it("does not double-process an active lease, but recovers an expired one", async () => {
+    const user = await createTestUser();
+    const job = await prisma.accountDeletionJob.create({ data: { userId: user.id, status: "RUNNING", lockedUntil: new Date(Date.now() + 60_000) } });
+    expect((await processAccountDeletion(job.id, true)).success).toBe(false);
+    expect(mocks.deleteAuth).not.toHaveBeenCalled();
+    await prisma.accountDeletionJob.update({ where: { id: job.id }, data: { lockedUntil: new Date(0) } });
+    expect((await processAccountDeletion(job.id, true)).success).toBe(true);
+  });
+  it("retries safely when auth deletion succeeds but application cleanup fails", async () => {
+    const user = await createTestUser();
+    const job = await prisma.accountDeletionJob.create({ data: { userId: user.id } });
+    vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(new Error("private database error"));
+    expect((await processAccountDeletion(job.id, true)).success).toBe(false);
+    expect(await prisma.accountDeletionJob.findUnique({ where: { id: job.id } })).toMatchObject({ status: "FAILED", lastError: "database" });
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).not.toBeNull();
+    mocks.deleteAuth.mockResolvedValue({ error: { code: "user_not_found" } });
+    expect((await processAccountDeletion(job.id, true)).success).toBe(true);
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+  it("preserves outstanding physical handoffs when deleting gear or accounts", async () => {
+    const owner = await createTestUser();
+    const carrier = await createTestUser();
+    const category = await createTestCategory();
+    const gear = await prisma.gearItem.create({ data: { userId: owner.id, categoryId: category.id, name: "Tent" } });
+    const trip = await prisma.trip.create({ data: { organizerId: carrier.id, name: "Camp", startDate: new Date(), endDate: new Date() } });
+    const row = await prisma.tripGear.create({ data: { gearId: gear.id, tripId: trip.id, carriedById: carrier.id, handedOverAt: new Date() } });
+    for (const id of [owner.id, carrier.id]) expect((await deleteAccount(id)).error).toMatch(/returned/i);
+    const { deleteGearItem } = await import("@/lib/services/gear");
+    expect((await deleteGearItem(gear.id, owner.id)).error).toMatch(/returned/i);
+    expect(await prisma.accountDeletionJob.count()).toBe(0);
+    expect(mocks.deleteAuth).not.toHaveBeenCalled();
+    await prisma.tripGear.update({ where: { id: row.id }, data: { returnedAt: new Date() } });
+    expect((await deleteAccount(owner.id)).success).toBe(true);
   });
   it("keeps a unique suffix for long OAuth names and retries an existing generated username", async () => {
     const name = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";

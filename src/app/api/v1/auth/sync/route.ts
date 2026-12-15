@@ -20,7 +20,7 @@ const SyncSchema = z.object({
  * web logins — the app must call this once after every successful sign-in.
  */
 export async function POST(request: Request) {
-    const { allowed } = checkRateLimit(`api:sync:${getClientIp(request)}`, 20, 15 * 60 * 1000)
+    const { allowed } = await checkRateLimit(`api:sync:${getClientIp(request)}`, 20, 15 * 60 * 1000)
     if (!allowed) return tooManyRequests()
 
     const auth = await getApiUser(request)

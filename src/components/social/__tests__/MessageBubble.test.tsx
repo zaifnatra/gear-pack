@@ -18,6 +18,23 @@ const actions = () => ({
   onReact: vi.fn(),
 });
 describe("message options", () => {
+  it("reports only the selected other person’s message", async () => {
+    const report = vi.fn();
+    render(<MessageBubble message={message} isMe={false} isGroup showAvatar {...actions()} onReport={report} />);
+    await userEvent.click(screen.getByLabelText("Message options"));
+    await userEvent.click(screen.getByRole("button", { name: "Report" }));
+    expect(report).toHaveBeenCalledWith(message);
+    expect(screen.getByLabelText("Message options").closest("details")).not.toHaveAttribute("open");
+  });
+  it("never offers reporting for own or deleted messages", async () => {
+    const report = vi.fn();
+    const view = render(<MessageBubble message={message} isMe isGroup={false} showAvatar={false} {...actions()} onReport={report} />);
+    await userEvent.click(screen.getByLabelText("Message options"));
+    expect(screen.queryByRole("button", { name: "Report" })).not.toBeInTheDocument();
+    view.rerender(<MessageBubble message={{ ...message, deletedAt: new Date() }} isMe={false} isGroup={false} showAvatar={false} {...actions()} onReport={report} />);
+    expect(screen.queryByLabelText("Message options")).not.toBeInTheDocument();
+    expect(report).not.toHaveBeenCalled();
+  });
   it("keeps secondary actions behind one keyboard-operable disclosure", async () => {
     const callbacks = actions();
     render(

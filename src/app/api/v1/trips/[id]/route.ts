@@ -10,7 +10,7 @@ export async function GET(request: Request, { params }: Params) {
 
     const { id } = await params
     if (!await canViewTrip(id, auth.user.id)) return notFound('Trip not found')
-    const result = await getTrip(id)
+    const result = await getTrip(id, auth.user.id)
 
     if (!result?.success || !result.trip) return notFound('Trip not found')
 

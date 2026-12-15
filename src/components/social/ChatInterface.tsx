@@ -26,6 +26,8 @@ import {
   useVisiblePolling,
 } from "@/lib/hooks/use-visible-polling";
 import Link from "next/link";
+import { ReportDialog } from "@/components/safety/ReportDialog";
+import { UserSafetyControls } from "@/components/safety/UserSafetyControls";
 
 function conversationMeta(conversation: ChatConversation, userId: string) {
   const other = conversation.participants.find(
@@ -360,6 +362,7 @@ function ConversationPane({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reply, setReply] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
+  const [reportingMessage, setReportingMessage] = useState<Message | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -565,6 +568,7 @@ function ConversationPane({
     }
   };
   const meta = conversationMeta(conversation, currentUserId);
+  const otherParticipant = conversation.isGroup ? null : conversation.participants.find(participant => participant.user.id !== currentUserId)?.user;
   return (
     <section
       aria-label={`Chat with ${meta.name}`}
@@ -588,6 +592,8 @@ function ConversationPane({
           {meta.name}
         </h2>
       </header>
+      {otherParticipant && <div className="shrink-0 border-b border-neutral-200 px-3 dark:border-neutral-800"><UserSafetyControls key={otherParticipant.id} userId={otherParticipant.id} name={meta.name} onChanged={blocked => { if (blocked) { back(); refreshInbox(); } }} /></div>}
+      {reportingMessage && <ReportDialog key={reportingMessage.id} open onClose={() => setReportingMessage(null)} targetType="MESSAGE" targetId={reportingMessage.id} targetLabel="this message" />}
       <div ref={scrollRef} aria-label="Message history" onScroll={() => void markVisibleRead(messages.at(-1))} className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-4">
         {error && (
           <div className="mb-4">
@@ -645,6 +651,7 @@ function ConversationPane({
             onReact={(id, emoji) =>
               void mutate(id, reactToMessage(id, currentUserId, emoji))
             }
+            onReport={setReportingMessage}
           />
         ))}
       </div>

@@ -10,6 +10,14 @@ import {
 import { checkRateLimit } from "@/lib/rate-limit";
 import { areFriends, getFriends } from "./social";
 
+function tripForViewer<T extends { organizerId: string }>(trip: T, viewerId?: string): T {
+  if (trip.organizerId === viewerId) return trip;
+  const projected = { ...trip };
+  for (const field of ["plannedKit", "importKey", "sourceTripId"])
+    Reflect.deleteProperty(projected, field);
+  return projected;
+}
+
 export type TripInput = {
   name: string;
   location?: string;
@@ -42,7 +50,7 @@ export async function createTrip(userId: string, data: TripInput) {
     if (!parsed.success)
       return { success: false, error: parsed.error.issues[0].message };
     data = parsed.data;
-    const { allowed } = checkRateLimit(`trip:${userId}`, 10, 60 * 60 * 1000);
+    const { allowed } = await checkRateLimit(`trip:${userId}`, 10, 60 * 60 * 1000);
     if (!allowed) {
       return {
         success: false,
@@ -289,7 +297,7 @@ export async function getTrips(userId: string) {
         startDate: "asc", // Upcoming first
       },
     });
-    return { success: true, data: trips };
+    return { success: true, data: trips.map(trip => tripForViewer(trip, userId)) };
   } catch (error) {
     console.error("Failed to fetch trips:", error);
     return { success: false, error: "Failed to fetch trips" };
@@ -327,7 +335,7 @@ export async function getTrip(tripId: string, viewerId?: string) {
         },
       },
     });
-    return { success: true, trip };
+    return { success: true, trip: trip ? tripForViewer(trip, viewerId) : null };
   } catch (error) {
     console.error("Failed to fetch trip:", error);
     return { success: false, trip: null, error: "Could not load this trip." };
@@ -336,21 +344,19 @@ export async function getTrip(tripId: string, viewerId?: string) {
 
 export async function deleteTrip(tripId: string, userId: string) {
   try {
-    // Verify ownership
-    const trip = await prisma.trip.findUnique({
-      where: { id: tripId },
-      select: { organizerId: true },
+    return await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))`;
+      const trip = await tx.trip.findUnique({ where: { id: tripId }, select: { organizerId: true } });
+      if (!trip || trip.organizerId !== userId)
+        return { success: false, error: "Unauthorized to delete this trip" };
+      const items = await tx.tripGear.findMany({ where: { tripId }, select: { gearId: true } });
+      for (const { gearId } of items.sort((a, b) => a.gearId.localeCompare(b.gearId)))
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
+      if (await tx.tripGear.findFirst({ where: { tripId, handedOverAt: { not: null }, returnedAt: null }, select: { id: true } }))
+        return { success: false, error: "Confirm the return of borrowed gear before deleting this trip." };
+      await tx.trip.delete({ where: { id: tripId } });
+      return { success: true };
     });
-
-    if (!trip || trip.organizerId !== userId) {
-      return { success: false, error: "Unauthorized to delete this trip" };
-    }
-
-    await prisma.trip.delete({
-      where: { id: tripId },
-    });
-
-    return { success: true };
   } catch (error) {
     console.error("Failed to delete trip:", error);
     return { success: false, error: "Failed to delete trip" };
@@ -389,7 +395,7 @@ export async function getFriendTrips(userId: string) {
       take: 20,
     });
 
-    return { success: true, data: trips };
+    return { success: true, data: trips.map(trip => tripForViewer(trip, userId)) };
   } catch (error) {
     console.error("Failed to get friend trips:", error);
     return { success: false, error: "Failed to get friend trips" };

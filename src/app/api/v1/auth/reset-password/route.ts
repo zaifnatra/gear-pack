@@ -8,7 +8,7 @@ const ResetSchema = z.object({
 })
 
 export async function POST(request: Request) {
-    const { allowed } = checkRateLimit(`api:reset:${getClientIp(request)}`, 5, 15 * 60 * 1000)
+    const { allowed } = await checkRateLimit(`api:reset:${getClientIp(request)}`, 5, 15 * 60 * 1000)
     if (!allowed) return tooManyRequests('Too many reset attempts. Please try again later.')
 
     const parsed = await parseBody(request, ResetSchema)

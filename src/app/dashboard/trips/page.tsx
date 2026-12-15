@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 export default async function TripsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ create?: string }>;
+  searchParams: Promise<{ create?: string; friend?: string }>;
 }) {
   const query = await searchParams;
   const supabase = await createClient();
@@ -35,6 +35,7 @@ export default async function TripsPage({
         invites={invites || []}
         userId={user.id}
         initialCreateOpen={query.create === "true"}
+        initialFriendId={query.friend}
       />
     </div>
   );

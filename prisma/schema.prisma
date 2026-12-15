@@ -295,8 +295,12 @@ model Trip {
   
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  importKey   String?
+  plannedKit  Json?
+  sourceTripId String?
   
   @@index([startDate])
+  @@unique([organizerId, importKey])
 
   conversation Conversation?
 }
@@ -331,11 +335,23 @@ model Participant {
   @@index([tripId])
 }
 
+enum CommitmentStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
 model TripGear {
   id        String   @id @default(uuid())
   
   isPacked  Boolean  @default(false)
   quantity  Int      @default(1)
+  ownerApproval CommitmentStatus @default(PENDING)
+  carrierAcceptance CommitmentStatus @default(PENDING)
+  handedOverAt DateTime?
+  returnRequestedAt DateTime?
+  returnedAt DateTime?
+  updatedAt DateTime @default(now()) @updatedAt
   
   // Shared Gear Logic
   isShared  Boolean  @default(false) // e.g. "This is the group tent"
@@ -405,6 +421,7 @@ enum ReportTargetType {
   MESSAGE
   TRIP
   GEAR_ITEM
+  MARKETPLACE_LISTING
 }
 
 enum ReportStatus {
@@ -464,4 +481,31 @@ model MarketplaceListing {
   @@index([sellerId, createdAt])
   @@index([reservedById, status])
   @@index([status, currency, priceCents])
+}
+
+model RateLimitBucket {
+  key String @id @db.VarChar(200)
+  count Int
+  windowEnd DateTime
+  @@index([windowEnd])
+}
+
+enum AccountDeletionStatus {
+  PENDING
+  RUNNING
+  FAILED
+  COMPLETE
+}
+
+model AccountDeletionJob {
+  id String @id @default(uuid())
+  userId String @unique
+  status AccountDeletionStatus @default(PENDING)
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now())
+  lockedUntil DateTime?
+  lastError String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  @@index([status, nextAttemptAt])
 }

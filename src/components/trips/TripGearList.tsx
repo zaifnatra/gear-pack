@@ -7,15 +7,21 @@ import { AddTripGearModal } from "./AddTripGearModal";
 import { togglePacked, removeGearFromTrip } from "@/app/actions/tripGear";
 import { Modal } from "@/components/ui/Modal";
 import { useRouter } from "next/navigation";
+import { TripGearControls, packingBlocker, type GearCommitment } from "./TripGearControls";
+import type { CrewMember } from "@/lib/crew-check";
 
 export function TripGearList({
   tripId,
   currentUserId,
   gearList,
+  members = [],
+  organizerId,
 }: {
   tripId: string;
   currentUserId: string;
-  gearList: TripGearDetails[];
+  gearList: (TripGearDetails & GearCommitment)[];
+  members?: CrewMember[];
+  organizerId?: string;
 }) {
   const [mode, setMode] = useState<"shared" | "mine">("shared");
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -133,7 +139,9 @@ export function TripGearList({
                     togglePacked(item.id, !item.isPacked),
                   )
                 }
-                disabled={pendingIds.has(item.id)}
+                disabled={pendingIds.has(item.id) || !!packingBlocker(item) || ![item.gear.userId, item.carriedById, organizerId].includes(currentUserId) || (!!members.length && !members.some(member => member.id === item.carriedById))}
+                title={packingBlocker(item) || undefined}
+                aria-describedby={`gear-${item.id}-status`}
                 className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded accent-emerald-700 disabled:opacity-50"
               />
               <div className="min-w-0 flex-1">
@@ -160,15 +168,16 @@ export function TripGearList({
                     ? `Carried by ${item.carrier.fullName || item.carrier.username}`
                     : "No carrier assigned"}
                 </p>
+                <TripGearControls item={item} currentUserId={currentUserId} organizerId={organizerId} members={members} />
               </div>
-              <button
+              {[item.gear.userId, item.carriedById, organizerId].includes(currentUserId) && (!item.handedOverAt || item.returnedAt) && <button
                 aria-label={`Remove ${item.gear.name}`}
                 disabled={pendingIds.has(item.id)}
                 onClick={() => setRemovingId(item.id)}
                 className="rounded-lg p-2 text-neutral-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950"
               >
                 <Trash2 size={16} />
-              </button>
+              </button>}
             </div>
           ))
         ) : (

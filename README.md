@@ -66,9 +66,20 @@ sequenceDiagram
     Action-->>UI: Refresh the list or show the error
 ```
 
+Borrowing tracks consent and possession separately. Owners approve lending, carriers accept carrying, and the owner confirms pickup. The carrier requests return; the owner confirms receipt. Outstanding physical loans prevent overlapping use or deletion of the gear, trip, or affected account.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Proposed: Choose closet gear
+    Proposed --> Confirmed: Owner and carrier accept
+    Confirmed --> PickedUp: Owner confirms pickup
+    PickedUp --> Returning: Carrier requests return
+    Returning --> Returned: Owner confirms receipt
+```
+
 ## Data model
 
-A user owns equipment and can organize or join trips. `TripGear` connects equipment to a trip and tracks its carrier and packed status. Conversations have their own participants, messages, and reactions.
+A user owns equipment and can organize or join trips. `TripGear` connects equipment to a trip and tracks its carrier, quantity, approvals, physical pickup, return, and packed status. Conversations have their own participants, messages, and reactions.
 
 ```mermaid
 erDiagram
@@ -121,7 +132,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The welcome screen and [interactive demo](http://localhost:3000/try) work without credentials. Demo trips remain in the current tab during signup and return navigation; sample friends and gear are not copied into a real account. [Personal packing plans](http://localhost:3000/try/plan) are saved locally, separately from demo data. Online collaboration and cloud data require Supabase and PostgreSQL configuration; see [setup instructions](docs/SETUP.md).
+Open [localhost:3000](http://localhost:3000). The welcome screen and [interactive demo](http://localhost:3000/try) work without credentials. After signup, a review screen lets you map a demo plan to your own real gear and accepted friends, with fresh dates. Sample friends and gear are never copied into a real account. Import requests keep the same retry identifier until successful. [Personal packing plans](http://localhost:3000/try/plan) are saved locally, separately from demo data. Online collaboration and cloud data require Supabase and PostgreSQL configuration; see [setup instructions](docs/SETUP.md).
 
 ```bash
 npm run check        # Types, lint, component tests, and unit tests
@@ -146,4 +157,10 @@ Server tests create and delete fixtures, so they refuse connections to non-local
 
 Messaging uses idempotent retry identifiers and sequence-based read markers. Notifications are created transactionally with their source request or invite. See the [systems audit](docs/SYSTEMS_AUDIT.md) for measured query improvements and verification limits.
 
-Trip pages include shared/personal packing lists and a crew check for assignments, packing confirmations, and owner handoffs to verify. PackBot has no billing integration yet. New databases use committed migrations; existing databases need a reviewed baseline. See [setup instructions](docs/SETUP.md), [deployment instructions](docs/DEPLOYMENT.md), and [product research](docs/PRODUCT_RESEARCH.md).
+Trip pages include shared/personal packing lists and a crew check for approvals, pickups, returns, and confirmed weight. Confirmed kits can be reviewed for a new trip; borrowed items need fresh crew membership and fresh approval. PackBot has no billing integration yet. New databases use committed migrations; existing databases need a reviewed baseline. See [setup instructions](docs/SETUP.md), [deployment instructions](docs/DEPLOYMENT.md), and [product research](docs/PRODUCT_RESEARCH.md).
+
+## Operations
+
+Write limits use hashed, atomic PostgreSQL buckets shared across Vercel instances. Account deletion records a durable job before removing owned photos, the Supabase Auth account, and application data. Failed jobs retain only a phase label and retry through an authenticated daily maintenance endpoint. Set the server-only `CRON_SECRET` before enabling the cron; failed jobs also support an immediate user retry.
+
+Next.js request-error instrumentation writes sanitized route-template events to Vercel runtime logs. It excludes request headers, query strings, and raw error messages. External alert delivery is not configured.

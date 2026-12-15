@@ -60,6 +60,14 @@ describe('authentication controls', () => {
     expect(screen.getByRole('heading', { name: 'Create an account' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to your demo trip' })).toHaveAttribute('href', '/try?view=trips&trip=custom')
   })
+  it('returns a signed-in demo visitor to the import review instead of discarding their plan', async () => {
+    render(<AuthForm demoTrip nextPath="/dashboard/trips" />)
+    await userEvent.type(screen.getByLabelText('Email or username'), 'explorer')
+    await userEvent.type(screen.getByLabelText('Password'), 'password123')
+    await userEvent.click(screen.getByRole('button', { name: /^Sign in$/ }))
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/dashboard/trips/import'))
+    expect(mocks.signIn.mock.calls[0][0].get('next')).toBe('/dashboard/trips/import')
+  })
 
   it('switches to signup and shows the confirmation-email state', async () => {
     render(<AuthForm />)

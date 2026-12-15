@@ -74,3 +74,23 @@ it("does not invent provider problems when ownership is unknown or gear is perso
     ]).providersToConfirm,
   ).toHaveLength(0);
 });
+it("distinguishes listed weight from confirmed weight and actual pickup", () => {
+  const pending = { ...item, ownerId: "sam", carriedById: "alex", ownerApproval: "PENDING" as const, carrierAcceptance: "ACCEPTED" as const, quantity: 2 };
+  const proposed = checkCrewPacking(members, [pending]);
+  expect(proposed.ownerConfirmations).toHaveLength(1);
+  expect(proposed.loads[0]).toMatchObject({ knownWeightGrams: 3600, confirmedWeightGrams: 0, pendingEntries: 1 });
+  const agreed = { ...pending, ownerApproval: "ACCEPTED" as const };
+  expect(checkCrewPacking(members, [agreed]).pickupsToConfirm).toHaveLength(1);
+  const pickedUp = checkCrewPacking(members, [{ ...agreed, handedOverAt: new Date() }]);
+  expect(pickedUp.pickupsToConfirm).toHaveLength(0);
+  expect(pickedUp.loads[0]).toMatchObject({ knownWeightGrams: 3600, confirmedWeightGrams: 3600, pendingEntries: 0 });
+});
+it("does not count returned gear in a person's carried load or packing progress", () => {
+  const returned = { ...item, weightGrams: null, ownerId: "sam", ownerApproval: "ACCEPTED" as const, carrierAcceptance: "ACCEPTED" as const, handedOverAt: new Date(), returnRequestedAt: new Date(), returnedAt: new Date(), isPacked: true };
+  const result = checkCrewPacking(members, [returned]);
+  expect(result.returned).toHaveLength(1);
+  expect(result.loads[0]).toMatchObject({ entries: 0, knownWeightGrams: 0, confirmedWeightGrams: 0 });
+  expect(result.packedEntries).toBe(0);
+  expect(result.returnsRequested).toHaveLength(0);
+  expect(result.unknownWeights).toHaveLength(0);
+});

@@ -119,10 +119,10 @@ describe('end-to-end database workflows', () => {
       (await packing.addMultipleGearToTrip(trip.id, [mine.id, mine.id], owner.id, true)).count,
     ).toBe(1)
     expect((await packing.addMultipleGearToTrip(trip.id, [mine.id], owner.id, true)).count).toBe(0)
-    const row = (await packing.getTripGear(trip.id)).data![0]
-    expect((await packing.togglePacked(row.id, true)).success).toBe(true)
+    const row = (await packing.getTripGear(trip.id, owner.id)).data![0]
+    expect((await packing.togglePacked(row.id, true, owner.id)).success).toBe(true)
     expect((await prisma.tripGear.findUnique({ where: { id: row.id } }))?.isPacked).toBe(true)
-    expect((await packing.removeGearFromTrip(row.id)).success).toBe(true)
+    expect((await packing.removeGearFromTrip(row.id, owner.id)).success).toBe(true)
     expect(await prisma.gearItem.count()).toBe(2)
   })
 

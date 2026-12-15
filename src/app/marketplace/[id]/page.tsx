@@ -9,6 +9,7 @@ import {
   listingStatus,
 } from "@/components/marketplace/ListingCard";
 import { canOptimizeImage } from "@/lib/images";
+import { ReportButton } from "@/components/safety/ReportDialog";
 export const dynamic = "force-dynamic";
 export default async function ListingPage({
   params,
@@ -74,6 +75,7 @@ export default async function ListingPage({
             <h1 className="mt-2 font-heading text-3xl font-semibold">
               {listing.title}
             </h1>
+            {viewerId && viewerId !== listing.seller.id && <ReportButton targetType="MARKETPLACE_LISTING" targetId={id} targetLabel="this listing" label="Report listing" />}
             <p className="mt-4 text-2xl font-semibold">
               {listingPrice(listing.priceCents, listing.currency)}{" "}
               <span className="text-sm font-normal text-neutral-500">

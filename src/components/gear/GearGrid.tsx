@@ -8,12 +8,14 @@ export function GearGrid({
   items,
   onEdit,
   onSell,
+  onReport,
   showWeight = true,
   readOnly = false,
 }: {
   items: ClosetItem[];
   onEdit?: (item: ClosetItem | null) => void;
   onSell?: (item: ClosetItem) => void;
+  onReport?: (item: ClosetItem) => void;
   showWeight?: boolean;
   readOnly?: boolean;
 }) {
@@ -43,6 +45,7 @@ export function GearGrid({
           item={item}
           onEdit={onEdit}
           onSell={onSell}
+          onReport={onReport}
           showWeight={showWeight}
           readOnly={readOnly}
         />

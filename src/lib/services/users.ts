@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { createDefaultPreferenceStore } from "@/lib/ai/preferences";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { requestAccountDeletion } from "@/lib/services/accountDeletion";
 import type { Prisma } from "@prisma/client";
 import {
   createClient as createSupabaseClient,
@@ -117,6 +117,9 @@ export async function syncAuthUser(params: {
   username?: string | null;
 }) {
   try {
+    if (await prisma.accountDeletionJob.findUnique({ where: { userId: params.userId }, select: { id: true } })) {
+      return { success: false, error: "This account is being deleted." };
+    }
     const dbUser = await prisma.user.findUnique({
       where: { id: params.userId },
     });
@@ -261,68 +264,6 @@ export async function updateProfile(
   }
 }
 
-/**
- * Deletes the user's application data AND the Supabase auth user.
- * Deleting only the Prisma row would leave a login-able auth account behind
- * — Apple's account-deletion guideline (5.1.1(v)) requires the real thing.
- */
 export async function deleteAccount(userId: string) {
-  try {
-    const admin = createAdminClient();
-    if (!admin)
-      return {
-        success: false,
-        error:
-          "Account deletion is not configured. Your account has not been changed.",
-      };
-    // Supabase will not delete an Auth user who still owns Storage objects.
-    // Read authoritative ownership instead of trusting user-supplied image URLs
-    // or folder names, including legacy uploads outside the current folder layout.
-    try {
-      for (let batch = 0; batch < 100; batch++) {
-        const objects = await prisma.$queryRaw<{ bucket_id: string; name: string }[]>`
-          SELECT bucket_id, name FROM storage.objects
-          WHERE owner_id = ${userId} AND bucket_id IN ('gear', 'avatars', 'trips')
-          ORDER BY bucket_id, name LIMIT 100
-        `;
-        if (!objects.length) break;
-        for (const bucket of new Set(objects.map((object) => object.bucket_id))) {
-          const names = objects.filter((object) => object.bucket_id === bucket).map((object) => object.name);
-          const { error: removalError } = await admin.storage.from(bucket).remove(names);
-          if (removalError) throw new Error("Storage removal failed");
-        }
-        if (batch === 99) throw new Error("Storage cleanup needs another attempt");
-      }
-    } catch {
-      return {
-        success: false,
-        error: "Could not finish removing your photos. Please retry account deletion. Your sign-in account and profile have not been deleted.",
-      };
-    }
-    const { error } = await admin.auth.admin.deleteUser(userId);
-    if (error)
-      return {
-        success: false,
-        error:
-          "Could not remove your sign-in account. Please retry or contact support. Your profile has not been deleted.",
-      };
-    await prisma.$transaction(async (tx) => {
-      // Remove live listings before cascading gear deletion (live listings
-      // require a gear reference), and release reservations held by the buyer.
-      await tx.marketplaceListing.deleteMany({ where: { sellerId: userId } });
-      await tx.marketplaceListing.updateMany({
-        where: { reservedById: userId, status: "RESERVED" },
-        data: { status: "ACTIVE", reservedById: null, reservedUntil: null },
-      });
-      await tx.user.delete({ where: { id: userId } });
-    });
-    return { success: true };
-  } catch (error) {
-    console.error("Failed to delete account:", error);
-    return {
-      success: false,
-      error:
-        "Could not finish account deletion. Contact the app administrator to complete removal.",
-    };
-  }
+  return requestAccountDeletion(userId);
 }

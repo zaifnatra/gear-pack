@@ -50,7 +50,7 @@ export async function sendFriendRequest(senderId: string, receiverId: string) {
         success: false,
         error: "You cannot send yourself a friend request.",
       };
-    const { allowed } = checkRateLimit(
+    const { allowed } = await checkRateLimit(
       `friend:${senderId}`,
       20,
       60 * 60 * 1000,

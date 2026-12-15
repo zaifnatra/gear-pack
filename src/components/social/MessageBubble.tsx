@@ -1,7 +1,7 @@
 "use client";
 
 import { format } from "date-fns";
-import { Edit2, Trash2, Reply, Smile, MoreHorizontal } from "lucide-react";
+import { Edit2, Trash2, Reply, Smile, MoreHorizontal, Flag } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SocialAvatar } from "./SocialAvatar";
 
@@ -41,6 +41,7 @@ interface MessageBubbleProps {
   onEdit: (message: Message) => void;
   onDelete: (message: Message) => void;
   onReact: (messageId: string, emoji: string) => void;
+  onReport?: (message: Message) => void;
 }
 
 export function MessageBubble({
@@ -52,6 +53,7 @@ export function MessageBubble({
   onEdit,
   onDelete,
   onReact,
+  onReport,
 }: MessageBubbleProps) {
   const isDeleted = !!message.deletedAt;
 
@@ -230,6 +232,7 @@ export function MessageBubble({
                     />
                   </>
                 )}
+                {!isMe && onReport && <ActionsButton onClick={() => onReport(message)} icon={<Flag className="h-4 w-4" />} label="Report" />}
               </div>
             </details>
           )}

@@ -9,7 +9,7 @@ import { revalidatePath } from 'next/cache'
 export async function getTripGear(tripId: string) {
   const callerId = await getActionUserId()
   if (!callerId || !(await isTripParticipant(tripId, callerId))) return unauthorizedAction
-  return tripGearService.getTripGear(tripId)
+  return tripGearService.getTripGear(tripId, callerId)
 }
 
 export async function addGearToTrip(
@@ -29,14 +29,16 @@ export async function togglePacked(tripGearId: string, isPacked: boolean) {
   const callerId = await getActionUserId()
   if (!callerId || !(await tripGearService.isTripGearAccessible(tripGearId, callerId)))
     return unauthorizedAction
-  return tripGearService.togglePacked(tripGearId, isPacked)
+  const result = await tripGearService.togglePacked(tripGearId, isPacked, callerId)
+  if (result.success && result.tripId) revalidatePath(`/dashboard/trips/${result.tripId}`)
+  return result
 }
 
 export async function removeGearFromTrip(tripGearId: string) {
   const callerId = await getActionUserId()
   if (!callerId || !(await tripGearService.isTripGearAccessible(tripGearId, callerId)))
     return unauthorizedAction
-  const result = await tripGearService.removeGearFromTrip(tripGearId)
+  const result = await tripGearService.removeGearFromTrip(tripGearId, callerId)
   if (result.success && result.tripId) {
     revalidatePath(`/dashboard/trips/${result.tripId}`)
   }
@@ -60,4 +62,26 @@ export async function getTripClosetGear(tripId: string, isShared: boolean = true
   const callerId = await getActionUserId()
   if (!callerId) return unauthorizedAction
   return tripGearService.getTripClosetGear(tripId, callerId, isShared)
+}
+
+export async function updateTripGear(tripGearId: string, input: tripGearService.TripGearUpdate) {
+  const callerId = await getActionUserId()
+  if (!callerId) return unauthorizedAction
+  const result = await tripGearService.updateTripGear(tripGearId, callerId, input)
+  if (result.success && result.tripId) {
+    revalidatePath(`/dashboard/trips/${result.tripId}`)
+    revalidatePath('/dashboard')
+  }
+  return result
+}
+
+export async function setGearCommitment(tripGearId: string, action: tripGearService.GearCommitmentAction) {
+  const callerId = await getActionUserId()
+  if (!callerId) return unauthorizedAction
+  const result = await tripGearService.setGearCommitment(tripGearId, callerId, action)
+  if (result.success && result.tripId) {
+    revalidatePath(`/dashboard/trips/${result.tripId}`)
+    revalidatePath('/dashboard')
+  }
+  return result
 }
