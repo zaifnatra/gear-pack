@@ -9,7 +9,8 @@ import {
   NotificationType,
 } from "@prisma/client";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { areFriends, getFriends } from "./social";
+import { getFriends } from "./social";
+import { lockFriendshipPair } from "./friendship-lock";
 
 function tripForViewer<T extends { organizerId: string }>(trip: T, viewerId?: string): T {
   if (trip.organizerId === viewerId) return trip;
@@ -94,81 +95,33 @@ export async function createTrip(userId: string, data: TripInput) {
   }
 }
 
-export async function inviteUserToTrip(
-  tripId: string,
-  friendId: string,
-  performerId: string,
-) {
+export async function inviteUserToTrip(tripId: string, friendId: string, performerId: string) {
   try {
-    // Validation: Verify the person inviting is actually part of the trip
-    const performerEntry = await prisma.participant.findUnique({
-      where: {
-        userId_tripId: {
-          userId: performerId,
-          tripId: tripId,
-        },
-      },
+    return await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))`;
+      const trip = await tx.trip.findUnique({ where: { id: tripId }, select: { organizerId: true, name: true } });
+      if (!trip) return { success: false, error: "Trip not found", code: "NOT_FOUND" as const };
+      const pairs = [[performerId, friendId], [trip.organizerId, friendId], [trip.organizerId, performerId]]
+        .filter(([first, second]) => first !== second).map(pair => pair.sort());
+      for (const pair of [...new Map(pairs.map(pair => [JSON.stringify(pair), pair])).values()].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))))
+        await lockFriendshipPair(tx, pair[0], pair[1]);
+      const performer = await tx.participant.findUnique({ where: { userId_tripId: { userId: performerId, tripId } }, select: { status: true } });
+      if (performer?.status !== "ACCEPTED") return { success: false, error: "Unauthorized: Join this trip before inviting others.", code: "FORBIDDEN" as const };
+      const blocked = await tx.friendship.findFirst({ where: { status: "BLOCKED", OR: pairs.flatMap(([first, second]) => [{ userId: first, friendId: second }, { userId: second, friendId: first }]) }, select: { id: true } });
+      if (blocked) return { success: false, error: "You cannot invite blocked people to this trip.", code: "FORBIDDEN" as const };
+      const friendship = await tx.friendship.findFirst({ where: { status: "ACCEPTED", OR: [{ userId: performerId, friendId }, { userId: friendId, friendId: performerId }] }, select: { id: true } });
+      if (performerId !== friendId && !friendship) return { success: false, error: "You can only invite your accepted friends to this trip.", code: "FORBIDDEN" as const };
+      if (await tx.accountDeletionJob.findFirst({ where: { userId: { in: [performerId, friendId, trip.organizerId] }, status: { in: ["PENDING", "RUNNING", "FAILED"] } }, select: { userId: true } }))
+        return { success: false, error: "An account in this invitation is being removed.", code: "CONFLICT" as const };
+      if (await tx.participant.findUnique({ where: { userId_tripId: { userId: friendId, tripId } }, select: { id: true } }))
+        return { success: false, error: "User is already a participant or invited", code: "CONFLICT" as const };
+      await tx.participant.create({ data: { tripId, userId: friendId, role: "GUEST", status: "INVITED" } });
+      await tx.notification.create({ data: { userId: friendId, type: NotificationType.TRIP_INVITE, sourceId: tripId, message: `You've been invited to join the trip "${trip.name}"`, link: `/dashboard/trips/${tripId}` } });
+      return { success: true };
     });
-
-    if (!performerEntry || performerEntry.status !== "ACCEPTED") {
-      return {
-        success: false,
-        error:
-          "Unauthorized: You must be a joined member of this trip to invite others.",
-      };
-    }
-
-    const trip = await prisma.trip.findUnique({
-      where: { id: tripId },
-    });
-
-    if (!trip) {
-      return { success: false, error: "Trip not found" };
-    }
-
-    if (!(await areFriends(performerId, friendId))) {
-      return {
-        success: false,
-        error: "You can only invite your accepted friends to this trip.",
-      };
-    }
-
-    // Check if already invited or joined
-    const existingParticipant = await prisma.participant.findUnique({
-      where: {
-        userId_tripId: {
-          userId: friendId,
-          tripId: tripId,
-        },
-      },
-    });
-
-    if (existingParticipant) {
-      return {
-        success: false,
-        error: "User is already a participant or invited",
-      };
-    }
-
-    await prisma.$transaction([
-      prisma.participant.create({
-        data: { tripId, userId: friendId, role: "GUEST", status: "INVITED" },
-      }),
-      prisma.notification.create({
-        data: {
-          userId: friendId,
-          type: NotificationType.TRIP_INVITE,
-          sourceId: tripId,
-          message: `You've been invited to join the trip "${trip.name}"`,
-          link: `/dashboard/trips/${tripId}`,
-        },
-      }),
-    ]);
-
-    return { success: true };
   } catch (error) {
     console.error("Failed to invite user:", error);
-    return { success: false, error: "Failed to invite user" };
+    return { success: false, error: "Failed to invite user", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -178,22 +131,20 @@ export async function respondToTripInvite(
   status: "ACCEPTED" | "DECLINED",
 ) {
   try {
-    const participant = await prisma.participant.findUnique({
-      where: {
-        userId_tripId: {
-          userId: userId,
-          tripId: tripId,
-        },
-      },
-    });
-
-    if (!participant || participant.status !== "INVITED") {
-      return { success: false, error: "Invalid invitation" };
-    }
-
-    if (!["ACCEPTED", "DECLINED"].includes(status))
-      return { success: false, error: "Invalid response" };
-    await prisma.$transaction(async (tx) => {
+    if (!["ACCEPTED", "DECLINED"].includes(status)) return { success: false, error: "Invalid response" };
+    return await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))`;
+      const trip = await tx.trip.findUnique({ where: { id: tripId }, select: { organizerId: true } });
+      if (!trip) return { success: false, error: "Invalid invitation", code: "NOT_FOUND" as const };
+      await lockFriendshipPair(tx, userId, trip.organizerId);
+      const participant = await tx.participant.findUnique({ where: { userId_tripId: { userId, tripId } }, select: { status: true } });
+      if (participant?.status !== "INVITED") return { success: false, error: "Invalid invitation", code: "CONFLICT" as const };
+      if (status === "ACCEPTED") {
+        if (await tx.friendship.findFirst({ where: { status: "BLOCKED", OR: [{ userId, friendId: trip.organizerId }, { userId: trip.organizerId, friendId: userId }] }, select: { id: true } }))
+          return { success: false, error: "You cannot join a trip with a blocked organizer.", code: "FORBIDDEN" as const };
+        if (await tx.accountDeletionJob.findFirst({ where: { userId: { in: [userId, trip.organizerId] }, status: { in: ["PENDING", "RUNNING", "FAILED"] } }, select: { userId: true } }))
+          return { success: false, error: "An account in this invitation is being removed.", code: "CONFLICT" as const };
+      }
       if (status === "DECLINED")
         await tx.participant.delete({
           where: { userId_tripId: { userId, tripId }, status: "INVITED" },
@@ -230,12 +181,11 @@ export async function respondToTripInvite(
         where: { userId, type: NotificationType.TRIP_INVITE, sourceId: tripId },
         data: { isRead: true },
       });
+      return { success: true };
     });
-
-    return { success: true };
   } catch (error) {
     console.error("Failed to respond to invite:", error);
-    return { success: false, error: "Failed to respond to invite" };
+    return { success: false, error: "Failed to respond to invite", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -260,7 +210,7 @@ export async function getTripInvites(userId: string) {
       },
     });
 
-    return { success: true, data: invites.map((i) => i.trip) };
+    return { success: true, data: invites.map((i) => tripForViewer(i.trip, userId)) };
   } catch (error) {
     console.error("Failed to get invites:", error);
     return { success: false, error: "Failed to get invites" };

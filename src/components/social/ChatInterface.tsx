@@ -362,6 +362,19 @@ function ConversationPane({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reply, setReply] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
+  const composeBeforeEdit = useRef<{ draft: string; reply: Message | null } | null>(null);
+  const originalDraftSetter = useRef(setDraft);
+  const sendBusy = useRef(false);
+  useEffect(() => () => {
+    if (composeBeforeEdit.current) originalDraftSetter.current(composeBeforeEdit.current.draft);
+  }, []);
+  const cancelEditing = () => {
+    const original = composeBeforeEdit.current;
+    composeBeforeEdit.current = null;
+    setDraft(original?.draft || "");
+    setReply(original?.reply || null);
+    setEditing(null);
+  };
   const [reportingMessage, setReportingMessage] = useState<Message | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -488,7 +501,8 @@ function ConversationPane({
     }
   };
   const send = async () => {
-    if (!draft.trim() || sending) return;
+    if (!draft.trim() || sendBusy.current) return;
+    sendBusy.current = true;
     const content = draft.trim();
     setSending(true);
     try {
@@ -518,18 +532,18 @@ function ConversationPane({
         return;
       }
       if (editing) {
-        const latest = await getMessage(editing.id);
-        if (latest.success && latest.data && mounted.current)
+        const latest = await getMessage(editing.id).catch(() => null);
+        if (latest?.success && latest.data && mounted.current)
           setMessages((previous) =>
             previous.map((message) =>
               message.id === editing.id ? latest.data! : message,
             ),
           );
       }
-      setDraft("");
+      if (editing) cancelEditing();
+      else { setDraft(""); setReply(null); }
       pendingSend.current = null;
       if (!mounted.current) return;
-      setReply(null);
       setEditing(null);
       await refresh();
       refreshInbox();
@@ -541,6 +555,7 @@ function ConversationPane({
     } catch {
       toast.error("Could not send your message. Your draft is saved.");
     } finally {
+      sendBusy.current = false;
       if (mounted.current) setSending(false);
     }
   };
@@ -635,11 +650,18 @@ function ConversationPane({
               index === 0 || messages[index - 1].senderId !== message.senderId
             }
             onReply={(value) => {
+              if (sendBusy.current) return;
+              if (composeBeforeEdit.current) {
+                setDraft(composeBeforeEdit.current.draft);
+                composeBeforeEdit.current = null;
+              }
               setReply(value);
               setEditing(null);
               inputRef.current?.focus();
             }}
             onEdit={(value) => {
+              if (sendBusy.current) return;
+              if (!composeBeforeEdit.current) composeBeforeEdit.current = { draft, reply };
               setEditing(value);
               setReply(null);
               setDraft(value.content);
@@ -666,10 +688,11 @@ function ConversationPane({
             </span>
             <button
               aria-label="Cancel reply or edit"
+              disabled={sending}
               onClick={() => {
-                if (editing) setDraft("");
-                setReply(null);
-                setEditing(null);
+                if (editing) cancelEditing();
+                else setReply(null);
+                inputRef.current?.focus();
               }}
               className="rounded-lg p-2"
             >

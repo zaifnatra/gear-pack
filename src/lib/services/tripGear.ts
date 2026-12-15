@@ -78,7 +78,7 @@ async function notifyChange(tx: Prisma.TransactionClient, row: CommitmentRow, ac
   })) });
 }
 
-async function lockedRow(tx: Prisma.TransactionClient, rowId: string, actorId: string) {
+async function lockedRow(tx: Prisma.TransactionClient, rowId: string, actorId: string, returning = false) {
   const reference = await tx.tripGear.findUnique({ where: { id: rowId }, select: { gearId: true } });
   if (!reference) return null;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${reference.gearId}`}, 0))`;
@@ -87,7 +87,7 @@ async function lockedRow(tx: Prisma.TransactionClient, rowId: string, actorId: s
   if (!row || !(await fullyJoined(tx, row.tripId, [actorId]))) return null;
   if (!(await accountsActive(tx, [row.trip.organizerId, row.gear.userId, row.carriedById ?? row.gear.userId]))) return null;
   if (![row.trip.organizerId, row.gear.userId, row.carriedById].includes(actorId)) return null;
-  if (await blockedPairs(tx, [[actorId, row.gear.userId], [actorId, row.carriedById ?? row.gear.userId], [row.gear.userId, row.carriedById ?? row.gear.userId]])) return null;
+  if (!(returning && row.handedOverAt) && await blockedPairs(tx, [[actorId, row.gear.userId], [actorId, row.carriedById ?? row.gear.userId], [row.gear.userId, row.carriedById ?? row.gear.userId]])) return null;
   return row;
 }
 
@@ -249,7 +249,11 @@ export async function getTripGear(tripId: string, userId?: string) {
     const relationships = await prisma.friendship.findMany({ where: { status: "BLOCKED", OR: [{ userId }, { friendId: userId }] }, select: { userId: true, friendId: true } });
     const blocked = relationships.map(row => row.userId === userId ? row.friendId : row.userId);
     const gear = await prisma.tripGear.findMany({
-      where: { tripId, gear: { userId: { notIn: blocked } }, OR: [{ carriedById: null }, { carriedById: { notIn: blocked } }] },
+      where: { tripId, OR: [
+        { gear: { userId: { notIn: blocked } }, OR: [{ carriedById: null }, { carriedById: { notIn: blocked } }] },
+        // A block stops sharing, but the actual parties must still be able to settle a physical loan.
+        { handedOverAt: { not: null }, OR: [{ gear: { userId } }, { carriedById: userId }] },
+      ] },
       include: {
         gear: {
           omit: { notes: true },
@@ -376,7 +380,7 @@ export async function setGearCommitment(tripGearId: string, actorId: string, inp
     return { success: false, error: "Choose a valid gear decision." };
   try {
     return await prisma.$transaction(async tx => {
-      const row = await lockedRow(tx, tripGearId, actorId);
+      const row = await lockedRow(tx, tripGearId, actorId, parsed.data === "REQUEST_RETURN" || parsed.data === "CONFIRM_RETURN");
       if (!row) return { success: false, error: "Join the trip and use your own gear commitment." };
       const ownerId = row.gear.userId;
       const carrierId = row.carriedById ?? ownerId;

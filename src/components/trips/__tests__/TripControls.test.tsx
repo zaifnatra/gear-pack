@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CreateTripModal } from "@/components/trips/CreateTripModal";
 import { TripGearList } from "@/components/trips/TripGearList";
@@ -50,6 +50,25 @@ vi.mock("@/components/layout/PageBanner", () => ({
 }));
 
 describe("trip controls", () => {
+  it("prevents duplicate creation and modal dismissal while saving, then retains the failed draft", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<TripDashboardView userId="owner" initialTrips={[]} invites={[]} initialCreateOpen />);
+    await userEvent.click(await screen.findByRole("button", { name: "Continue on my own" }));
+    const name = screen.getByLabelText("Trip Name");
+    await userEvent.type(name, "Unsent trip");
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    act(() => { fireEvent.submit(name.closest("form")!); fireEvent.submit(name.closest("form")!); });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(name).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByLabelText("Trip Name")).toHaveValue("Unsent trip");
+    await act(async () => finish({ success: false, error: "Try saving again." }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try saving again.");
+    expect(name).toBeEnabled();
+    expect(name).toHaveValue("Unsent trip");
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.create.mockResolvedValue({ success: true, data: { id: "new-trip" } });

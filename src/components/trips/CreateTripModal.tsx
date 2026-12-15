@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState, useTransition, useRef } from "react";
 import { createTrip, inviteUserToTrip } from "@/app/actions/trips";
 import { getFriends } from "@/app/actions/social";
 import type { Friend } from "@/types/entities";
@@ -26,12 +26,15 @@ export function CreateTripModal({
   userId,
   onSuccess,
   initialFriendId,
+  onBusyChange,
 }: {
   userId: string;
   onSuccess: () => void;
   initialFriendId?: string;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [isPending, startTransition] = useTransition();
+  const creating = useRef(false);
   const router = useRouter();
   const [step, setStep] = useState<"friends" | "details">("friends");
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -95,6 +98,9 @@ export function CreateTripModal({
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (creating.current || savedTripId) return;
+    creating.current = true;
+    onBusyChange?.(true);
     setError("");
     startTransition(async () => {
       try {
@@ -119,7 +125,7 @@ export function CreateTripModal({
         } else setError(result.error || "Could not create this trip.");
       } catch {
         setError("Could not save your changes. Please try again.");
-      }
+      } finally { creating.current = false; onBusyChange?.(false); }
     });
   };
 
@@ -150,7 +156,11 @@ export function CreateTripModal({
         type="button"
         className="primary-button w-full"
         disabled={isPending}
-        onClick={() => startTransition(() => sendInvitations(savedTripId, inviteErrors.map(({ id }) => id)))}
+        onClick={() => {
+          if (creating.current) return;
+          creating.current = true; onBusyChange?.(true);
+          startTransition(async () => { try { await sendInvitations(savedTripId, inviteErrors.map(({ id }) => id)); } finally { creating.current = false; onBusyChange?.(false); } });
+        }}
       >
         {isPending ? "Sending invitations…" : "Retry failed invitations"}
       </button>
@@ -207,6 +217,7 @@ export function CreateTripModal({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
+      <fieldset disabled={isPending} className="space-y-5">
       <div className="flex items-center justify-between gap-3"><p className="text-sm text-neutral-500">{selectedFriends.length ? `${selectedFriends.length} friend${selectedFriends.length === 1 ? "" : "s"} selected` : "Solo trip"}</p><button type="button" className="text-sm font-medium text-emerald-800 underline dark:text-emerald-400" onClick={() => setStep("friends")}>Change friends</button></div>
       <p className="text-sm text-neutral-500">Add a name and date, then choose gear from your friends’ closets.</p>
       {error && (
@@ -380,6 +391,7 @@ export function CreateTripModal({
       >
         {isPending ? "Creating trip…" : "Create Trip"}
       </button>
+      </fieldset>
     </form>
   );
 }

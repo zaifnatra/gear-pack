@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { GearForm } from '@/components/gear/GearForm'
@@ -31,6 +31,32 @@ vi.mock('@/components/ui/ImageUpload', () => ({
 }))
 
 describe('GearForm', () => {
+  it('retries category loading without requiring the draft to be reopened', async () => {
+    const { getCategories } = await import('@/app/actions/categories')
+    vi.mocked(getCategories).mockResolvedValueOnce({ success: false, error: 'Unavailable.' })
+    render(<GearForm userId="user-1" onSuccess={onSuccess} />)
+    await user.type(screen.getByPlaceholderText('e.g. Zpacks Duplex'), 'My draft tent')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load categories')
+    await user.click(screen.getByRole('button', { name: 'Retry loading categories' }))
+    await screen.findByText('Tent')
+    expect(screen.getByLabelText('Item Name')).toHaveValue('My draft tent')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+  it('locks fields while saving and restores the failed draft for retry', async () => {
+    const { createGearItem } = await import('@/app/actions/gear')
+    let finish!: (value: Awaited<ReturnType<typeof createGearItem>>) => void
+    vi.mocked(createGearItem).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    render(<GearForm userId="user-1" onSuccess={onSuccess} />)
+    await screen.findByText('Tent')
+    const name = screen.getByLabelText('Item Name')
+    await user.type(name, 'My draft tent')
+    fireEvent.submit(name.closest('form')!)
+    expect(name).toBeDisabled()
+    await act(async () => finish({ success: false, error: 'Try again.', code: 'BAD_REQUEST', data: undefined }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Try again.')
+    expect(name).toBeEnabled()
+    expect(name).toHaveValue('My draft tent')
+  })
   const onSuccess = vi.fn()
   const user = userEvent.setup()
 

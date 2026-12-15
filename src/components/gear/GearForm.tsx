@@ -18,6 +18,8 @@ interface GearFormProps {
 export function GearForm({ userId, onSuccess, initialData, onBusyChange }: GearFormProps) {
   const [isPending, startTransition] = useTransition()
   const [categories, setCategories] = useState<CategoryData[]>([])
+  const [categoryError, setCategoryError] = useState('')
+  const [categoryRequest, setCategoryRequest] = useState(0)
 
   // Form State (initialized from props if available)
   const [name, setName] = useState(initialData?.name || '')
@@ -59,16 +61,16 @@ export function GearForm({ userId, onSuccess, initialData, onBusyChange }: GearF
     getCategories()
       .then((res) => {
         if (!active) return
-        if (res.success && res.data) setCategories(res.data)
-        else setError('Could not load categories. Please reopen the form.')
+        if (res.success && res.data) { setCategories(res.data); setCategoryError('') }
+        else setCategoryError('Could not load categories. Please try again.')
       })
       .catch(() => {
-        if (active) setError('Could not load categories. Please reopen the form.')
+        if (active) setCategoryError('Could not load categories. Please try again.')
       })
     return () => {
       active = false
     }
-  }, [])
+  }, [categoryRequest])
 
   const handleDeleteClick = () => {
     setShowDeleteConfirm(true)
@@ -183,6 +185,7 @@ export function GearForm({ userId, onSuccess, initialData, onBusyChange }: GearF
         <div className="flex gap-3">
           <button
             type="button"
+            disabled={isPending}
             onClick={() => setShowDeleteConfirm(false)}
             className="flex-1 rounded-md border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
           >
@@ -211,6 +214,8 @@ export function GearForm({ userId, onSuccess, initialData, onBusyChange }: GearF
           {error}
         </p>
       )}
+      {categoryError && <div><p role="alert" className="text-sm text-red-700">{categoryError}</p><button type="button" className="secondary-button mt-3" disabled={isPending} onClick={() => { setCategoryError(''); setCategoryRequest(value => value + 1) }}>Retry loading categories</button></div>}
+      <fieldset disabled={isPending} className="space-y-4">
       <div className="flex justify-center pb-2">
         <ImageUpload
           onUploadComplete={uploaded}
@@ -330,6 +335,7 @@ export function GearForm({ userId, onSuccess, initialData, onBusyChange }: GearF
           {isPending ? 'Saving...' : initialData ? 'Save Changes' : 'Add to Closet'}
         </button>
       </div>
+      </fieldset>
     </form>
   )
 }

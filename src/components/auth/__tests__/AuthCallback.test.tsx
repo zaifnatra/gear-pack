@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/auth/callback/route";
-const mocks = vi.hoisted(() => ({ exchange: vi.fn(), sync: vi.fn() }));
-vi.mock("@supabase/ssr", () => ({ createServerClient: () => ({ auth: { exchangeCodeForSession: mocks.exchange } }) }));
+const mocks = vi.hoisted(() => ({ exchange: vi.fn(), sync: vi.fn(), signOut: vi.fn() }));
+vi.mock("@supabase/ssr", () => ({ createServerClient: () => ({ auth: { exchangeCodeForSession: mocks.exchange, signOut: mocks.signOut } }) }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [], set: vi.fn() }) }));
 vi.mock("@/lib/services/users", () => ({ syncAuthUser: mocks.sync }));
 describe("auth callback recovery", () => {
@@ -33,4 +33,24 @@ describe("auth callback recovery", () => {
     expect(new URL(response.headers.get("location")!).pathname).toBe("/dashboard/trips/import");
     expect(mocks.sync).toHaveBeenCalledTimes(1);
   });
+  it.each([false, true])('keeps profile-sync failure out of the dashboard and preserves retry (signoutFails=%s)', async signoutFails => {
+    mocks.exchange.mockResolvedValue({ error: null, data: { session: { access_token: 'synthetic-token', user: { id: 'synthetic', email: 'synthetic@example.invalid', user_metadata: {} } } } });
+    mocks.sync.mockResolvedValue({ success: false, error: 'Private database error' });
+    if (signoutFails) mocks.signOut.mockRejectedValueOnce(new Error('Offline'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const response = await GET(new Request('https://app.example/auth/callback?code=synthetic&next=%2Fdashboard%2Ftrips%2Fimport'));
+      const destination = new URL(response.headers.get('location')!);
+      expect(destination.pathname).toBe('/login');
+      expect(destination.searchParams.get('next')).toBe('/dashboard/trips/import');
+      expect(mocks.signOut).toHaveBeenCalledWith({ scope: 'local' });
+      expect(JSON.stringify(log.mock.calls)).not.toContain('Private database error');
+    } finally { log.mockRestore(); }
+  });
+  it.each(['chosen_explorer', 'invalid username!'])('uses only a valid signup username from verified metadata (%s)', async username => {
+    mocks.exchange.mockResolvedValue({ error: null, data: { session: { access_token: 'synthetic-token', user: { id: 'synthetic', email: 'synthetic@example.invalid', user_metadata: { username } } } } });
+    await GET(new Request('https://app.example/auth/callback?code=synthetic'));
+    expect(mocks.sync).toHaveBeenCalledWith(expect.objectContaining({ username: username === 'chosen_explorer' ? username : undefined }));
+  });
+
 });

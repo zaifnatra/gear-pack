@@ -7,26 +7,26 @@ This is a feature-by-feature verification record and prioritized next phase. It 
 | Feature | Verification | Remaining gap |
 | --- | --- | --- |
 | Landing and demo navigation | Desktop/mobile browser checks, public entry/deep-link checks, component regressions | Broader keyboard/screen-reader audit |
-| Signup-free trip planning | Browser friend selection, closet gear selection, carrying/packing, reload, optional signup; component state/recovery tests | Automatically import a demo trip after account creation |
+| Signup-free trip planning | Browser friend selection, closet gear selection, carrying/packing, reload, optional signup; component state/recovery tests | Reviewed import is implemented; sample identities are never copied into real accounts |
 | Demo chat and marketplace | Browser sample reservation/cancellation, seller chat, crew chat; per-trip message/navigation regression | Demo is explicitly sample data |
-| Email/username login, Google, logout | Real production browser login, invalid-password error, intended redirect, reload persistence, logout/route guards, Google return | Real mailbox signup/confirmation/reset delivery remains unverified |
+| Email/username login, Google, logout | Real production browser login, invalid-password error, intended redirect, reload persistence, logout/route guards, Google return | Public email delivery needs custom SMTP; complete confirmation/recovery remains unverified |
 | Profile and avatars | Profile CRUD API, owner-folder Storage upload/public bytes, actual browser upload/save/reload, client upload failure/auth-expiry/retry regressions | Broader avatar format/device checks |
 | Appearance/settings | Component theme controls and interrupted-deletion retry regression | Broader visual theme/accessibility audit |
-| Closet gear | Live create/read/edit/delete, weight/name/URL validation, owner/outsider checks, real image upload/bytes; local transaction tests | Import/reusable kits are future features |
-| Friends/closets | Live request/accept/cancel, pending/sent lists, profile/closet privacy, block/unblock; local reverse-block regressions | Discoverable web block/report/unfriend controls; preserve friend context into real trip creation |
-| Trips/invites | Live create/list/detail/invite/join/delete, invalid dates, unauthorized access, shared photo URL; local blocked/unrelated invitation regressions | Crew confirmations and reusable trip templates |
-| Shared packing | Live nomination/bulk nomination, owner preservation, packing/unpacking/removal and outsider denial; local quantity/carrier rules | Signed-in carrier/quantity editing controls |
+| Closet gear | Live create/read/edit/delete, weight/name/URL validation, owner/outsider checks, real image upload/bytes; local transaction tests | Broader image/device checks; reviewed imports and reusable kits are implemented |
+| Friends/closets | Live request/accept/cancel, pending/sent lists, profile/closet privacy, block/unblock; local reverse-block regressions | Block/report controls and friend context are implemented; new queued-access regressions cover mutable friendship checks |
+| Trips/invites | Live create/list/detail/invite/join/delete, invalid dates, unauthorized access, shared photo URL; local blocked/unrelated invitation regressions | Owner/carrier confirmations and reusable kits are implemented; broader multi-account browser checks remain |
+| Shared packing | Live nomination/bulk nomination, owner preservation, packing/unpacking/removal and outsider denial; local quantity/carrier rules | Carrier/quantity controls are implemented; new blocked-loan return checks cover actual parties |
 | Crew and direct chat | Live create/reuse/send/reply/edit/delete/react, pagination/cursor, read markers, archive/reopen, blocking, outsider denial, trip deletion; local concurrency/retry/context-isolation tests | Real multi-account browser interactions; polling rather than realtime |
 | Notifications | Live list/single read/all read/unread count and outsider denial; component retry/poll/keyboard tests | Complete paginated history; reliable delivery telemetry |
-| Marketplace | Live publish/browse/detail, reservation race, own-item denial, cancellation, withdrawal, sold, chat, listing/gear guards; local expiry/packing conflicts | Moderation workflow and listing report target; no payment/shipping integration is intended |
+| Marketplace | Live publish/browse/detail, reservation race, own-item denial, cancellation, withdrawal, sold, chat, listing/gear guards; local expiry/packing conflicts | Reporting/moderation is implemented; online payment/shipping is outside the local-pickup release |
 | Search | Live own-gear/people search, short queries, private closet exclusion; client search and local trip/block access tests | Production latency measurements with larger real datasets |
 | Weather | Real production forecast and invalid-date error; client stale-response/error recovery; server deadlines | Provider-wide outages and historical/far-future forecast limits |
 | PackBot | Local tool authorization, bounded input and client history/draft/dismissal recovery regressions | Real Backboard response still unverified; paid access is gated, no billing/upgrade flow |
-| Waitlist | Database-backed validation/duplicate tests; visible Join control, draft retention and polling recovery regressions | Public abuse protection; consider retiring this pre-launch page |
-| Account deletion | Local real-DB/provider regressions for owned photos, failed cleanup/retry, batch removal; hosted deletion while owning photos, other owner preserved | Cross-provider failures still need durable jobs |
-| Database/storage security | RLS/grant/constraint/migration tests, live cross-account upload/delete denial and private projection checks | Shared rate limiting, error monitoring, sustained load and recovery drills |
+| Waitlist | Database-backed validation/duplicate tests; visible Join control, draft retention and polling recovery regressions | Shared write limits are implemented; consider retiring this pre-launch page |
+| Account deletion | Local real-DB/provider regressions for owned photos, failed cleanup/retry, batch removal; hosted deletion while owning photos, other owner preserved | Durable fenced jobs are implemented; restore drills and broader provider-failure simulation remain |
+| Database/storage security | RLS/grant/constraint/migration tests, live cross-account upload/delete denial and private projection checks | Shared rate limits and sanitized request logging are implemented; sustained load, external alerts and recovery drills remain |
 
-Every protected API method was inventoried directly from route exports: **63 live unsigned requests returned 401**. Public auth registration/reset are intentionally excluded from that guard check; public marketplace GET endpoints remain accessible. This is an authentication boundary check, not complete behavioral coverage for every API method.
+Every protected API method was inventoried directly from route exports: the latest deployed release passed **70 live unsigned API checks**. Public auth registration/reset are intentionally excluded from that guard check; public marketplace GET endpoints remain accessible. This is an authentication boundary check, not complete behavioral coverage for every API method.
 
 ## Bugs fixed during this pass
 
@@ -51,7 +51,7 @@ Every protected API method was inventoried directly from route exports: **63 liv
 
 Shared packing, gear lists and borrowing alone are already offered by [RuckList](https://apps.apple.com/us/app/rucklist/id6468529769), [PackWizard](https://www.packwizard.com/) and [Community Gearbox](https://communitygearbox.com/). The product hypothesis worth testing is reliable owner/carrier commitments and a crew's reusable trip history. Recruit a small pilot and measure time to a confirmed shared assignment and use on the next trip; no unmeasured “100×” improvement is claimed.
 
-## Release evidence
+## Earlier release evidence
 
 Release `c87900c` is live at https://gear-pack.vercel.app and passed application CI. The local suites passed **257 backend and 255 client/unit tests (512 total)**; types and the production build passed, with zero lint errors and eight existing native-image warnings. All **151 live integration checks, 63 unsigned API boundary checks and 14 public entry/deep-link checks passed**. These are different verification layers, not a code-coverage percentage or load-test claim.
 
@@ -82,4 +82,17 @@ Deletion workers claim and complete an exact attempt version, so a stale worker 
 
 Local verification passed **340 database-backed tests and 367 client/unit tests (707 total)**, TypeScript, and the production build. ESLint reports zero errors and six existing native-image warnings. [PR #32](https://github.com/zaifnatra/gear-pack/pull/32) merged and deployed after CI passed. Production then passed 178 feature checks, 70 unsigned API boundaries, 14 public paths, and 8 CAD checks. Synthetic accounts/uploads were removed; all 147 existing records remain present and Prisma reports no drift. See QA.md for verification scope.
 
-The existing account with username `zaif` was verified and configured for production moderator access. The user's screenshot confirms receipt of a real reset email; it does not establish completion of password recovery or signup confirmation. Five GearPack-themed auth email templates are prepared under `supabase/templates`, preserving Supabase confirmation URLs. Hosted publication is blocked by browser permission; a custom sender requires configured SMTP and a verified domain. Production Backboard credentials returned 401 in a read-only assistant health check and need replacement before PackBot can be claimed working live. Broader accessibility, sustained load, pilot feedback, and restore drills remain work for a measured production rollout.
+The existing account with username `zaif` was verified and configured for production moderator access. The user's screenshot confirms receipt of a real reset email; it does not establish completion of password recovery or signup confirmation. Five GearPack-themed auth email templates are prepared under `supabase/templates`, preserving Supabase confirmation URLs. Hosted publication is blocked by browser permission and the dashboard requires custom SMTP to edit these templates. The user has no sender domain yet, so email branding remains deferred. Production Backboard credentials returned 401 in a read-only health check; the user chose to leave PackBot unavailable for now. Broader accessibility, sustained load, pilot feedback, and restore drills remain work for a measured production rollout.
+
+
+## Interaction and access recovery — December 15, 2026
+
+The next audit reproduced and fixed queued message delivery after a block or trip departure, edit/delete races restoring deleted text, and group creation using stale friendships. Native registration now uses the canonical profile synchronization path. OAuth callbacks stop on failed profile provisioning, preserve the intended retry destination, and retain a valid chosen signup username.
+
+Trip invitations check organizer, inviter, and recipient blocks inside serialized writes. Invitation responses recheck blocks and deletion intent, duplicate invitations return a conflict, and invitation lists omit organizer-only import/kit metadata. Blocking remains enforced for new sharing while the actual owner/carrier can settle an existing physical loan.
+
+Chat edits preserve the original compose draft and reply, including cancellation, conversation changes, and a lost follow-up read. Trip creation/deletion dialogs stay open while mutations run; failures remain actionable. Duplicate submissions are fenced synchronously. Gear fields lock during save and category loading can retry without discarding entered details.
+
+The demo retains each crew/seller conversation's draft and seller history, preserves gear choices when adding friends, clears packing on carrier changes, and requires a carrier before packing. Saved demo assignments reject duplicate/mismatched crew items; storage quota failures retain the newest edits in memory rather than falling back to older stored data. No packing download or browser restore controls were added.
+
+Verification and the production release link are recorded in QA.md. Browser verification was denied for localhost; automated component/API results do not establish a complete visual or assistive-technology audit. Email/SMTP setup and PackBot remain deferred by the user.

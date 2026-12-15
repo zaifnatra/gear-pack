@@ -3,7 +3,7 @@
 import { publicAsset } from "@/lib/public-assets";
 import Image from "next/image";
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { signIn, signUp, resetPassword } from "@/app/actions/auth";
@@ -44,6 +44,7 @@ export function AuthForm({
     !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
     !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   const busy = isPending || oauthPending;
+  const submitting = useRef(false);
   const changeView = (next: View) => {
     setView(next);
     setStatus(null);
@@ -51,6 +52,7 @@ export function AuthForm({
   };
 
   const handleSubmit = (formData: FormData) => {
+    if (submitting.current) return;
     formData.set("next", destination);
     if (!configured) {
       setStatus({
@@ -59,6 +61,7 @@ export function AuthForm({
       });
       return;
     }
+    submitting.current = true;
     setStatus(null);
     startTransition(async () => {
       try {
@@ -95,11 +98,12 @@ export function AuthForm({
           type: "error",
           text: "We couldn’t complete your request. Please try again.",
         });
-      }
+      } finally { submitting.current = false; }
     });
   };
 
   const handleGoogle = async () => {
+    if (submitting.current) return;
     if (!configured) {
       setStatus({
         type: "error",
@@ -107,6 +111,7 @@ export function AuthForm({
       });
       return;
     }
+    submitting.current = true;
     setStatus(null);
     setOauthPending(true);
     try {
@@ -122,6 +127,7 @@ export function AuthForm({
       if (error) {
         setStatus({ type: "error", text: error.message });
         setOauthPending(false);
+        submitting.current = false;
       }
     } catch {
       setStatus({
@@ -129,6 +135,7 @@ export function AuthForm({
         text: "Google sign-in is unavailable. Please try again.",
       });
       setOauthPending(false);
+      submitting.current = false;
     }
   };
 

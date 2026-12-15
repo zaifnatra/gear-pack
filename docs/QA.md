@@ -2,6 +2,14 @@
 
 Release history; the latest reliability verification is recorded first below.
 
+## Interaction and access recovery — December 15, 2026
+
+Local verification passed **355 database-backed tests and 391 client/unit tests (746 total)**, TypeScript, and ESLint with zero errors and six existing native-image warnings. The production webpack build passed. No schema migration is needed for this release.
+
+New regressions exercise queued sends after blocking/departure, group friendship races, deleted reply/edit tombstones, canonical native registration, failed OAuth profile sync and chosen-username recovery, trip invitation blocks and privacy, concurrent invitations, and physical return after a block. Client cases cover lost compose drafts on editing/navigation, pending trip dialogs and duplicate submissions, category-fetch retry, demo chat/draft isolation, carrier packing state, selected gear retention when the crew changes, and storage quota failures.
+
+The local browser origin was denied by the browser permission gate, so this pass does not claim fresh rendered UI or complete keyboard/screen-reader verification. The production release's API checks are reported in its pull request after deployment. Email templates remain gated by custom SMTP and dashboard access; the user has no sender domain and chose to keep PackBot unavailable for now.
+
 ## Latest reliability verification — December 15, 2026
 
 - Database-backed suite: **340/340 passed** against isolated local PostgreSQL.

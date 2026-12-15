@@ -4,6 +4,7 @@ import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 
 import { getAppOrigin, safeRedirectPath } from '@/lib/urls'
+import { RegistrationSchema } from '@/lib/auth-schemas'
 
 export async function GET(request: Request) {
     const appOrigin = getAppOrigin(new URL(request.url).origin)
@@ -25,6 +26,7 @@ export async function GET(request: Request) {
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
         {
+            global: { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(init?.signal ? [init.signal] : [])]) }) },
             cookies: {
                 getAll() {
                     return cookieStore.getAll()
@@ -50,18 +52,24 @@ export async function GET(request: Request) {
     }
 
     const user = data.session.user
+    const chosenUsername = RegistrationSchema.shape.username.safeParse(user.user_metadata?.username)
 
     // Sync with Prisma: creates the User row on first OAuth login
     const result = await syncAuthUser({
         userId: user.id,
         email: user.email,
-        fullName: user.user_metadata.full_name,
-        avatarUrl: user.user_metadata.avatar_url,
+        fullName: user.user_metadata?.full_name,
+        avatarUrl: user.user_metadata?.avatar_url,
         accessToken: data.session.access_token,
+        username: chosenUsername.success ? chosenUsername.data : undefined,
     })
 
     if (!result.success) {
-        console.error('Failed to sync OAuth user to Prisma:', result.error)
+        console.error(JSON.stringify({ event: 'oauth_profile_sync_failed' }))
+        // Keep a failed profile provision out of the signed-in dashboard and
+        // clear only this callback's local session so retry remains possible.
+        try { await supabase.auth.signOut({ scope: 'local' }) } catch { /* Retry still retains its destination. */ }
+        return NextResponse.redirect(errorDestination)
     }
 
     return NextResponse.redirect(`${appOrigin}${next}`)
