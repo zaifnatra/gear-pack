@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { TripSchema } from '@/lib/api/schemas'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { addGearPlanToTrip } from './tripGear'
+import type { ServiceErrorCode } from '@/lib/api/respond'
 
 const id = z.string().uuid()
 const kitSchema = z.array(z.object({ gearId: id, ownerId: id, quantity: z.number().int().min(1).max(100), isShared: z.boolean() }).strict()).max(100)
@@ -17,7 +18,7 @@ export const ReviewedTripSchema = z.object({
 export type ReviewedTripInput = z.infer<typeof ReviewedTripSchema>
 export type PlanItem = { gearId: string; name: string; ownerId: string; ownerName: string; quantity: number; isShared: boolean; joined: boolean }
 const identity = { id: true, username: true, fullName: true, avatarUrl: true } as const
-const fail = (error: string) => ({ success: false as const, error })
+const fail = (error: string, code: ServiceErrorCode = 'BAD_REQUEST') => ({ success: false as const, error, code })
 type Tx = Prisma.TransactionClient
 
 async function acceptedFriends(tx: Tx, userId: string) {
@@ -48,7 +49,7 @@ export async function getTripPlanContext(userId: string, sourceTripId?: string, 
     const friendIds = friends.map(friend => friend.id)
     if (kitTripId) {
       const trip = await tx.trip.findFirst({ where: { id: kitTripId, organizerId: userId }, select: { id: true, name: true, plannedKit: true, participants: { where: { status: 'ACCEPTED' }, select: { userId: true } } } })
-      if (!trip) return fail('Only the organizer can review this kit.')
+      if (!trip) return fail('Only the organizer can review this kit.', 'FORBIDDEN')
       const parsed = kitSchema.safeParse(trip.plannedKit ?? [])
       if (!parsed.success) return fail('This kit could not be loaded.')
       const gear = await eligibleItems(tx, parsed.data.map(item => item.gearId), userId, friendIds)
@@ -61,7 +62,7 @@ export async function getTripPlanContext(userId: string, sourceTripId?: string, 
     }
     if (sourceTripId) {
       const source = await sourceRows(tx, sourceTripId, userId, friendIds)
-      if (!source) return fail('Join the source trip before reusing its kit.')
+      if (!source) return fail('Join the source trip before reusing its kit.', 'FORBIDDEN')
       const gear = await eligibleItems(tx, source.rows.map(item => item.gearId), userId, friendIds)
       const sourceCrew = await tx.participant.findMany({ where: { tripId: sourceTripId, userId: { in: friendIds }, status: 'ACCEPTED' }, select: { userId: true } })
       const crewIds = new Set(sourceCrew.map(person => person.userId))
@@ -73,7 +74,7 @@ export async function getTripPlanContext(userId: string, sourceTripId?: string, 
     }
     const gear = await tx.gearItem.findMany({ where: { userId, condition: { not: 'RETIRED' }, OR: [{ marketplaceListing: { is: null } }, { marketplaceListing: { is: { status: 'WITHDRAWN' } } }] }, select: { id: true, name: true }, orderBy: { name: 'asc' }, take: 100 })
     return { success: true as const, mode: 'demo' as const, source: null, friends, items: gear.map(row => ({ gearId: row.id, name: row.name, ownerId: userId, ownerName: 'You', quantity: 1, isShared: true, joined: true })) }
-  }) } catch { return fail('Could not load your trip review. Please try again.') }
+  }) } catch { return fail('Could not load your trip review. Please try again.', 'UNAVAILABLE') }
 }
 
 /** Reviewed items and fresh invitations are saved together; retries never duplicate the trip. */
@@ -84,7 +85,7 @@ export async function createReviewedTrip(userId: string, input: unknown) {
   try {
     const previous = await prisma.trip.findUnique({ where: { organizerId_importKey: { organizerId: userId, importKey: data.importKey } }, select: { id: true } })
     if (previous) return { success: true as const, tripId: previous.id }
-    if (!(await checkRateLimit(`trip:${userId}`, 10, 60 * 60 * 1000)).allowed) return fail('You have created too many trips recently. Please try later.')
+    if (!(await checkRateLimit(`trip:${userId}`, 10, 60 * 60 * 1000)).allowed) return fail('You have created too many trips recently. Please try later.', 'RATE_LIMITED')
     return await prisma.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`trip-import:${userId}:${data.importKey}`}, 0))`
     const existing = await tx.trip.findUnique({ where: { organizerId_importKey: { organizerId: userId, importKey: data.importKey } }, select: { id: true } })
@@ -96,7 +97,7 @@ export async function createReviewedTrip(userId: string, input: unknown) {
     const friendIds = friends.map(friend => friend.id)
     if (data.friendIds.some(friend => !friendIds.includes(friend))) return fail('Invite only your current accepted friends.')
     const source = data.sourceTripId ? await sourceRows(tx, data.sourceTripId, userId, friendIds) : null
-    if (data.sourceTripId && !source) return fail('Join the source trip before reusing its kit.')
+    if (data.sourceTripId && !source) return fail('Join the source trip before reusing its kit.', 'FORBIDDEN')
     if (source && data.gearIds.some(gearId => !source.rows.some(row => row.gearId === gearId))) return fail('Choose confirmed, accessible items from the source kit.')
     for (const gearId of [...data.gearIds].sort()) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`
     const gear = await eligibleItems(tx, data.gearIds, userId, source ? data.friendIds : [])
@@ -116,24 +117,35 @@ export async function createReviewedTrip(userId: string, input: unknown) {
     }, select: { id: true, name: true } })
     if (data.friendIds.length) await tx.notification.createMany({ data: data.friendIds.map(friend => ({ userId: friend, type: 'TRIP_INVITE', sourceId: trip.id, message: `You've been invited to join "${trip.name}"`, link: `/dashboard/trips/${trip.id}` })) })
     return { success: true as const, tripId: trip.id }
-  }) } catch { return fail('Could not save the reviewed trip. Please try again; your review is retained.') }
+  }) } catch { return fail('Could not save the reviewed trip. Please try again; your review is retained.', 'UNAVAILABLE') }
 }
 
 export async function applyPlannedKit(userId: string, tripId: string, gearIds: string[]) {
   if (!id.safeParse(tripId).success || !z.array(id).min(1).max(100).safeParse(gearIds).success || new Set(gearIds).size !== gearIds.length) return fail('Choose kit items to propose.')
   try {
-  const trip = await prisma.trip.findFirst({ where: { id: tripId, organizerId: userId }, select: { plannedKit: true } })
-  if (!trip) return fail('Only the organizer can review this kit.')
+  const trip = await prisma.trip.findFirst({ where: { id: tripId, organizerId: userId }, select: { plannedKit: true, gearList: { where: { gearId: { in: gearIds } }, select: { gearId: true } } } })
+  if (!trip) return fail('Only the organizer can review this kit.', 'FORBIDDEN')
   const parsed = kitSchema.safeParse(trip.plannedKit ?? [])
   if (!parsed.success) return fail('This kit could not be loaded.')
-  const items = parsed.data.filter(item => gearIds.includes(item.gearId))
-  if (items.length !== gearIds.length) return fail('Choose items from this proposed kit.')
-  const review = await getTripPlanContext(userId, undefined, tripId)
-  if (!review.success || items.some(item => !review.items.some(current => current.gearId === item.gearId && current.ownerId === item.ownerId && current.joined))) return fail('These friends must join and their gear must still be available before it can be proposed.')
-  const result = await addGearPlanToTrip(userId, { tripId, gearItems: items.map(item => ({ gearId: item.gearId, quantity: item.quantity, isShared: true, carriedById: item.ownerId })) })
-  if (!result.success) return fail(result.error || 'These friends must join before their gear can be proposed.')
+  const applied = new Set(trip.gearList.map(item => item.gearId))
+  const items = parsed.data.filter(item => gearIds.includes(item.gearId) && !applied.has(item.gearId))
+  if (gearIds.some(gearId => !applied.has(gearId) && !items.some(item => item.gearId === gearId))) return fail('Choose items from this proposed kit.')
+  if (items.length) {
+    const review = await getTripPlanContext(userId, undefined, tripId)
+    if (!review.success) return fail(review.error, review.code)
+    // A concurrent submission may already have applied and removed references
+    // after the first read. Treat those rows as completed without re-proposing.
+    const currentRows = await prisma.tripGear.findMany({ where: { tripId, gearId: { in: items.map(item => item.gearId) } }, select: { gearId: true } })
+    const currentIds = new Set(currentRows.map(item => item.gearId))
+    const additions = items.filter(item => !currentIds.has(item.gearId))
+    if (additions.some(item => !review.items.some(current => current.gearId === item.gearId && current.ownerId === item.ownerId && current.joined))) return fail('These friends must join and their gear must still be available before it can be proposed.')
+    if (additions.length) {
+      const result = await addGearPlanToTrip(userId, { tripId, gearItems: additions.map(item => ({ gearId: item.gearId, quantity: item.quantity, isShared: true, carriedById: item.ownerId })) })
+      if (!result.success) return fail(result.error || 'These friends must join before their gear can be proposed.', result.error === 'Failed to add gear plan.' ? 'UNAVAILABLE' : 'BAD_REQUEST')
+    }
+  }
   // Remove only applied references; concurrent reviews preserve other proposals.
   await prisma.$executeRaw`UPDATE "Trip" SET "plannedKit" = COALESCE((SELECT jsonb_agg(item) FROM jsonb_array_elements(COALESCE("plannedKit", '[]'::jsonb)) item WHERE NOT (item->>'gearId' IN (${Prisma.join(gearIds)}))), '[]'::jsonb) WHERE id = ${tripId} AND "organizerId" = ${userId}`
   return { success: true as const, tripId }
-  } catch { return fail('Could not finish proposing the kit. Please retry; existing gear is kept.') }
+  } catch { return fail('Could not finish proposing the kit. Please retry; existing gear is kept.', 'UNAVAILABLE') }
 }

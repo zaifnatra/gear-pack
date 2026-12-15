@@ -119,7 +119,7 @@ export default async function ListingPage({
               </p>
             ) : (
               <ListingControls
-                key={`${listing.id}:${listing.updatedAt}`}
+                key={`${listing.id}:${listing.updatedAt}:${listing.status}:${listing.reservedUntil || ""}`}
                 listing={listing}
                 viewerId={viewerId}
                 reservation={ownReservation?.data || null}

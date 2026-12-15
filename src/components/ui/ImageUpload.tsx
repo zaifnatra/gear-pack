@@ -2,21 +2,27 @@
 
 import { toast } from "sonner";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { discardGearUploads } from "@/app/actions/gear";
+import { ImageSaveRejectedError } from "@/lib/image-upload";
+import { discardQueuedUploads } from "@/lib/upload-cleanup";
 
 interface ImageUploadProps {
   onUploadComplete: (url: string) => void | Promise<void>;
   initialUrl?: string | null;
   onUploadingChange?: (loading: boolean) => void;
+  onUploadCreated?: (upload: { path: string; url: string }) => void;
 }
 
 export function ImageUpload({
   onUploadComplete,
   initialUrl,
   onUploadingChange,
+  onUploadCreated,
 }: ImageUploadProps) {
   const [isUploading, setIsUploading] = useState(false);
+  const uncertainObjects = useRef(new Set<string>());
   const [localPreview, setLocalPreview] = useState<{
     source: string | null;
     url: string | null;
@@ -57,6 +63,9 @@ export function ImageUpload({
     onUploadingChange?.(true);
     let supabase: ReturnType<typeof createClient> | null = null;
     let uploadedPath: string | null = null;
+    let saveAttempted = false;
+    let uploadedUrl: string | null = null;
+    let ownerId: string | null = null;
     try {
       supabase = createClient();
       const {
@@ -64,6 +73,7 @@ export function ImageUpload({
         error: authError,
       } = await supabase.auth.getUser();
       if (authError || !user) throw new Error("Sign in to upload an image.");
+      ownerId = user.id;
       const extension = {
         "image/jpeg": "jpg",
         "image/png": "png",
@@ -83,24 +93,42 @@ export function ImageUpload({
 
       // Get Public URL
       const { data } = supabase.storage.from("gear").getPublicUrl(filePath);
+      uploadedUrl = data.publicUrl;
+      onUploadCreated?.({ path: filePath, url: data.publicUrl });
 
+      saveAttempted = true;
       await onUploadComplete(data.publicUrl);
       setPreviewUrl(data.publicUrl);
+      // A confirmed replacement lets the server discard older uncertain uploads
+      // only after checking that no saved image references still use them.
+      if (uncertainObjects.current.size) {
+        const obsolete = [...uncertainObjects.current].filter(path => path !== filePath);
+        if (obsolete.length) {
+          try {
+            const success = await discardQueuedUploads(user.id, obsolete, discardGearUploads);
+            if (success) obsolete.forEach(path => uncertainObjects.current.delete(path));
+          } catch { /* Keep uncertain objects for a later confirmed replacement. */ }
+        }
+      }
     } catch (error) {
-      // A failed database save must not leave the new image in storage.
+      // Transport failure is ambiguous: a database write may have committed.
+      const uncertainSave = saveAttempted && !(error instanceof ImageSaveRejectedError);
+      if (uploadedPath && uncertainSave) uncertainObjects.current.add(uploadedPath);
       if (uploadedPath && supabase) {
         try {
-          const { error: cleanupError } = await supabase.storage
-            .from("gear")
-            .remove([uploadedPath]);
-          if (cleanupError)
-            console.error("Failed to clean up unused image:", cleanupError);
+          if (!saveAttempted) {
+            const { error: cleanupError } = await supabase.storage.from("gear").remove([uploadedPath]);
+            if (cleanupError) console.error("Failed to clean up unused image");
+          } else if (!uncertainSave && ownerId) {
+            const success = await discardQueuedUploads(ownerId, [uploadedPath], discardGearUploads);
+            if (!success) console.error("Failed to clean up unused image");
+          }
         } catch (cleanupError) {
           console.error("Failed to clean up unused image:", cleanupError);
         }
       }
       console.error("Error uploading image:", error);
-      setPreviewUrl(initialUrl || null);
+      setPreviewUrl(uncertainSave ? uploadedUrl || initialUrl || null : initialUrl || null);
       toast.error(
         error instanceof Error ? error.message : "Error uploading image!",
       );
@@ -118,6 +146,8 @@ export function ImageUpload({
         ${previewUrl ? "border-emerald-500 bg-black" : "border-neutral-300 bg-neutral-50 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:hover:bg-neutral-800"}`}
       >
         {previewUrl ? (
+          // Native images support temporary blob URLs before the upload finishes.
+          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={previewUrl}
             alt="Preview"

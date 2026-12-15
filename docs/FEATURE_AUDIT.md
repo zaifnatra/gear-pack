@@ -41,7 +41,7 @@ Every protected API method was inventoried directly from route exports: **63 liv
 - Settings catches interrupted account-deletion actions.
 - Custom demo crew chats retain their trip identity, participants, messages, and return destination.
 
-## Highest-value next phase
+## Product priorities from the earlier audit
 
 1. **Finish the ownership-to-carrier handoff.** From a friend's closet, choose the trip without losing that friend. Let each carrier accept or decline an assignment; immediately show unresolved gear. Add the missing signed-in carrier/quantity controls.
 2. **Keep the work done in the demo.** Carry a guest-created plan into the new account, with a review step that maps sample friends/items to real closets.
@@ -67,4 +67,19 @@ Reporting is available for users, messages, trips, gear, and listings. The moder
 
 Verification: the final broad run passed 307 backend and 286 client/unit tests; the additional overdue-loan regression passed with the full 26-case marketplace suite. Types, lint (zero errors, eight native-image warnings), and production build passed. New browser verification was blocked by denied production-origin access. Live verification of this release must be recorded separately from the previous 151-check release.
 
-The follow-up read-only audit found remaining work: friendship/block races and stale alerts; concurrent first-sync profile provisioning; expired-reservation UI recovery; request-notification destinations; auth retry destinations; returned-item packing progress; canceled-upload cleanup; assistant queued-run polling/replay/deadlines; kit-application retry idempotence; deletion lease fencing and queue capacity; and typed API failure statuses. These were not represented as fixed or verified in this release. Real mailbox signup/confirmation/reset delivery, real Backboard replies, broader accessibility and sustained load remain unverified.
+The follow-up read-only audit identified the following work, now addressed in the reliability release below: friendship/block races and stale alerts; concurrent first-sync profile provisioning; expired-reservation UI recovery; request-notification destinations; auth retry destinations; returned-item packing progress; canceled-upload cleanup; assistant queued-run polling/replay/deadlines; kit-application retry idempotence; deletion lease fencing and queue capacity; and typed API failure statuses. These were not represented as fixed or verified in this release. Real mailbox signup/confirmation/reset delivery, real Backboard replies, broader accessibility and sustained load remain unverified.
+
+
+## Reliability and recovery release — December 15, 2026
+
+Fixed friendship/block races with a shared pair lock; first-login profile synchronization now retries concurrent provisioning safely. Friend requests refresh search results and open the Requests view from notifications. Expired reservation controls recover without requiring another database update, returned gear no longer contributes to packing progress, and failed sign-out remains visible with keyboard focus restored.
+
+Image replacement and canceled drafts use an owner-scoped retry queue and server-side reference checks. A private discarded-upload marker fences image saves against delayed Storage deletion. Uncertain save responses keep their photos; a confirmed public photo can still be reused on a trip or profile without transferring ownership.
+
+PackBot now bounds provider requests including body reads, recognizes queued runs, rejects incomplete/stale answers, deduplicates tool replay, and uses an expiring per-user database lease across Vercel instances. Thread and preference writes verify the current token in short transactions; provider calls stay outside transactions. Kit application retries avoid duplicated rows and alerts. API errors distinguish invalid input, permission failure, conflicts, throttling, and provider outages.
+
+Deletion workers claim and complete an exact attempt version, so a stale worker cannot overwrite a newer result. Maintenance processes bounded concurrent batches with provider and overall deadlines. Two additive private-table migrations support upload disposal and assistant leases.
+
+Local verification passed **340 database-backed tests and 367 client/unit tests (707 total)**, TypeScript, and the production build. ESLint reports zero errors and six existing native-image warnings. Live release results are recorded separately in QA.md.
+
+The existing account with username `zaif` was verified and configured for production moderator access. The user's screenshot confirms receipt of a real reset email; it does not establish completion of password recovery or signup confirmation. Five GearPack-themed auth email templates are prepared under `supabase/templates`, preserving Supabase confirmation URLs. Hosted publication is blocked by browser permission; a custom sender requires configured SMTP and a verified domain. Production Backboard credentials returned 401 in a read-only assistant health check and need replacement before PackBot can be claimed working live. Broader accessibility, sustained load, pilot feedback, and restore drills remain work for a measured production rollout.

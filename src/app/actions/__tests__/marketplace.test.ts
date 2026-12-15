@@ -175,6 +175,14 @@ describe("marketplace security and lifecycle", () => {
       true,
     );
   });
+  it("links reservation withdrawal notifications to the available marketplace", async () => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    expect((await service.withdrawListing(seller.id, row.id)).success).toBe(true);
+    const notification = await prisma.notification.findFirst({ where: { userId: buyer.id, sourceId: row.id } });
+    expect(notification?.link).toBe("/marketplace");
+    expect((await service.getListing(row.id)).data).toBeNull();
+  });
   it("completes a sale without removing or transferring closet gear", async () => {
     const row = await listing();
     await service.reserveListing(buyer.id, row.id);

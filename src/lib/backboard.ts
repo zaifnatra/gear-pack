@@ -1,44 +1,41 @@
+import type { BackboardRun } from '@/lib/ai/chat/types'
 
 const BACKBOARD_API_URL = process.env.BACKBOARD_API_URL || "https://app.backboard.io/api"
 
 /**
  * Generic fetch wrapper for Backboard API
  */
+export const BACKBOARD_REQUEST_TIMEOUT_MS = 20_000
+
 async function backboardFetch(endpoint: string, options: RequestInit = {}) {
     if (!process.env.BACKBOARD_API_KEY) throw new Error('PackBot is not configured')
-    const url = `${BACKBOARD_API_URL}${endpoint}`
-
-    // Determine headers
-    const headers: Record<string, string> = {
-        "X-API-Key": process.env.BACKBOARD_API_KEY || "",
-        ...(options.headers as Record<string, string>),
-    }
-
-    // Only add JSON content type if NOT FormData AND not GET
+    const headers = new Headers(options.headers)
+    headers.set('X-API-Key', process.env.BACKBOARD_API_KEY)
     const method = options.method?.toUpperCase() || 'GET'
     if (!(options.body instanceof FormData) && method !== 'GET' && method !== 'HEAD') {
-        headers["Content-Type"] = "application/json"
+        headers.set('Content-Type', 'application/json')
     }
-
-    const response = await fetch(url, {
-        ...options,
-        headers,
-    })
-
-    if (!response.ok) {
-        const errorBody = await response.text()
-        console.error(`Backboard API Error [${response.status}]:`, errorBody)
-        throw new Error(`Backboard API Error: ${response.statusText} (${response.status})`)
-    }
-
-    // Handle empty body (like 204 No Content)
-    const text = await response.text()
-    if (!text) return {}
-
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), BACKBOARD_REQUEST_TIMEOUT_MS)
+    const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
     try {
-        return JSON.parse(text)
+        const response = await fetch(`${BACKBOARD_API_URL}${endpoint}`, { ...options, headers, signal })
+        if (!response.ok) {
+            // Do not read/log provider error bodies: they can echo submitted private context.
+            console.error(JSON.stringify({ event: 'backboard_http_error', status: response.status }))
+            throw new Error('PackBot provider request failed')
+        }
+        const body = await response.text()
+        if (!body) return {}
+        try { return JSON.parse(body) } catch { throw new Error('PackBot provider response was invalid') }
     } catch {
-        return text
+        if (signal.aborted) {
+            console.error(JSON.stringify({ event: 'backboard_request_aborted' }))
+            throw new Error('PackBot request timed out or was cancelled')
+        }
+        throw new Error('PackBot provider request failed')
+    } finally {
+        clearTimeout(timer)
     }
 }
 
@@ -53,8 +50,8 @@ export async function createThread(assistantId?: string) {
             body: JSON.stringify({})
         })
         return res.thread_id
-    } catch (e) {
-        console.error("Failed to create thread", e)
+    } catch {
+        console.error(JSON.stringify({ event: 'backboard_thread_creation_failed' }))
         return null
     }
 }
@@ -81,55 +78,44 @@ export async function addMessage(threadId: string, role: 'user' | 'system', cont
 
 
 /**
- * Submits tool outputs via messages (since the run endpoint is not standard)
+ * Submits the complete tool-output batch to its originating run
  */
-export async function submitToolOutputs(threadId: string, runId: string, toolOutputs: { tool_call_id: string, output: string }[]) {
-    let lastResponse;
-
-    // We send each output as a separate tool message
-    for (const output of toolOutputs) {
-        const formData = new FormData()
-        formData.append("role", "tool")
-        formData.append("tool_call_id", output.tool_call_id)
-        formData.append("content", output.output)
-
-        lastResponse = await backboardFetch(`/threads/${threadId}/messages`, {
-            method: 'POST',
-            body: formData
-        })
-    }
-
-    return lastResponse || { status: 'queued' }
+export async function submitToolOutputs(threadId: string, runId: string, toolOutputs: { tool_call_id: string, output: string }[], signal?: AbortSignal) {
+    if (!runId || !toolOutputs.length) throw new Error('PackBot tool response is missing its run')
+    return backboardFetch(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/submit-tool-outputs`, {
+        method: 'POST',
+        body: JSON.stringify({ tool_outputs: toolOutputs }),
+        signal,
+    })
 }
 
-/**
- * Gets the latest assistant message from a thread
- */
-/**
- * Gets the latest assistant message from a thread
- */
-export async function getLatestResponse(threadId: string): Promise<string> {
-    // Backboard API returns messages inside the Thread object
-    // GET /threads/:id -> { messages: [...] }
-    const threadData = await backboardFetch(`/threads/${threadId}`)
-    const messages = threadData.messages || []
-
-    // Assuming messages are in Chronological order (Oldest -> Newest) based on debug logs
-    // we want the LAST message.
-    // If empty, return empty string.
-    if (messages.length === 0) return ""
-
-    const lastMsg = messages[messages.length - 1]
-
-    if (lastMsg && lastMsg.role === 'assistant') {
-        // Content might be array of text/images
-        if (Array.isArray(lastMsg.content)) {
-            return lastMsg.content.map((c: { text?: { value?: string } }) => c.text?.value || '').join('\n')
-        }
-        return lastMsg.content || ""
-    }
-    return ""
+function responseContent(content: BackboardRun['content']): string {
+    if (Array.isArray(content)) return content.map(c => c.text?.value || '').join('\n')
+    return typeof content === 'string' ? content : ''
 }
+
+/** Refresh only this turn; never substitute an older assistant response from the thread. */
+export async function getRunState(threadId: string, run: BackboardRun, signal?: AbortSignal): Promise<BackboardRun | null> {
+    const runId = run.run_id
+    const messageId = run.message_id || run.id
+    if (!runId && !messageId) throw new Error('PackBot response is missing its identity')
+    const thread = await backboardFetch(`/threads/${encodeURIComponent(threadId)}`, { signal })
+    const messages: BackboardRun[] = Array.isArray(thread.messages) ? thread.messages : []
+    return messages.findLast(message => message.role === 'assistant' && (
+        (runId && message.run_id === runId) ||
+        (messageId && (message.message_id === messageId || message.id === messageId))
+    )) ?? null
+}
+
+export async function getLatestResponse(threadId: string, run: BackboardRun): Promise<string> {
+    const current = await getRunState(threadId, run)
+    if (current?.status?.toLowerCase() !== 'completed') throw new Error('PackBot response is not complete')
+    const content = responseContent(current.content)
+    if (!content.trim()) throw new Error('PackBot returned an empty response')
+    return content
+}
+
+export { responseContent }
 
 /**
  * Gets the full thread history
@@ -138,8 +124,8 @@ export async function getThreadHistory(threadId: string) {
     try {
         const threadData = await backboardFetch(`/threads/${threadId}`)
         return threadData.messages || []
-    } catch (error) {
-        console.error("Error fetching thread history:", error)
+    } catch {
+        console.error(JSON.stringify({ event: 'backboard_history_failed' }))
         return []
     }
 }

@@ -1,19 +1,21 @@
 'use client'
 
-import { useState, useTransition, useEffect } from 'react'
-import { createGearItem, updateGearItem, deleteGearItem } from '@/app/actions/gear'
+import { useState, useTransition, useEffect, useRef, useCallback } from 'react'
+import { createGearItem, updateGearItem, deleteGearItem, discardGearUploads } from '@/app/actions/gear'
 import { getCategories } from '@/app/actions/categories'
 import { ImageUpload } from '@/components/ui/ImageUpload'
 import { OUTDOOR_BRANDS } from '@/lib/constants/brands'
 import type { GearItemData, CategoryData } from '@/types/gear'
+import { discardQueuedUploads } from '@/lib/upload-cleanup'
 
 interface GearFormProps {
   userId: string
   onSuccess: () => void
   initialData?: GearItemData
+  onBusyChange?: (busy: boolean) => void
 }
 
-export function GearForm({ userId, onSuccess, initialData }: GearFormProps) {
+export function GearForm({ userId, onSuccess, initialData, onBusyChange }: GearFormProps) {
   const [isPending, startTransition] = useTransition()
   const [categories, setCategories] = useState<CategoryData[]>([])
 
@@ -28,6 +30,29 @@ export function GearForm({ userId, onSuccess, initialData }: GearFormProps) {
   const [error, setError] = useState('')
   const [isImageUploading, setIsImageUploading] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const sessionUploads = useRef(new Map<string, string>())
+  const retainedUploads = useRef(new Set<string>())
+  // A lost save response may still have committed. Never discard that image.
+  const uncertainUploads = useRef(new Set<string>())
+  const mounted = useRef(true)
+  const saving = useRef(false)
+  const discardDrafts = useCallback(async (urls?: string[]) => {
+    const candidates = [...sessionUploads.current].filter(([url]) => (!urls || urls.includes(url)) && !retainedUploads.current.has(url) && !uncertainUploads.current.has(url))
+    try {
+      const success = await discardQueuedUploads(userId, candidates.map(([, path]) => path), discardGearUploads)
+      if (success) candidates.forEach(([url]) => sessionUploads.current.delete(url))
+      else console.error('Could not discard unused draft gear images')
+    } catch { console.error('Could not discard unused draft gear images') }
+  }, [userId])
+  useEffect(() => {
+    mounted.current = true
+    void discardDrafts([])
+    return () => { mounted.current = false; void discardDrafts() }
+  }, [discardDrafts])
+  const uploaded = (url: string) => {
+    setImageUrl(url)
+    void discardDrafts([...sessionUploads.current.keys()].filter(candidate => candidate !== url))
+  }
 
   useEffect(() => {
     let active = true
@@ -50,7 +75,9 @@ export function GearForm({ userId, onSuccess, initialData }: GearFormProps) {
   }
 
   const handleConfirmDelete = async () => {
-    if (!initialData) return
+    if (!initialData || saving.current) return
+    saving.current = true
+    onBusyChange?.(true)
 
     startTransition(async () => {
       try {
@@ -63,12 +90,17 @@ export function GearForm({ userId, onSuccess, initialData }: GearFormProps) {
         }
       } catch {
         setError('Could not save your changes. Please try again.')
-      }
+      } finally { saving.current = false; onBusyChange?.(false) }
     })
   }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (saving.current || isImageUploading) return
+    saving.current = true
+    onBusyChange?.(true)
+    const savingImage = imageUrl
+    if (savingImage && sessionUploads.current.has(savingImage)) uncertainUploads.current.add(savingImage)
     setError('')
 
     startTransition(async () => {
@@ -91,6 +123,7 @@ export function GearForm({ userId, onSuccess, initialData }: GearFormProps) {
         }
 
         if (res.success) {
+          if (savingImage) { retainedUploads.current.add(savingImage); uncertainUploads.current.delete(savingImage) }
           // Reset and close
           setName('')
           setBrand('')
@@ -99,11 +132,13 @@ export function GearForm({ userId, onSuccess, initialData }: GearFormProps) {
           setImageUrl(null)
           onSuccess()
         } else {
+          if (savingImage) uncertainUploads.current.delete(savingImage)
+          if (!mounted.current) void discardDrafts()
           setError(res.error || 'Failed to save item')
         }
       } catch {
         setError('Could not save your changes. Please try again.')
-      }
+      } finally { saving.current = false; onBusyChange?.(false) }
     })
   }
 
@@ -178,9 +213,10 @@ export function GearForm({ userId, onSuccess, initialData }: GearFormProps) {
       )}
       <div className="flex justify-center pb-2">
         <ImageUpload
-          onUploadComplete={setImageUrl}
+          onUploadComplete={uploaded}
+          onUploadCreated={({ path, url }) => { sessionUploads.current.set(url, path); if (!mounted.current) void discardDrafts([url]) }}
           initialUrl={initialData?.imageUrl}
-          onUploadingChange={setIsImageUploading}
+          onUploadingChange={busy => { setIsImageUploading(busy); onBusyChange?.(busy || saving.current) }}
         />
       </div>
 

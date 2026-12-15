@@ -5,6 +5,8 @@ export async function cleanDatabase() {
   if (!['localhost', '127.0.0.1', '[::1]'].includes(connection.hostname) || !connection.pathname.endsWith('_test')) throw new Error('Database tests require a local database named *_test.')
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      "AssistantTurnLease",
+      "DiscardedUpload",
       "RateLimitBucket",
       "AccountDeletionJob",
       "Report",

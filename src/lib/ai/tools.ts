@@ -1,3 +1,4 @@
+import { persistAssistantTurn } from "@/lib/services/assistantTurns";
 import { prisma } from "@/lib/prisma";
 import { TripType, Difficulty, Prisma } from "@prisma/client";
 import { createTrip as createValidatedTrip } from "@/lib/services/trips";
@@ -46,8 +47,8 @@ export async function createTrip(userId: string, params: CreateTripParams) {
         if (weatherRes.success) {
           weatherData = weatherRes;
         }
-      } catch (wError) {
-        console.warn("Auto-weather fetch failed during createTrip", wError);
+      } catch {
+        console.error(JSON.stringify({ event: "ai_trip_weather_failed" }));
       }
     }
 
@@ -59,8 +60,8 @@ export async function createTrip(userId: string, params: CreateTripParams) {
         ? weatherData
         : "Weather could not be fetched (missing coordinates or error).",
     };
-  } catch (error) {
-    console.error("Tool Error: createTrip", error);
+  } catch {
+    console.error(JSON.stringify({ event: "ai_trip_creation_failed" }));
     return { success: false, error: "Failed to create trip in database." };
   }
 }
@@ -83,8 +84,8 @@ export async function getUserGear(userId: string) {
       const temp = item.tempRating ? ` ${item.tempRating}F` : "";
       return `${item.name} (${item.category.name}) [ID: ${item.id}] - ${weight}${temp}`;
     });
-  } catch (error) {
-    console.error("Tool Error: getUserGear", error);
+  } catch {
+    console.error(JSON.stringify({ event: "ai_gear_read_failed" }));
     return { success: false, error: "Failed to fetch gear." };
   }
 }
@@ -104,7 +105,7 @@ export async function addGearToTrip(userId: string, params: AddGearParams) {
   return addGearPlanToTrip(userId, params);
 }
 // Tool 4: Get User Profile
-export async function getUserProfile(userId: string) {
+export async function getUserProfile(userId: string, turnToken?: string) {
   try {
     const user = await prisma.user.findUnique({
       where: { id: userId },
@@ -119,10 +120,9 @@ export async function getUserProfile(userId: string) {
 
     const { store, changed } = normalizePreferenceStore(user.preferences);
     if (changed) {
-      await prisma.user.update({
-        where: { id: userId },
-        data: { preferences: store as unknown as Prisma.InputJsonValue },
-      });
+      const data = { preferences: store as unknown as Prisma.InputJsonValue };
+      if (turnToken) await persistAssistantTurn(userId, turnToken, data);
+      else await prisma.user.update({ where: { id: userId }, data });
     }
 
     // Format for AI (stable preferences only)
@@ -131,8 +131,8 @@ export async function getUserProfile(userId: string) {
       location: user.location || "Unknown",
       preferences: store.profile,
     };
-  } catch (e) {
-    console.error("Error fetching user profile:", e);
+  } catch {
+    console.error(JSON.stringify({ event: "ai_profile_read_failed" }));
     return null;
   }
 }
@@ -154,6 +154,7 @@ export async function updateUserPreferences(
       evidence?: string;
     }>;
   },
+  turnToken?: string,
 ) {
   try {
     const user = await prisma.user.findUnique({
@@ -171,10 +172,9 @@ export async function updateUserPreferences(
       conflictsAdded,
     } = applyPreferenceUpdates(store, updates);
 
-    await prisma.user.update({
-      where: { id: userId },
-      data: { preferences: nextStore as unknown as Prisma.InputJsonValue },
-    });
+    const data = { preferences: nextStore as unknown as Prisma.InputJsonValue };
+    if (turnToken) await persistAssistantTurn(userId, turnToken, data);
+    else await prisma.user.update({ where: { id: userId }, data });
 
     return {
       success: true,
@@ -186,8 +186,8 @@ export async function updateUserPreferences(
           ? "Saved your preferences for next time."
           : "No changes were made.",
     };
-  } catch (e) {
-    console.error("Tool Error: updateUserPreferences", e);
+  } catch {
+    console.error(JSON.stringify({ event: "ai_preferences_update_failed" }));
     return { success: false, error: "Failed to update user preferences." };
   }
 }
@@ -232,12 +232,12 @@ export async function getWeatherForecast(params: {
       // Only include ONE of hourly/daily based on mode to avoid double-sending
       [mode]: mode === "hourly" ? forecast.hourly : forecast.daily,
     };
-  } catch (e) {
-    console.error("Tool Error: getWeatherForecast", e);
+  } catch {
+    console.error(JSON.stringify({ event: "ai_weather_failed" }));
     return {
       success: false,
       error:
-        e instanceof Error ? e.message : "Failed to fetch weather forecast.",
+        "Could not fetch the weather forecast. Please try again.",
     };
   }
 }

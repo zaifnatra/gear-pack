@@ -1,6 +1,8 @@
+import { acquireAssistantTurn, assertAssistantTurn, persistAssistantTurn, releaseAssistantTurn, AITurnBusyError } from './assistantTurns'
+export { AITurnBusyError } from './assistantTurns'
 import { checkRateLimit } from "@/lib/rate-limit"
 import { prisma } from '@/lib/prisma'
-import { addMessage, createThread, getLatestResponse, getThreadHistory } from '@/lib/backboard'
+import { addMessage, createThread, getLatestResponse, getThreadHistory, responseContent } from '@/lib/backboard'
 import {
   applyPreferenceUpdates,
   buildSingleChoiceQuestion,
@@ -20,20 +22,30 @@ import type { BackboardMessage, BackboardRun, ChatResponse } from '@/lib/ai/chat
  * itself: the web shows its upsell copy, the API returns a neutral 403
  * (App Store guideline 3.1.1 — no external-purchase prompts in the app).
  */
+export class AIRateLimitError extends Error {
+  constructor() { super('Assistant request limit reached. Please try again later.'); this.name = 'AIRateLimitError' }
+}
+
 export type SendAIMessageResult = { status: 'not_paid' } | { status: 'ok'; response: ChatResponse }
 
 export async function sendAIMessage(
   userId: string,
   userMessage: string,
 ): Promise<SendAIMessageResult> {
-  // 1. Get or create Backboard thread
-  const dbUser = await prisma.user.findUnique({ where: { id: userId } })
+  const paidUser = await prisma.user.findUnique({ where: { id: userId }, select: { isPaid: true } })
 
-  if (!dbUser?.isPaid) {
+  if (!paidUser?.isPaid) {
     return { status: 'not_paid' }
   }
 
-  if (!(await checkRateLimit(`ai:${userId}`, 30, 60 * 60 * 1000)).allowed) throw new Error("Assistant request limit reached. Please try again later.")
+  const token = await acquireAssistantTurn(userId)
+  if (!token) throw new AITurnBusyError()
+  try {
+  // Read preferences/thread only after acquiring, so an earlier turn cannot
+  // finish between our snapshot and lease acquisition and lose its changes.
+  const dbUser = await prisma.user.findUnique({ where: { id: userId } })
+  if (!dbUser?.isPaid) return { status: 'not_paid' }
+  if (!(await checkRateLimit(`ai:${userId}`, 30, 60 * 60 * 1000)).allowed) throw new AIRateLimitError()
 
   let threadId = dbUser?.backboardThreadId ?? null
 
@@ -41,10 +53,7 @@ export async function sendAIMessage(
     threadId = await createThread()
     if (!threadId) throw new Error('Failed to create AI thread')
 
-    await prisma.user.update({
-      where: { id: userId },
-      data: { backboardThreadId: threadId },
-    })
+    await persistAssistantTurn(userId, token, { backboardThreadId: threadId })
   }
 
   // 2. Load and normalize preferences, increment turn
@@ -112,10 +121,7 @@ export async function sendAIMessage(
   }
 
   // 5. Persist updated preference store
-  await prisma.user.update({
-    where: { id: userId },
-    data: { preferences: prefStore as object },
-  })
+  await persistAssistantTurn(userId, token, { preferences: prefStore as object })
 
   // 6. Build and send message with context injection
   const today = new Date().toDateString()
@@ -125,13 +131,18 @@ export async function sendAIMessage(
     : ''
   const contextMessage = `[Current Context: Today is ${today}. User Location: ${dbUser?.location ?? 'Unknown'}. User Preferences (stable profile): ${userPreferences}.${preferenceQuestionDirective}] ${userMessage}`
 
+  await assertAssistantTurn(userId, token)
   const run = (await addMessage(threadId, 'user', contextMessage)) as BackboardRun
 
   // 7. Poll for completion and handle tool calls
-  await pollRun(threadId, run, userId)
+  const completedRun = await pollRun(threadId, run, userId, () => assertAssistantTurn(userId, token), token)
+  if (completedRun.status?.toLowerCase() !== 'completed') throw new Error('PackBot response is not complete')
 
   // 8. Get and parse response
-  const responseText = await getLatestResponse(threadId)
+  await assertAssistantTurn(userId, token)
+  const responseText = responseContent(completedRun.content) || await getLatestResponse(threadId, completedRun)
+  await assertAssistantTurn(userId, token)
+  if (!responseText.trim()) throw new Error('PackBot returned an empty response')
   const jsonMatch = responseText.match(/```json\n([\s\S]*?)\n```/)
   let structuredData: Record<string, unknown> | null = null
 
@@ -162,6 +173,9 @@ export async function sendAIMessage(
   }
 
   return { status: 'ok', response: { role: 'assistant', message: responseText, isJSON: false } }
+  } finally {
+    await releaseAssistantTurn(userId, token)
+  }
 }
 
 function isToolOutputMessage(msg: BackboardMessage): boolean {

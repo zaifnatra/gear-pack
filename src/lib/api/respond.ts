@@ -10,7 +10,12 @@ import type { ZodType } from 'zod'
  * to the web.
  */
 
-type ServiceResult = { success: boolean; error?: string } & Record<string, unknown>
+export type ServiceErrorCode = 'BAD_REQUEST' | 'UNAUTHENTICATED' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'RATE_LIMITED' | 'UNAVAILABLE' | 'INTERNAL_ERROR'
+type ServiceResult = { success: boolean; error?: string; code?: ServiceErrorCode } & Record<string, unknown>
+const errorStatuses: Record<ServiceErrorCode, number> = {
+    BAD_REQUEST: 400, UNAUTHENTICATED: 401, FORBIDDEN: 403, NOT_FOUND: 404,
+    CONFLICT: 409, RATE_LIMITED: 429, UNAVAILABLE: 503, INTERNAL_ERROR: 500,
+}
 
 export function unauthorized() {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
@@ -33,13 +38,19 @@ export function respond(result: ServiceResult) {
         return NextResponse.json(result)
     }
 
+    if (result.code) return NextResponse.json(result, { status: errorStatuses[result.code] })
+
+    // Compatibility for older services. New failures should carry a stable code,
+    // so editing user-facing copy cannot change retry or authorization semantics.
     const error = result.error ?? 'Request failed'
     const lower = error.toLowerCase()
     let status = 400
     if (lower.includes('unauthorized')) status = 403
+    else if (/^(only\b|join\b|sign in\b|you can only\b)/.test(lower)) status = 403
     else if (lower.includes('not found')) status = 404
     else if (lower.includes('too many') || lower.includes('too quickly')) status = 429
     else if (lower.includes('already taken') || lower.includes('already registered') || lower.includes('already exists')) status = 409
+    else if (/^(failed to\b|could not (load|save|update|create|fetch|get|delete|remove|record|finish|mark)\b)/.test(lower)) status = 503
 
     return NextResponse.json(result, { status })
 }

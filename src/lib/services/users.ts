@@ -1,7 +1,8 @@
+import { validateGearUpload } from "@/lib/services/gear-uploads";
 import { prisma } from "@/lib/prisma";
 import { createDefaultPreferenceStore } from "@/lib/ai/preferences";
 import { requestAccountDeletion } from "@/lib/services/accountDeletion";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import {
   createClient as createSupabaseClient,
   type SupabaseClient,
@@ -162,53 +163,39 @@ export async function syncAuthUser(params: {
       };
     }
 
-    let username: string | undefined;
-    if (params.username) {
-      const taken = await prisma.user.findUnique({
-        where: { username: params.username },
-      });
-      if (taken) {
-        return { success: false, error: "Username already taken" };
+    const base = params.fullName?.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() ||
+      params.email.split("@")[0]?.replace(/[^a-zA-Z0-9]/g, "") || "user";
+    for (let attempt = 0; attempt < (params.username ? 2 : 10); attempt++) {
+      const username = params.username ?? `${base.slice(0, 19)}${Math.floor(Math.random() * 1_000_000).toString().padStart(6, "0")}`;
+      try {
+        const result = await prisma.$transaction(async tx => {
+          // Coordinate first sync with deletion intent and other syncs for this ID.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${params.userId}`}, 0))`;
+          if (await tx.accountDeletionJob.findUnique({ where: { userId: params.userId }, select: { id: true } }))
+            return { success: false, error: "This account is being deleted." };
+          const existing = await tx.user.findUnique({ where: { id: params.userId }, select: PUBLIC_USER_SELECT });
+          if (existing) return { success: true, created: false, data: existing };
+          const taken = await tx.user.findUnique({ where: { username }, select: { id: true } });
+          if (taken) return params.username ? { success: false, error: "Username already taken" } : { retry: true as const };
+          const created = await tx.user.create({ data: {
+            id: params.userId, email: params.email!, username,
+            fullName: params.fullName ?? null, avatarUrl: cachedAvatarUrl,
+            preferences: createDefaultPreferenceStore() as unknown as Prisma.InputJsonValue,
+          }, select: PUBLIC_USER_SELECT });
+          return { success: true, created: true, data: created };
+        });
+        if (!("retry" in result)) return result;
+      } catch (error) {
+        // A different account can claim this name after the pre-check. Retry
+        // in a fresh transaction because PostgreSQL aborts the failed one.
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
       }
-      username = params.username;
-    } else {
-      // Generate unique username
-      const base =
-        params.fullName?.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() ||
-        params.email.split("@")[0]?.replace(/[^a-zA-Z0-9]/g, "") ||
-        "user";
-      // Keep the suffix even for long provider names, and retry existing names.
-      for (let attempt = 0; attempt < 10; attempt++) {
-        const suffix = Math.floor(Math.random() * 1_000_000)
-          .toString()
-          .padStart(6, "0");
-        const candidate = `${base.slice(0, 19)}${suffix}`;
-        if (!(await prisma.user.findUnique({ where: { username: candidate }, select: { id: true } }))) {
-          username = candidate;
-          break;
-        }
-      }
-      if (!username)
-        return { success: false, error: "Could not choose a username. Please try again." };
     }
+    return { success: false, error: params.username ? "Username already taken" : "Could not choose a username. Please try again." };
 
-    const created = await prisma.user.create({
-      data: {
-        id: params.userId,
-        email: params.email,
-        username,
-        fullName: params.fullName ?? null,
-        avatarUrl: cachedAvatarUrl,
-        preferences:
-          createDefaultPreferenceStore() as unknown as Prisma.InputJsonValue,
-      },
-      select: PUBLIC_USER_SELECT,
-    });
-
-    return { success: true, created: true, data: created };
   } catch (error) {
     console.error("Failed to sync auth user to Prisma:", error);
-    return { success: false, error: "Failed to sync user profile" };
+    return { success: false, error: "Failed to sync user profile", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -226,7 +213,7 @@ export async function getMe(userId: string) {
     return { success: true, data: user };
   } catch (error) {
     console.error("Failed to fetch profile:", error);
-    return { success: false, error: "Failed to fetch profile" };
+    return { success: false, error: "Failed to fetch profile", code: "UNAVAILABLE" as const };
   }
 }
 
@@ -240,27 +227,32 @@ export async function updateProfile(
   },
 ) {
   try {
-    const user = await prisma.user.update({
-      where: { id: userId },
-      data: {
-        ...(data.fullName !== undefined
-          ? { fullName: data.fullName || null }
-          : {}),
-        ...(data.bio !== undefined ? { bio: data.bio || null } : {}),
-        ...(data.avatarUrl !== undefined
-          ? { avatarUrl: data.avatarUrl || null }
-          : {}),
-        ...(data.location !== undefined
-          ? { location: data.location || null }
-          : {}),
-      },
-      select: PUBLIC_USER_SELECT,
-    });
+    return await prisma.$transaction(async tx => {
+      const existing = await tx.user.findUnique({ where: { id: userId }, select: { avatarUrl: true } });
+      const imageError = await validateGearUpload(tx, userId, data.avatarUrl, existing?.avatarUrl, true);
+      if (imageError) return { success: false, data: undefined, error: imageError, code: "BAD_REQUEST" as const };
+      const user = await tx.user.update({
+        where: { id: userId },
+        data: {
+          ...(data.fullName !== undefined
+            ? { fullName: data.fullName || null }
+            : {}),
+          ...(data.bio !== undefined ? { bio: data.bio || null } : {}),
+          ...(data.avatarUrl !== undefined
+            ? { avatarUrl: data.avatarUrl || null }
+            : {}),
+          ...(data.location !== undefined
+            ? { location: data.location || null }
+            : {}),
+        },
+        select: PUBLIC_USER_SELECT,
+      });
 
-    return { success: true, data: user };
+      return { success: true, data: user };
+    });
   } catch (error) {
     console.error("Failed to update profile:", error);
-    return { success: false, error: "Failed to update profile" };
+    return { success: false, data: undefined, error: "Failed to update profile", code: "UNAVAILABLE" as const };
   }
 }
 

@@ -2,6 +2,9 @@ import { render, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { ImageUpload } from "@/components/ui/ImageUpload";
+import { ImageSaveRejectedError } from "@/lib/image-upload";
+const cleanup = vi.hoisted(() => ({ discard: vi.fn() }));
+vi.mock("@/app/actions/gear", () => ({ discardGearUploads: cleanup.discard }));
 
 // Legacy unauthenticated singleton (no SSR session) — uploading through this
 // client hits storage RLS because it carries no auth JWT.
@@ -47,7 +50,9 @@ vi.mock("@/lib/supabase/client", () => ({
 
 describe("ImageUpload", () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.clearAllMocks();
+    cleanup.discard.mockResolvedValue({ success: true });
     getUser.mockResolvedValue({
       data: { user: { id: "owner-id" } },
       error: null,
@@ -100,7 +105,7 @@ describe("ImageUpload", () => {
   it("removes only the new object when the database save fails", async () => {
     const { container } = render(
       <ImageUpload
-        onUploadComplete={vi.fn().mockRejectedValue(new Error("Save failed"))}
+        onUploadComplete={vi.fn().mockRejectedValue(new ImageSaveRejectedError("Save failed"))}
       />,
     );
     await userEvent.upload(
@@ -108,10 +113,24 @@ describe("ImageUpload", () => {
       new File(["img"], "untrusted.exe", { type: "image/png" }),
     );
     await waitFor(() =>
-      expect(remove).toHaveBeenCalledWith([authedUpload.mock.calls[0][0]]),
+      expect(cleanup.discard).toHaveBeenCalledWith([authedUpload.mock.calls[0][0]]),
     );
     expect(authedUpload.mock.calls[0][0]).toMatch(/\.png$/);
     expect(container.querySelector("input")).not.toBeDisabled();
+  });
+  it("preserves a trip photo when the save response is lost and cleans it only after confirmed replacement", async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error("Response lost")).mockResolvedValueOnce(undefined);
+    const view = render(<ImageUpload initialUrl="https://example.com/old.jpg" onUploadComplete={save} />);
+    const file = new File(["img"], "photo.jpg", { type: "image/jpeg" });
+    await userEvent.upload(view.container.querySelector("input")!, file);
+    await waitFor(() => expect(view.container.querySelector("input")).not.toBeDisabled());
+    const uncertainPath = authedUpload.mock.calls[0][0];
+    expect(remove).not.toHaveBeenCalled();
+    expect(cleanup.discard).not.toHaveBeenCalled();
+    expect(view.container.querySelector("img")).toHaveAttribute("src", "https://example.com/authed.jpg");
+    await userEvent.upload(view.container.querySelector("input")!, new File(["img2"], "replacement.jpg", { type: "image/jpeg" }));
+    await waitFor(() => expect(cleanup.discard).toHaveBeenCalledWith([uncertainPath]));
+    expect(cleanup.discard).not.toHaveBeenCalledWith([authedUpload.mock.calls[1][0]]);
   });
 
   it("shows an updated saved image when the parent changes the URL", () => {

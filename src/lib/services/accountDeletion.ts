@@ -103,6 +103,7 @@ export async function processAccountDeletion(id: string, immediate = false, dead
 export async function runMaintenance(budgetMs = 45_000, jobBudgetMs = 15_000) {
   const deadline = Date.now() + budgetMs
   const expired = await prisma.rateLimitBucket.deleteMany({ where: { windowEnd: { lt: new Date() } } })
+  const expiredAssistantLeases = await prisma.assistantTurnLease.deleteMany({ where: { expiresAt: { lte: new Date() } } })
   let attempted = 0, completed = 0
   while (Date.now() < deadline && attempted < 100) {
     const now = new Date()
@@ -113,5 +114,5 @@ export async function runMaintenance(budgetMs = 45_000, jobBudgetMs = 15_000) {
     completed += results.filter(result => result.status === 'fulfilled' && result.value.success).length
   }
   const remaining = await prisma.accountDeletionJob.count({ where: { status: { not: 'COMPLETE' } } })
-  return { attempted, completed, remaining, expiredBuckets: expired.count }
+  return { attempted, completed, remaining, expiredBuckets: expired.count, expiredAssistantLeases: expiredAssistantLeases.count }
 }

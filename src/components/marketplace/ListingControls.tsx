@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   cancelReservation,
@@ -33,6 +33,18 @@ export function ListingControls({
     reservation?.conversationId || null,
   );
   const [currentStatus, setCurrentStatus] = useState(listing.status);
+  const [reservedUntil, setReservedUntil] = useState(listing.reservedUntil);
+  useEffect(() => {
+    if (currentStatus !== "RESERVED" || !reservedUntil) return;
+    const expiresIn = new Date(reservedUntil).getTime() - Date.now();
+    const timer = window.setTimeout(() => {
+      setCurrentStatus("ACTIVE");
+      setReservedChat(null);
+      setReservedUntil(null);
+      router.refresh();
+    }, Math.max(0, Math.min(expiresIn, 2_147_483_647)));
+    return () => window.clearTimeout(timer);
+  }, [currentStatus, reservedUntil, router]);
   const isSeller = viewerId === listing.seller.id;
   async function run(
     action: "reserve" | "cancel" | "sold" | "withdraw" | "chat",
@@ -53,6 +65,7 @@ export function ListingControls({
         }
         setReservedChat(result.data.conversationId);
         setCurrentStatus(result.data.listing.status);
+        setReservedUntil(result.data.listing.reservedUntil);
       } else if (action === "chat") {
         const result = await openListingConversation(listing.id);
         if (
@@ -89,7 +102,7 @@ export function ListingControls({
               ? "SOLD"
               : "WITHDRAWN",
         );
-        if (action === "cancel") setReservedChat(null);
+        if (action === "cancel") { setReservedChat(null); setReservedUntil(null); }
         setConfirmation(null);
       }
       if (action === "withdraw") router.push("/dashboard/marketplace");

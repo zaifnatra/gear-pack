@@ -12,10 +12,11 @@ interface SocialDashboardViewProps {
   requests: FriendRequest[];
   sentRequests: SentRequest[];
   userId: string;
+  initialView?: "friends" | "requests" | "search";
 }
 
-export function SocialDashboardView({ friends, requests, sentRequests, userId }: SocialDashboardViewProps) {
-  const [activeTab, setActiveTab] = useState<"friends" | "requests" | "search">("friends");
+export function SocialDashboardView({ friends, requests, sentRequests, userId, initialView = "friends" }: SocialDashboardViewProps) {
+  const [activeTab, setActiveTab] = useState<"friends" | "requests" | "search">(initialView);
   const views = [
     { id: "friends" as const, label: "Closets", count: friends.length },
     { id: "requests" as const, label: "Requests", count: requests.length + sentRequests.length },

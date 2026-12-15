@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/Modal";
 import { ImageUpload } from "@/components/ui/ImageUpload";
+import { ImageSaveRejectedError } from "@/lib/image-upload";
 import { updateTripImage } from "@/app/actions/trips";
 
 export function TripDetailsHeader({
@@ -144,7 +145,7 @@ export function TripDetailsHeader({
             onUploadComplete={async (url) => {
               const result = await updateTripImage(trip.id, url, currentUserId);
               if (!result.success)
-                throw new Error(
+                throw new ImageSaveRejectedError(
                   result.error || "Could not update the cover image.",
                 );
               setIsEditImageOpen(false);

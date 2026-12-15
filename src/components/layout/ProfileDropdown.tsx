@@ -18,6 +18,7 @@ export function ProfileDropdown({ user }: ProfileDropdownProps) {
     const [failedImage, setFailedImage] = useState<string | null>(null)
     const [isPending, startTransition] = useTransition()
     const dropdownRef = useRef<HTMLDivElement>(null)
+    const triggerRef = useRef<HTMLButtonElement>(null)
 
     // Close on click outside
     useEffect(() => {
@@ -26,7 +27,7 @@ export function ProfileDropdown({ user }: ProfileDropdownProps) {
                 setIsOpen(false)
             }
         }
-        const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setIsOpen(false) }
+        const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape" && dropdownRef.current?.contains(document.activeElement)) { setIsOpen(false); triggerRef.current?.focus() } }
         document.addEventListener("keydown", onEscape)
         document.addEventListener("mousedown", handleClickOutside)
         return () => {
@@ -37,8 +38,14 @@ export function ProfileDropdown({ user }: ProfileDropdownProps) {
 
     const handleSignOut = () => {
         startTransition(async () => {
-            const result = await signOut()
-            if (result?.error) toast.error(result.error)
+            try {
+                const result = await signOut()
+                if (result?.error) toast.error(result.error)
+            } catch (error) {
+                // A server action redirect is navigation, not a failed logout.
+                if (error && typeof error === 'object' && 'digest' in error && typeof error.digest === 'string' && error.digest.startsWith('NEXT_REDIRECT')) throw error
+                toast.error('Could not sign out. Please try again.')
+            }
         })
     }
 
@@ -49,6 +56,7 @@ export function ProfileDropdown({ user }: ProfileDropdownProps) {
     return (
         <div className="relative" ref={dropdownRef}>
             <button
+                ref={triggerRef}
                 aria-label="Open profile menu"
                 aria-expanded={isOpen}
                 type="button"

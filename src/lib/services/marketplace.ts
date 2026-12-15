@@ -62,10 +62,11 @@ export const BrowseListingsSchema = z
   );
 export type BrowseListingsInput = z.infer<typeof BrowseListingsSchema>;
 const idSchema = z.string().uuid();
-const fail = (error: string) => ({
+const fail = (error: string, code?: "UNAVAILABLE") => ({
   success: false as const,
   data: undefined,
   error,
+  ...(code ? { code } : {}),
 });
 function projected<T extends { status: string; reservedUntil: Date | null }>(
   listing: T,
@@ -142,13 +143,14 @@ async function notify(
   userId: string,
   listing: MarketplaceListing,
   message: string,
+  link = `/marketplace/${listing.id}`,
 ) {
   await tx.notification.create({
     data: {
       userId,
       type: "SYSTEM",
       sourceId: listing.id,
-      link: `/marketplace/${listing.id}`,
+      link,
       message,
     },
   });
@@ -417,11 +419,12 @@ async function transition(
             : operation === "sold"
               ? `${listing.title} was marked sold. Thanks for arranging local pickup.`
               : `The seller withdrew ${listing.title}. Your reservation is cancelled.`,
+          operation === "withdraw" ? "/marketplace" : undefined,
         );
       return { success: true as const, data: updated };
     });
   } catch {
-    return fail("Unable to update listing. Please try again.");
+    return fail("Unable to update listing. Please try again.", "UNAVAILABLE");
   }
 }
 export const cancelReservation = (userId: string, id: string) =>

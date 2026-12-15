@@ -1,0 +1,36 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { GET } from "@/app/auth/callback/route";
+const mocks = vi.hoisted(() => ({ exchange: vi.fn(), sync: vi.fn() }));
+vi.mock("@supabase/ssr", () => ({ createServerClient: () => ({ auth: { exchangeCodeForSession: mocks.exchange } }) }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [], set: vi.fn() }) }));
+vi.mock("@/lib/services/users", () => ({ syncAuthUser: mocks.sync }));
+describe("auth callback recovery", () => {
+  beforeEach(() => { vi.clearAllMocks(); mocks.exchange.mockResolvedValue({ error: new Error("Expired"), data: null }); mocks.sync.mockResolvedValue({ success: true }); });
+  it.each([false, true])("preserves the demo import destination when code verification fails (hasCode=%s)", async hasCode => {
+    const url = new URL("https://app.example/auth/callback");
+    url.searchParams.set("next", "/dashboard/trips/import");
+    if (hasCode) url.searchParams.set("code", "synthetic-code");
+    const response = await GET(new Request(url));
+    const destination = new URL(response.headers.get("location")!);
+    expect(destination.pathname).toBe("/login");
+    expect(destination.searchParams.get("error")).toBe("auth");
+    expect(destination.searchParams.get("next")).toBe("/dashboard/trips/import");
+    expect(mocks.sync).not.toHaveBeenCalled();
+  });
+  it.each(["https://external.invalid", "//external.invalid", "/\\external.invalid"])("rejects unsafe return destinations %s", async next => {
+    const url = new URL("https://app.example/auth/callback"); url.searchParams.set("next", next);
+    const response = await GET(new Request(url));
+    expect(new URL(response.headers.get("location")!).searchParams.get("next")).toBe("/dashboard");
+  });
+  it("keeps the destination recoverable when the provider request rejects", async () => {
+    mocks.exchange.mockRejectedValueOnce(new Error("Network interruption"));
+    const response = await GET(new Request("https://app.example/auth/callback?code=synthetic&next=%2Fmarketplace%2Fsynthetic-listing"));
+    expect(new URL(response.headers.get("location")!).searchParams.get("next")).toBe("/marketplace/synthetic-listing");
+  });
+  it("continues to the sanitized destination after verified login", async () => {
+    mocks.exchange.mockResolvedValue({ error: null, data: { session: { access_token: "synthetic-token", user: { id: "synthetic-user", email: "synthetic@example.invalid", user_metadata: {} } } } });
+    const response = await GET(new Request("https://app.example/auth/callback?code=synthetic&next=%2Fdashboard%2Ftrips%2Fimport"));
+    expect(new URL(response.headers.get("location")!).pathname).toBe("/dashboard/trips/import");
+    expect(mocks.sync).toHaveBeenCalledTimes(1);
+  });
+});

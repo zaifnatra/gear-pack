@@ -1,8 +1,20 @@
 # Cleanup verification
 
-Updated locally on December 14, 2026.
+Release history; the latest reliability verification is recorded first below.
 
-## Automated results
+## Latest reliability verification — December 15, 2026
+
+- Database-backed suite: **340/340 passed** against isolated local PostgreSQL.
+- Client and unit suites: **367/367 passed** across 57 files.
+- TypeScript and production webpack build: passed.
+- ESLint: zero errors, six existing native-image warnings.
+- Focused regressions include friendship/block concurrency, duplicate profile provisioning, reservation expiry, notification destinations, returned-gear progress, image disposal races, assistant deadlines/replay/leases, kit retry idempotence, and deletion attempt fencing.
+
+Five authentication email templates preserve `{{ .ConfirmationURL }}` and use the original outdoor photo, concise copy, and a green primary button. Six focused template tests passed as part of the unit suite. Browser access denied both hosted Supabase editing and the local visual preview; hosted template publication and visual mailbox verification are not claimed complete. The user's received reset-email screenshot verifies delivery to that mailbox, not completion of recovery or confirmation.
+
+A read-only Backboard assistant lookup returned HTTP 401 with the configured production credentials. Provider failures are handled and tested, but genuine production replies remain blocked pending updated credentials. Moderator access was configured for the uniquely verified `zaif` account. No real conversations or listings were used to test moderation.
+
+## Earlier automated results
 
 | Check                                            | Result                                                                                                                                            |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
