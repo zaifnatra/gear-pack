@@ -1,4 +1,3 @@
-import { isTripParticipant } from "./trips";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
@@ -17,6 +16,42 @@ async function availableForPacking(
     },
     select: { id: true },
   }));
+}
+
+/** Accepting a trip shares selection of your closet with your accepted friends
+ * on that trip. This does not grant permission to edit or transfer closet gear. */
+async function eligibleOwners(tx: Prisma.TransactionClient, tripId: string, userId: string, includeFriends: boolean) {
+  const membership = await tx.participant.findUnique({ where: { userId_tripId: { userId, tripId } }, select: { status: true } });
+  if (membership?.status !== "ACCEPTED") return [];
+  if (!includeFriends) return [userId];
+  const relationships = await tx.friendship.findMany({ where: { OR: [{ userId }, { friendId: userId }], status: { in: ["ACCEPTED", "BLOCKED"] } }, select: { userId: true, friendId: true, status: true } });
+  const blocked = new Set(relationships.filter(r => r.status === "BLOCKED").map(r => r.userId === userId ? r.friendId : r.userId));
+  const friends = relationships.filter(r => r.status === "ACCEPTED").map(r => r.userId === userId ? r.friendId : r.userId).filter(id => !blocked.has(id));
+  const crew = await tx.participant.findMany({ where: { tripId, status: "ACCEPTED", userId: { in: friends } }, select: { userId: true } });
+  return [userId, ...crew.map(p => p.userId)];
+}
+const selectionError = "Choose gear from your own closet or accepted friends who have joined this trip.";
+async function selectableGear(tx: Prisma.TransactionClient, tripId: string, userId: string, items: { gearId: string; isShared: boolean }[]) {
+  const owners = await eligibleOwners(tx, tripId, userId, items.some(item => item.isShared));
+  if (!owners.length) return null;
+  const rows = await tx.gearItem.findMany({ where: { id: { in: items.map(item => item.gearId) }, userId: { in: owners } }, select: { id: true, userId: true } });
+  if (rows.length !== items.length || items.some(item => !item.isShared && rows.find(row => row.id === item.gearId)?.userId !== userId)) return null;
+  return new Map(rows.map(row => [row.id, row.userId]));
+}
+const closetSelection = {
+  id: true, name: true, brand: true, weightGrams: true, imageUrl: true, condition: true, userId: true,
+  category: { select: { id: true, name: true } },
+  user: { select: { id: true, username: true, fullName: true, avatarUrl: true } },
+} satisfies Prisma.GearItemSelect;
+export type TripClosetItem = Prisma.GearItemGetPayload<{ select: typeof closetSelection }>;
+export async function getTripClosetGear(tripId: string, userId: string, includeFriends = true) {
+  if (!z.string().min(1).max(100).safeParse(tripId).success || typeof includeFriends !== "boolean") return { success: false, data: undefined, error: "Choose a valid trip." };
+  try { return await prisma.$transaction(async tx => {
+    const owners = await eligibleOwners(tx, tripId, userId, includeFriends);
+    if (!owners.length) return { success: false, data: undefined, error: "Join this trip before browsing crew closets." };
+    const data = await tx.gearItem.findMany({ where: { userId: { in: owners }, OR: [{ marketplaceListing: { is: null } }, { marketplaceListing: { is: { status: "WITHDRAWN" } } }] }, select: closetSelection, orderBy: [{ userId: "asc" }, { name: "asc" }] });
+    return { success: true, data };
+  }) } catch { return { success: false, data: undefined, error: "Could not load crew closets. Try again." }; }
 }
 
 const GearPlanSchema = z.object({
@@ -51,14 +86,8 @@ export async function addGearPlanToTrip(userId: string, input: unknown) {
       });
       if (membership?.status !== "ACCEPTED")
         return { success: false, error: "Join this trip before adding gear." };
-      const owned = await tx.gearItem.count({
-        where: { id: { in: gearIds }, userId },
-      });
-      if (owned !== gearIds.length)
-        return {
-          success: false,
-          error: "You can only add gear from your own closet.",
-        };
+      const owners = await selectableGear(tx, tripId, userId, gearItems);
+      if (!owners) return { success: false, error: selectionError };
       if (!(await availableForPacking(tx, gearIds)))
         return {
           success: false,
@@ -66,7 +95,7 @@ export async function addGearPlanToTrip(userId: string, input: unknown) {
             "Withdraw listed gear before packing it. Sold gear cannot be added.",
         };
       const carrierIds = [
-        ...new Set(gearItems.map((item) => item.carriedById ?? userId)),
+        ...new Set(gearItems.map((item) => item.carriedById ?? owners.get(item.gearId)!)),
       ];
       const carriers = await tx.participant.count({
         where: { tripId, status: "ACCEPTED", userId: { in: carrierIds } },
@@ -91,7 +120,7 @@ export async function addGearPlanToTrip(userId: string, input: unknown) {
           gearId: item.gearId,
           quantity: item.quantity,
           isShared: item.isShared,
-          carriedById: item.carriedById ?? userId,
+          carriedById: item.carriedById ?? owners.get(item.gearId)!,
           isPacked: false,
         })),
       });
@@ -109,6 +138,7 @@ export async function getTripGear(tripId: string) {
       where: { tripId },
       include: {
         gear: {
+          omit: { notes: true },
           include: { category: true },
         },
         carrier: {
@@ -134,21 +164,13 @@ export async function addGearToTrip(
   userId: string,
   isShared: boolean = false,
 ) {
+  if (!z.string().min(1).max(100).safeParse(gearId).success || typeof isShared !== "boolean") return { success: false, error: "Choose valid gear items." };
   try {
-    if (!(await isTripParticipant(tripId, userId)))
-      return { success: false, error: "Join this trip before adding gear." };
-    const owned = await prisma.gearItem.findFirst({
-      where: { id: gearId, userId },
-      select: { id: true },
-    });
-    if (!owned)
-      return {
-        success: false,
-        error: "You can only add gear from your own closet.",
-      };
     return await prisma.$transaction(async (tx) => {
       // Serialize additions for this trip so simultaneous requests cannot duplicate gear.
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))::text`;
+      const owners = await selectableGear(tx, tripId, userId, [{ gearId, isShared }]);
+      if (!owners) return { success: false, error: selectionError };
       if (!(await availableForPacking(tx, [gearId])))
         return {
           success: false,
@@ -165,7 +187,7 @@ export async function addGearToTrip(
           tripId,
           gearId,
           isShared,
-          carriedById: userId,
+          carriedById: owners.get(gearId)!,
           quantity: 1,
           isPacked: false,
         },
@@ -218,19 +240,13 @@ export async function addMultipleGearToTrip(
   message?: string;
 }> {
   try {
-    if (!(await isTripParticipant(tripId, userId)))
-      return { success: false, error: "Join this trip before adding gear." };
-    gearIds = [...new Set(gearIds)];
-    const ownedCount = await prisma.gearItem.count({
-      where: { id: { in: gearIds }, userId },
-    });
-    if (ownedCount !== gearIds.length)
-      return {
-        success: false,
-        error: "You can only add gear from your own closet.",
-      };
+    const parsed = z.array(z.string().min(1).max(100)).min(1).max(100).safeParse(gearIds);
+    if (!parsed.success || typeof isShared !== "boolean") return { success: false, error: "Choose valid gear items." };
+    gearIds = [...new Set(parsed.data)];
     return await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))::text`;
+      const owners = await selectableGear(tx, tripId, userId, gearIds.map(gearId => ({ gearId, isShared })));
+      if (!owners) return { success: false, error: selectionError };
       if (!(await availableForPacking(tx, gearIds)))
         return {
           success: false,
@@ -254,7 +270,7 @@ export async function addMultipleGearToTrip(
           tripId,
           gearId,
           isShared,
-          carriedById: userId,
+          carriedById: owners.get(gearId)!,
           quantity: 1,
           isPacked: false,
         })),

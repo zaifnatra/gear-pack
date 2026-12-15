@@ -1,11 +1,9 @@
 "use client";
 
-import { publicAsset } from "@/lib/public-assets";
 import { refreshInbox } from "@/lib/hooks/use-visible-polling";
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { PageBanner } from "@/components/layout/PageBanner";
 import { TripCard } from "@/components/trips/TripCard";
 import { Map, Plus, Search } from "lucide-react";
 import { TripSummary, TripFilter, filterTrips, isPastTrip } from "@/lib/trips";
@@ -72,20 +70,17 @@ export function TripDashboardView({
 
   return (
     <div className="space-y-7">
-      <PageBanner
-        title="Trips"
-        description="Create a packing plan and decide who brings what."
-        image={publicAsset("/header2.jpg")}
-      >
+      <header className="flex items-center justify-between gap-4">
+        <h1 className="font-heading text-3xl font-semibold tracking-tight">Trips</h1>
         <button
           onClick={() => setIsCreateModalOpen(true)}
-          className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-100"
+          className="primary-button shrink-0"
         >
           <Plus size={17} />
           Create a trip
         </button>
-      </PageBanner>
-      <div className="surface flex flex-wrap items-center justify-between gap-4 p-4">
+      </header>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-4 dark:border-neutral-800">
         <div aria-label="Filter trips" className="flex flex-wrap gap-1">
           {(["upcoming", "past", "all"] as const).map((value) => (
             <button
@@ -124,13 +119,13 @@ export function TripDashboardView({
       {invites.length > 0 && (
         <div className="space-y-3">
           <h2 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-            Pending Invitations
+            Invitations
           </h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {invites.map((trip) => (
               <div
                 key={trip.id}
-                className="overflow-hidden rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900/50 dark:bg-blue-900/20"
+                className="surface p-4"
               >
                 <div className="flex items-start justify-between">
                   <div>
@@ -157,7 +152,7 @@ export function TripDashboardView({
                       </span>
                     </div>
                   </div>
-                  <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/50 dark:text-blue-300">
+                  <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
                     Invited
                   </span>
                 </div>
@@ -166,14 +161,14 @@ export function TripDashboardView({
                   <button
                     onClick={() => handleInviteResponse(trip.id, "ACCEPTED")}
                     disabled={isPending}
-                    className="flex-1 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                    className="primary-button min-h-10 flex-1 text-sm"
                   >
                     Accept
                   </button>
                   <button
                     onClick={() => handleInviteResponse(trip.id, "DECLINED")}
                     disabled={isPending}
-                    className="flex-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:bg-transparent dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    className="secondary-button min-h-10 flex-1 text-sm"
                   >
                     Decline
                   </button>
@@ -190,21 +185,23 @@ export function TripDashboardView({
         {query.trim() ? " matching your search" : ""}
       </p>
       {trips.length === 0 ? (
-        <div className="surface flex flex-col items-center px-6 py-16 text-center">
+        <div className="flex flex-col items-center px-6 py-16 text-center">
           <Map size={40} strokeWidth={1.3} className="mb-5 text-emerald-700" />
           <h2 className="font-heading text-2xl font-semibold">
             {query.trim()
               ? "No matching trips"
               : filter === "past"
-                ? "Your stories are still ahead."
-                : "Your next adventure starts here."}
+                ? "No past trips"
+                : filter === "upcoming"
+                  ? "No upcoming trips"
+                  : "No trips yet"}
           </h2>
           <p className="mt-2 max-w-sm text-sm leading-6 text-neutral-500">
             {query.trim()
               ? "Try another trip name or location."
               : filter === "past"
-                ? "Completed trips will appear here, ready to revisit."
-                : "Pick a destination, invite your crew, and build your packing list."}
+                ? "Completed trips will appear here."
+                : "Create a trip to start a packing plan."}
           </p>
           {query.trim() ? (
             <button
@@ -216,17 +213,7 @@ export function TripDashboardView({
             >
               Clear filters
             </button>
-          ) : (
-            filter !== "past" && (
-              <button
-                onClick={() => setIsCreateModalOpen(true)}
-                className="primary-button mt-6"
-              >
-                <Plus size={16} />
-                Plan your first trip
-              </button>
-            )
-          )}
+          ) : null}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
@@ -239,7 +226,7 @@ export function TripDashboardView({
       <Modal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
-        title="Plan New Trip"
+        title="Create a trip"
       >
         <CreateTripModal userId={userId} onSuccess={handleSuccess} />
       </Modal>

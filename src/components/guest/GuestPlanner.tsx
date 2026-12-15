@@ -1,20 +1,20 @@
 "use client";
 
-import { publicAsset } from "@/lib/public-assets";
 import { useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, Download, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { useGuestPlan } from "@/lib/hooks/use-guest-plan";
 import {
   createGuestPlan,
-  parseGuestPlan,
-  packingCsv,
   GuestPlanSchema,
   type GuestTrip,
 } from "@/lib/guest-plan";
 
-export function GuestPlanner() {
+export function GuestPlanner({
+  embedded = false,
+}: { embedded?: boolean } = {}) {
+  const Content = embedded ? "div" : "main";
   const { plan, setPlan, saved, storageError, recovery, clearRecovery } =
     useGuestPlan();
   const [error, setError] = useState("");
@@ -30,8 +30,6 @@ export function GuestPlanner() {
     quantity: "1",
     weight: "",
   });
-  const [backup, setBackup] = useState("");
-  const restoreRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const trip = plan?.trips.find((item) => item.id === plan.activeTripId);
 
@@ -97,24 +95,11 @@ export function GuestPlanner() {
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const restore = () => {
-    try {
-      const restored = parseGuestPlan(backup);
-      setPlan(restored);
-      resetForm();
-      setBackup("");
-      setClearTrip(false);
-    } catch {
-      setError(
-        "This is not a valid GearPack backup. Your current plan has been kept.",
-      );
-    }
-  };
   if (!plan || !trip)
     return (
-      <main className="p-6">
+      <Content className="p-6">
         <p role="status">Opening your packing plan…</p>
-      </main>
+      </Content>
     );
   const entries = trip.entries.filter(
     (entry) =>
@@ -122,30 +107,40 @@ export function GuestPlanner() {
   );
   const packed = trip.entries.filter((entry) => entry.packed).length;
   return (
-    <div className="min-h-dvh bg-neutral-50 dark:bg-neutral-950">
-      <header className="border-b border-neutral-200 bg-white px-4 py-4 dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
-          <Link
-            href="/"
-            className="flex items-center gap-2 font-heading text-xl font-semibold"
-          >
-            <Image src="/logo-light.svg" alt="" width={28} height={28} />
-            GearPack
-          </Link>
-          <div className="flex items-center gap-4">
-            <span className="text-xs text-neutral-500" role="status">
-              {saved ? "Saved in this browser" : "Browser plan"}
-            </span>
+    <div
+      className={embedded ? "" : "min-h-dvh bg-[#fafbf8] dark:bg-neutral-950"}
+    >
+      {!embedded && (
+        <header className="border-b border-neutral-200 bg-white px-4 py-4 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
             <Link
-              href="/login"
-              className="text-sm font-medium text-emerald-700 dark:text-emerald-400"
+              href="/try"
+              className="flex items-center gap-2 font-heading text-xl font-semibold"
             >
-              Sign in
+              <Image src="/logo-light.svg" alt="" width={28} height={28} />
+              GearPack
             </Link>
+            <div className="flex items-center gap-4">
+              <span className="text-xs text-neutral-500" role="status">
+                {saved ? "Saved in this browser" : "Browser plan"}
+              </span>
+              <Link
+                href="/login"
+                className="text-sm font-medium text-emerald-700 dark:text-emerald-400"
+              >
+                Sign in
+              </Link>
+            </div>
           </div>
-        </div>
-      </header>
-      <main className="mx-auto max-w-5xl space-y-6 p-4 pb-12 sm:p-6">
+        </header>
+      )}
+      <Content
+        className={
+          embedded
+            ? "space-y-6"
+            : "mx-auto max-w-5xl space-y-6 p-4 pb-12 sm:p-6"
+        }
+      >
         {recovery && (
           <div role="alert" className="surface p-4">
             <p className="text-sm">
@@ -173,28 +168,22 @@ export function GuestPlanner() {
             {storageError}
           </p>
         )}
-        <div className="relative overflow-hidden rounded-2xl bg-neutral-900 p-6 text-white sm:p-8">
-          <Image
-            src={publicAsset("/header1.jpg")}
-            alt=""
-            fill
-            sizes="100vw"
-            className="object-cover opacity-40"
-          />
-          <div className="relative">
-            <p className="text-sm text-white/80">
-              Your packing plan · no account needed
-            </p>
-            <h1 className="mt-2 break-words font-heading text-3xl font-semibold">
+        <div className="flex items-center justify-between gap-4 border-b border-neutral-200 pb-5 dark:border-neutral-800">
+          <div>
+            <Link href="/try" className="text-xs text-neutral-500">
+              Back to demo
+            </Link>
+            <h1 className="mt-3 font-heading text-3xl font-medium tracking-tight">
               {trip.name}
             </h1>
-            <p className="mt-2 text-sm text-white/90">
-              {[trip.location, trip.startDate].filter(Boolean).join(" · ") ||
-                "Add gear now. Trip details can come later."}
-            </p>
+            {(trip.location || trip.startDate) && (
+              <p className="mt-2 text-sm text-neutral-500">
+                {[trip.location, trip.startDate].filter(Boolean).join(" · ")}
+              </p>
+            )}
           </div>
         </div>
-        <details className="surface p-4">
+        <details className="border-b border-neutral-200 py-3 dark:border-neutral-800">
           <summary className="cursor-pointer font-medium">
             Trip details and saved plans
           </summary>
@@ -290,8 +279,7 @@ export function GuestPlanner() {
             {clearTrip && (
               <div className="rounded-lg border border-red-200 p-3 sm:col-span-2">
                 <p className="text-sm">
-                  Delete “{trip.name}” and its packing list? Download a backup
-                  first if you need it.
+                  Delete “{trip.name}” and its packing list?
                 </p>
                 <div className="mt-3 flex gap-3">
                   <button
@@ -326,7 +314,7 @@ export function GuestPlanner() {
             )}
           </div>
         </details>
-        <section className="surface p-4 sm:p-6" aria-label="Packing list">
+        <section className="py-2" aria-label="Packing list">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-heading text-xl font-semibold">Packing list</h2>
             <span className="text-sm text-neutral-500">
@@ -362,7 +350,7 @@ export function GuestPlanner() {
           </div>
           <form
             onSubmit={add}
-            className="space-y-3 rounded-xl bg-neutral-50 p-4 dark:bg-neutral-950"
+            className="space-y-3 border-y border-neutral-200 py-4 dark:border-neutral-800"
           >
             <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
               <label className="min-w-0 flex-1 text-sm">
@@ -545,24 +533,11 @@ export function GuestPlanner() {
             <p className="mt-4 text-sm text-neutral-500">
               {hidePacked
                 ? "No unpacked items in this view."
-                : "Add your first item above. You can decide who brings it later."}
+                : "Your list is ready for its first item."}
             </p>
           )}
         </section>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            onClick={() =>
-              download(
-                packingCsv(trip),
-                "gearpack-packing.csv",
-                "text/csv;charset=utf-8",
-              )
-            }
-            className="secondary-button"
-          >
-            <Download size={16} />
-            Download packing list
-          </button>
           <button
             onClick={() => setShowInvite(!showInvite)}
             className="text-sm font-medium text-emerald-700 dark:text-emerald-400"
@@ -573,84 +548,21 @@ export function GuestPlanner() {
         {showInvite && (
           <div className="surface p-4">
             <p className="text-sm">
-              Sign in to organize an online crew trip and message people. This
-              browser plan stays on this device; it is not uploaded when you
-              sign in. You can download the list and share it now.
+              Sign in to browse your friends’ closets and plan together. This
+              personal list stays on this device.
             </p>
             <Link href="/login?view=signup" className="primary-button mt-3">
               Create account for collaboration
             </Link>
           </div>
         )}
-        <details className="surface p-4">
-          <summary className="cursor-pointer text-sm font-medium">
-            Backup and restore
-          </summary>
-          <p className="mt-3 text-sm text-neutral-500">
-            Browser plans stay on this device. Download a backup to move them to
-            another browser or keep a copy before clearing browser data.
-          </p>
-          <button
-            onClick={() =>
-              download(
-                JSON.stringify(plan, null, 2),
-                "gearpack-plans.json",
-                "application/json",
-              )
-            }
-            className="secondary-button mt-3"
-          >
-            Download backup
-          </button>
-          <label className="mt-4 block text-sm">
-            Restore a GearPack backup
-            <input
-              ref={restoreRef}
-              type="file"
-              accept="application/json,.json"
-              onChange={async (event) => {
-                const file = event.target.files?.[0];
-                if (!file) return;
-                if (file.size > 2000000) {
-                  setError("This backup is too large.");
-                  return;
-                }
-                try {
-                  setBackup(await file.text());
-                } catch {
-                  setError("Could not read this backup.");
-                }
-                event.target.value = "";
-              }}
-              className="mt-2 block max-w-full"
-            />
-          </label>
-          {backup && (
-            <div className="mt-3">
-              <p className="text-sm">
-                Restoring replaces the plans currently in this browser. Download
-                your current backup first.
-              </p>
-              <button className="primary-button mt-2" onClick={restore}>
-                Replace with backup
-              </button>
-              <button
-                className="secondary-button ml-2"
-                onClick={() => setBackup("")}
-              >
-                Cancel restore
-              </button>
-            </div>
-          )}
-        </details>
         <Link
           href="/"
           className="inline-flex items-center gap-2 text-sm text-neutral-500"
         >
-          <ArrowLeft size={14} />
           GearPack home
         </Link>
-      </main>
+      </Content>
     </div>
   );
 }

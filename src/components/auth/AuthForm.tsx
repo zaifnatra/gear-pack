@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { signIn, signUp, resetPassword } from "@/app/actions/auth";
 import { createClient } from "@/lib/supabase/client";
 import { getAppOrigin } from "@/lib/urls";
@@ -410,7 +410,6 @@ export function AuthForm({
                           : view === "signup"
                             ? "Create account"
                             : "Send reset link"}
-                        <ArrowRight size={16} />
                       </>
                     )}
                   </button>

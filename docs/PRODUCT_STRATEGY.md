@@ -1,3 +1,5 @@
+> Confirmed product direction: GearPack starts with friends’ gear closets. Organizers choose the friends joining a trip, browse gear the crew already owns, and decide what to take. Marketplace supports unused gear; it is a secondary flow.
+
 # GearPack: a crew packing product
 
 Decision proposed on December 14, 2026. Initial audience: people organizing overnight trips for small hiking groups. Product recommendations below are hypotheses to validate with real crews, not evidence of demand or a guaranteed moat.
@@ -71,7 +73,7 @@ Keep the Next.js monolith and PostgreSQL. A deterministic packing engine should 
 | Reuse     | Saved crew templates, historical snapshots, proposed allocations and change explanations.                     | Organizers voluntarily use it for their next trip and report less coordination work.                                                                        |
 | Expansion | Private offline manifests, borrowing reservations, club workspaces, optional grounded PackBot.                | Observed demand and support load justify each addition.                                                                                                     |
 
-Do not spend the next release on a public social feed, another landing redesign, a huge gear catalog, native apps, or checkout. Test willingness to pay later with organizers for reusable crew planning; keep invitee participation low friction.
+Keep the activity view focused on the crew and its trip. Avoid a public social network, huge gear catalog, native apps, or checkout in this release. Test willingness to pay later with organizers for reusable crew planning; keep invitee participation low friction.
 
 ## Validation plan
 
@@ -83,4 +85,4 @@ An initial experiment target is five crews completing a real trip and at least t
 
 Use **Vercel for Next.js and Supabase for Auth, PostgreSQL, and Storage**, initially in nearby regions. This keeps the current stack and minimizes operational work. [Vercel supports Next.js directly](https://vercel.com/docs/frameworks/full-stack/nextjs); [Supabase documents deployment-specific connection options](https://supabase.com/docs/guides/database/connecting-to-postgres).
 
-No hosting or Supabase project is currently configured for this repository. A successful local build is not a deployed app. See [DEPLOYMENT.md](DEPLOYMENT.md) for the concrete staging setup and verification procedure.
+The existing Vercel and Supabase projects are now configured. A tested preview was deployed from commit `16015c6`; the subsequent design pass replaces the empty-form entry with an interactive demo. Production runtime verification follows deployment. See [DEPLOYMENT.md](DEPLOYMENT.md) for the concrete staging setup and verification procedure.

@@ -11,7 +11,7 @@ export async function AppHeader() {
   const userProfile = user ? await getAccountProfile(user.id) : null;
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-neutral-200/50 bg-white/60 backdrop-blur-xl dark:bg-neutral-900/60 dark:border-neutral-800/50">
+    <header className="sticky top-0 z-40 w-full border-b border-neutral-200/80 bg-white dark:bg-neutral-900 dark:border-neutral-800">
       <div className="flex h-16 items-center justify-between px-4 md:px-6">
         {/* Left: Logo & Mobile Profile */}
         <div className="flex items-center gap-4">

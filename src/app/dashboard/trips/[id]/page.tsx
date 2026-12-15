@@ -45,7 +45,7 @@ export default async function TripDetailsPage({
         href="/dashboard/trips"
         className="inline-flex text-sm font-medium text-emerald-700 dark:text-emerald-400"
       >
-        ← Trips
+        Trips
       </Link>
       <TripDetailsHeader trip={trip} currentUserId={user.id} />
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
@@ -107,7 +107,7 @@ export default async function TripDetailsPage({
                   rel="noopener noreferrer"
                   className="inline-flex font-medium text-emerald-700 dark:text-emerald-400"
                 >
-                  Open route ↗
+                  Open route
                 </a>
               )}
               {trip.latitude != null && trip.longitude != null && (

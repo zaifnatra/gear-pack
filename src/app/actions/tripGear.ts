@@ -55,3 +55,9 @@ export async function addMultipleGearToTrip(
   if (result.success) revalidatePath(`/dashboard/trips/${tripId}`)
   return result
 }
+
+export async function getTripClosetGear(tripId: string, isShared: boolean = true) {
+  const callerId = await getActionUserId()
+  if (!callerId) return unauthorizedAction
+  return tripGearService.getTripClosetGear(tripId, callerId, isShared)
+}

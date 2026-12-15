@@ -154,49 +154,4 @@ describe("signup-free planner", () => {
     ).toHaveAttribute("href", "/login?view=signup");
     expect(screen.getByLabelText("Packed Group tent")).toBeInTheDocument();
   });
-  it("restores a backup only after explicit replacement and preserves a plan on invalid input", async () => {
-    render(<GuestPlanner />);
-    await add();
-    await userEvent.click(screen.getByText("Backup and restore"));
-    const file = new File(["invalid"], "bad.json", {
-      type: "application/json",
-    });
-    Object.defineProperty(file, "text", { value: async () => "invalid" });
-    fireEvent.change(screen.getByLabelText("Restore a GearPack backup"), {
-      target: { files: [file] },
-    });
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Replace with backup" }),
-    );
-    expect(
-      await screen.findByText(/Your current plan has been kept/),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText("Packed Group tent")).toBeInTheDocument();
-    const backup = createGuestPlan();
-    backup.trips[0].name = "Restored crew trip";
-    const valid = new File([JSON.stringify(backup)], "good.json", {
-      type: "application/json",
-    });
-    Object.defineProperty(valid, "text", {
-      value: async () => JSON.stringify(backup),
-    });
-    fireEvent.change(screen.getByLabelText("Restore a GearPack backup"), {
-      target: { files: [valid] },
-    });
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Replace with backup" }),
-      ).toBeInTheDocument(),
-    );
-    expect(screen.getByLabelText("Packed Group tent")).toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Replace with backup" }),
-    );
-    expect(
-      await screen.findByRole("heading", { name: "Restored crew trip" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByLabelText("Packed Group tent"),
-    ).not.toBeInTheDocument();
-  });
 });

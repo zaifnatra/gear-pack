@@ -2,15 +2,15 @@
 
 ![Mountain hiking landscape used on the GearPack welcome screen](public/signinpicture.jpeg)
 
-GearPack helps small hiking crews decide who brings what and check off their packing. Start without an account; sign in for crew collaboration and buying or selling used gear with local pickup.
+GearPack lets hiking friends browse each other’s gear closets and build trips from what the crew already owns. Explore without signup; sign in to plan together or buy and sell used gear locally.
 
 ## Tech stack
 
 | Layer          | Technology                                  | How it is used                                                                                                                                                        |
 | -------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Application    | Next.js 16 App Router, React 19, TypeScript | Server-rendered pages, interactive forms, server actions, and a versioned HTTP API in one app.                                                                        |
-| UI             | Tailwind CSS 4, Lucide, Framer Motion       | Responsive layouts, icons, and sidebar transitions. Inter and Outfit fonts are self-hosted.                                                                           |
-| Browser plans  | React external store, localStorage, Zod     | Signup-free trip/packing state on the current device, with CSV export and validated JSON backups.                                                                     |
+| UI             | Tailwind CSS 4, Lucide, Framer Motion       | Responsive layouts, icons, and optional interface transitions. Inter and Outfit fonts are self-hosted.                                                                           |
+| Browser plans  | React external store, localStorage, Zod     | Signup-free trip/packing state on the current device, with validated local persistence.                                                                     |
 | Authentication | Supabase Auth and SSR                       | Email/password and Google sign-in; session cookies for the website and bearer tokens for native clients.                                                              |
 | Data           | PostgreSQL, Prisma 7, `pg` adapter          | Users, equipment, trips, packing lists, friendships, messages, notifications, and marketplace reservations.                                                           |
 | Images         | Supabase Storage                            | Uploaded gear, trip, and profile images. Site photography can be published from `public/` to a versioned public bucket; the app resolves its URLs from configuration. |
@@ -26,8 +26,9 @@ The website and native API share the same service layer. Pages load data on the 
 
 ```mermaid
 flowchart TD
-    Guest[Signup-free planner] --> Local[(Browser storage)]
-    Guest --> Backup[CSV and JSON downloads]
+    Demo[Interactive demo · friends and their closets] --> Choose[Choose friends then their gear]
+    Choose --> Guest[Trip packing plan]
+    Guest --> Local[(Browser storage)]
     Browser[Website · React UI] --> Pages[Next.js server pages]
     Browser --> Actions[Server actions]
     Native[Native clients] --> API["HTTP API · /api/v1"]
@@ -120,7 +121,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The welcome screen, [browser-saved packing planner](http://localhost:3000/try), and [read-only Basecamp preview](http://localhost:3000/preview) work without credentials. Guest plans stay on the device; online collaboration and cloud data require Supabase and PostgreSQL configuration; see [setup instructions](docs/SETUP.md).
+Open [localhost:3000](http://localhost:3000). The welcome screen and [interactive demo](http://localhost:3000/try) work without credentials. The demo uses clearly labeled sample data and session-only interactions. [Personal packing plans](http://localhost:3000/try/plan) are saved locally, separately from demo data. Guest plans stay on the device; online collaboration and cloud data require Supabase and PostgreSQL configuration; see [setup instructions](docs/SETUP.md).
 
 ```bash
 npm run check        # Types, lint, component tests, and unit tests

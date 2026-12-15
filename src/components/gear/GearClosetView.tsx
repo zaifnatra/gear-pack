@@ -1,10 +1,8 @@
 "use client";
 
-import { publicAsset } from "@/lib/public-assets";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Backpack, Download, Plus, Search, Weight, Layers } from "lucide-react";
-import { PageBanner } from "@/components/layout/PageBanner";
+import { Backpack, Download, Plus, Search } from "lucide-react";
 import { GearGrid } from "@/components/gear/GearGrid";
 import { Modal } from "@/components/ui/Modal";
 import { GearForm } from "@/components/gear/GearForm";
@@ -74,54 +72,28 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
 
   return (
     <div className="space-y-7">
-      <PageBanner
-        title="Gear Closet"
-        description="Inventory your equipment, track weights, and organize your pack."
-        image={publicAsset("/header4.jpg")}
-      >
-        <button
-          onClick={() => handleEdit(null)}
-          className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-100"
-        >
+      <header className="flex items-center justify-between gap-4">
+        <div>
+          <h1 className="font-heading text-3xl font-semibold tracking-tight">Gear Closet</h1>
+          {initialItems.length > 0 && (
+            <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+              {initialItems.length} items · {formatWeight(totalWeight)} known weight
+            </p>
+          )}
+        </div>
+        <button onClick={() => handleEdit(null)} className="primary-button shrink-0">
           <Plus size={17} />
           Add Item
         </button>
-      </PageBanner>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {[
-          {
-            label: "Items in your closet",
-            value: initialItems.length,
-            icon: Backpack,
-          },
-          {
-            label: "Total inventory weight",
-            value: formatWeight(totalWeight),
-            icon: Weight,
-          },
-          { label: "Gear categories", value: categories.length, icon: Layers },
-        ].map(({ label, value, icon: Icon }) => (
-          <div key={label} className="surface flex items-center gap-4 p-5">
-            <div className="rounded-xl bg-emerald-50 p-3 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400">
-              <Icon size={20} />
-            </div>
-            <div>
-              <p className="font-heading text-2xl font-semibold">{value}</p>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                {label}
-              </p>
-            </div>
-          </div>
-        ))}
-      </div>
+      </header>
       {initialItems.some((item) => item.weightGrams === null) && (
-        <p className="text-xs text-amber-700 dark:text-amber-400">
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">
           {initialItems.filter((item) => item.weightGrams === null).length}{" "}
-          item(s) have no weight yet. Totals include known weights only.
+          {initialItems.filter((item) => item.weightGrams === null).length === 1 ? "item has" : "items have"} no weight yet. Totals include known weights only.
         </p>
       )}
       {initialItems.length > 0 && (
-        <div className="surface flex flex-wrap items-center gap-3 p-4">
+        <div className="flex flex-wrap items-center gap-3 border-b border-neutral-200 pb-4 dark:border-neutral-800">
           <div className="relative min-w-48 flex-1">
             <Search
               size={17}
@@ -168,7 +140,7 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
           </button>
         </div>
       )}
-      {initialItems.length > 0 && (
+      {(query.trim() || category) && (
         <p className="text-xs text-neutral-500" aria-live="polite">
           {items.length} of {initialItems.length} items ·{" "}
           {formatWeight(
@@ -178,7 +150,7 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
         </p>
       )}
       {items.length === 0 && initialItems.length > 0 ? (
-        <div className="surface p-12 text-center">
+        <div className="py-12 text-center">
           <Search className="mx-auto mb-3 text-neutral-400" size={28} />
           <h2 className="font-heading text-xl font-semibold">
             No matching gear
@@ -194,26 +166,18 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
           </button>
         </div>
       ) : initialItems.length === 0 ? (
-        <div className="surface flex flex-col items-center px-6 py-16 text-center">
+        <div className="flex flex-col items-center px-6 py-16 text-center">
           <Backpack
             size={40}
             strokeWidth={1.3}
             className="mb-5 text-emerald-700"
           />
           <h2 className="font-heading text-2xl font-semibold">
-            Your gear closet starts here.
+            No gear yet
           </h2>
           <p className="mt-2 max-w-sm text-sm leading-6 text-neutral-500">
-            Add your pack, tent, or favorite layer. Your closet will be ready to
-            use when you plan a trip.
+            Add gear to use in your trip packing lists.
           </p>
-          <button
-            onClick={() => handleEdit(null)}
-            className="primary-button mt-6"
-          >
-            <Plus size={16} />
-            Add your first item
-          </button>
         </div>
       ) : (
         <GearGrid

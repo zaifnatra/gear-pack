@@ -10,10 +10,10 @@ import {
 
 export const navigation = [
   { label: "Basecamp", href: "/dashboard", icon: Compass },
+  { label: "Friends", href: "/dashboard/social", icon: Users },
   { label: "Trips", href: "/dashboard/trips", icon: Map },
   { label: "Gear closet", href: "/dashboard/gear", icon: Backpack },
   { label: "Used gear", href: "/marketplace", icon: Store },
-  { label: "Friends", href: "/dashboard/social", icon: Users },
   { label: "Messages", href: "/dashboard/messages", icon: MessageCircle },
 ];
 

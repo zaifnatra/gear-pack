@@ -1,9 +1,8 @@
 "use client";
 
-import type { GearWithCategory } from "@/types/entities";
+import type { TripClosetItem } from "@/lib/services/tripGear";
 import { useState, useEffect } from "react";
-import { getGearItems } from "@/app/actions/gear";
-import { addMultipleGearToTrip } from "@/app/actions/tripGear";
+import { addMultipleGearToTrip, getTripClosetGear } from "@/app/actions/tripGear";
 import { Modal } from "@/components/ui/Modal";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -26,9 +25,10 @@ export function AddTripGearModal({
   existingGearIds = [],
 }: AddTripGearModalProps) {
   const router = useRouter();
-  const [gear, setGear] = useState<GearWithCategory[]>([]);
+  const [gear, setGear] = useState<TripClosetItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [closetOwner, setClosetOwner] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
@@ -38,35 +38,38 @@ export function AddTripGearModal({
     setPreviousOpen(isOpen);
     setSelectedIds(new Set());
     setSearch("");
+    setClosetOwner("");
     setLoading(true);
   }
 
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    getGearItems(userId)
+    getTripClosetGear(tripId, isShared)
       .then((res) => {
         if (!active) return;
         if (res.success && res.data) {
           setGear(res.data);
           setError("");
-        } else setError(res.error || "Could not load your closet.");
+        } else setError(res.error || "Could not load crew closets.");
         setLoading(false);
       })
       .catch(() => {
         if (active) {
-          setError("Could not load your closet. Try again.");
+          setError("Could not load crew closets. Try again.");
           setLoading(false);
         }
       });
     return () => {
       active = false;
     };
-  }, [isOpen, userId]);
+  }, [isOpen, tripId, isShared]);
 
+  const closetOwners = Array.from(new Map(gear.map(item => [item.userId, item.user])).values());
   const filteredGear = gear.filter(
     (item) =>
       !existingGearIds.includes(item.id) &&
+      (!closetOwner || item.userId === closetOwner) &&
       (item.name.toLowerCase().includes(search.toLowerCase()) ||
         item.brand?.toLowerCase().includes(search.toLowerCase())),
   );
@@ -113,16 +116,22 @@ export function AddTripGearModal({
       title={isShared ? "Add shared gear" : "Add my gear"}
     >
       <p className="mb-4 text-sm text-neutral-500">
-        Choose from your closet. Items already on this trip are hidden.
+        {isShared ? "Choose what to take from your crew’s closets." : "Choose from your closet."} Items already on this trip are hidden.
       </p>
       {error && (
         <p role="alert" className="mb-4 text-sm text-red-600">
           {error}
         </p>
       )}
+      {isShared && closetOwners.length > 1 && (
+        <select aria-label="Choose a closet" className="field mb-3" value={closetOwner} onChange={event => setClosetOwner(event.target.value)}>
+          <option value="">All crew closets</option>
+          {closetOwners.map(owner => <option key={owner.id} value={owner.id}>{owner.id === userId ? "My closet" : `${owner.fullName || owner.username}’s closet`}</option>)}
+        </select>
+      )}
       <div className="mb-4">
         <input
-          aria-label="Search your closet"
+          aria-label={isShared ? "Search crew closets" : "Search your closet"}
           type="search"
           placeholder="Search for tent, stove, etc..."
           value={search}
@@ -143,14 +152,15 @@ export function AddTripGearModal({
               {search
                 ? `No matching gear for “${search}”.`
                 : gear.length
-                  ? "All your gear is already on this trip."
-                  : "Your closet is empty."}
+                  ? "No more gear in this view."
+                  : isShared ? "No gear available from your crew yet." : "Your closet is empty."}
+              {gear.length === 0 && isShared && <p className="mt-2">Friends’ gear appears after they join the trip.</p>}
               {gear.length === 0 && (
                 <Link
                   href="/dashboard/gear"
                   className="mt-3 block font-medium text-emerald-700 dark:text-emerald-400"
                 >
-                  Add gear to your closet →
+                  Add gear to your closet
                 </Link>
               )}
             </div>
@@ -201,6 +211,7 @@ export function AddTripGearModal({
                 <div className="font-medium text-neutral-900 dark:text-neutral-100">
                   {item.name}
                 </div>
+                {isShared && item.user && <p className="text-xs text-neutral-500">{item.userId === userId ? "My closet" : `${item.user.fullName || item.user.username}’s closet`}</p>}
                 <div className="flex items-center gap-2 text-xs text-neutral-500">
                   <span>{item.brand}</span>
                   {item.weightGrams != null && (

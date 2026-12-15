@@ -1,8 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { createTrip } from "@/app/actions/trips";
-import { useRouter, usePathname } from "next/navigation";
+import { useEffect, useState, useTransition } from "react";
+import { createTrip, inviteUserToTrip } from "@/app/actions/trips";
+import { getFriends } from "@/app/actions/social";
+import type { Friend } from "@/types/entities";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { TripType, Difficulty } from "@prisma/client";
 
 const TRIP_TYPES = {
@@ -28,7 +31,15 @@ export function CreateTripModal({
 }) {
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
-  const pathname = usePathname();
+  const [step, setStep] = useState<"friends" | "details">("friends");
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [friendsLoading, setFriendsLoading] = useState(true);
+  const [friendsError, setFriendsError] = useState("");
+  const [friendsRequest, setFriendsRequest] = useState(0);
+  const [friendQuery, setFriendQuery] = useState("");
+  const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
+  const [savedTripId, setSavedTripId] = useState<string | null>(null);
+  const [inviteErrors, setInviteErrors] = useState<{ id: string; error: string }[]>([]);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
@@ -40,6 +51,44 @@ export function CreateTripModal({
   const [elevation, setElevation] = useState("");
   const [description, setDescription] = useState("");
   const [externalUrl, setExternalUrl] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getFriends(userId)
+      .then(result => {
+        if (!active) return;
+        if (result.success && result.data) {
+          setFriends(result.data);
+          setFriendsError("");
+        } else setFriendsError(result.error || "Could not load your friends.");
+      })
+      .catch(() => {
+        if (active) setFriendsError("Could not load your friends. Please try again.");
+      })
+      .finally(() => { if (active) setFriendsLoading(false); });
+    return () => { active = false; };
+  }, [userId, friendsRequest]);
+
+  const openTrip = (tripId: string) => {
+    onSuccess();
+    router.push(`/dashboard/trips/${tripId}`);
+  };
+
+  const sendInvitations = async (tripId: string, friendIds: string[]) => {
+    const results = await Promise.all(friendIds.map(async id => {
+        try {
+          const result = await inviteUserToTrip(tripId, id, userId);
+          return result.success
+            ? null
+            : { id, error: result.error || "Invitation could not be sent." };
+        } catch {
+          return { id, error: "Invitation could not be sent. Please try again." };
+        }
+      }));
+    const failures = results.filter((result): result is { id: string; error: string } => result !== null);
+    setInviteErrors(failures);
+    if (!failures.length) openTrip(tripId);
+  };
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -60,10 +109,10 @@ export function CreateTripModal({
           visibility: "FRIENDS_ONLY",
         });
         if (result.success) {
-          onSuccess();
-          if ("data" in result && result.data?.id)
-            router.push(`/dashboard/trips/${result.data.id}`);
-          else router.refresh();
+          if ("data" in result && result.data?.id) {
+            setSavedTripId(result.data.id);
+            await sendInvitations(result.data.id, selectedFriends);
+          } else { onSuccess(); router.refresh(); }
         } else setError(result.error || "Could not create this trip.");
       } catch {
         setError("Could not save your changes. Please try again.");
@@ -71,11 +120,92 @@ export function CreateTripModal({
     });
   };
 
+  const friendName = (id: string) => {
+    const friend = friends.find(friend => friend.id === id);
+    return friend?.fullName || friend?.username || "Friend";
+  };
+
+  if (savedTripId) return (
+    <div className="space-y-5">
+      <h2 className="font-heading text-xl font-semibold">Your trip is created</h2>
+      {isPending ? (
+        <p role="status" className="text-sm text-neutral-500">Sending invitations…</p>
+      ) : (
+        <>
+          <p className="text-sm text-neutral-500">Your trip is saved. These invitations still need to be sent:</p>
+          <ul className="space-y-3">
+            {inviteErrors.map(({ id, error }) => (
+              <li key={id} className="surface p-3">
+                <p className="text-sm font-medium">{friendName(id)}</p>
+                <p role="alert" className="mt-1 text-sm text-red-700 dark:text-red-300">{error}</p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <button
+        type="button"
+        className="primary-button w-full"
+        disabled={isPending}
+        onClick={() => startTransition(() => sendInvitations(savedTripId, inviteErrors.map(({ id }) => id)))}
+      >
+        {isPending ? "Sending invitations…" : "Retry failed invitations"}
+      </button>
+      <button type="button" className="secondary-button w-full" disabled={isPending} onClick={() => openTrip(savedTripId)}>Open trip</button>
+    </div>
+  );
+
+  if (step === "friends") {
+    const visibleFriends = friends.filter(friend =>
+      `${friend.fullName || ""} ${friend.username}`.toLowerCase().includes(friendQuery.trim().toLowerCase())
+    );
+    return <div className="space-y-5">
+      <div>
+        <h2 className="font-heading text-xl font-semibold">Who’s coming?</h2>
+        <p className="mt-2 text-sm leading-6 text-neutral-500">Choose friends first. They’ll receive an invitation when you create the trip.</p>
+      </div>
+      {friendsLoading ? (
+        <p role="status" className="text-sm text-neutral-500">Loading friends…</p>
+      ) : friendsError ? (
+        <div>
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">{friendsError}</p>
+          <button
+            type="button"
+            className="secondary-button mt-3"
+            onClick={() => { setFriendsLoading(true); setFriendsRequest(value => value + 1); }}
+          >Retry loading friends</button>
+        </div>
+      ) : friends.length ? <>
+        {friends.length > 5 && <input aria-label="Search friends" className="field" value={friendQuery} onChange={event => setFriendQuery(event.target.value)} placeholder="Search friends" />}
+        <div className="max-h-72 space-y-2 overflow-y-auto">
+          {visibleFriends.map(friend => (
+            <label
+              key={friend.id}
+              className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 ${selectedFriends.includes(friend.id) ? "border-emerald-700 bg-emerald-50 dark:bg-emerald-950" : "border-neutral-200 dark:border-neutral-800"}`}
+            >
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-emerald-800"
+                checked={selectedFriends.includes(friend.id)}
+                onChange={event => setSelectedFriends(ids => event.target.checked ? [...ids, friend.id] : ids.filter(id => id !== friend.id))}
+              />
+              <span>
+                <span className="block text-sm font-medium">{friend.fullName || friend.username}</span>
+                <span className="text-xs text-neutral-500">@{friend.username}</span>
+              </span>
+            </label>
+          ))}
+          {!visibleFriends.length && <p className="text-sm text-neutral-500">No matching friends.</p>}
+        </div>
+      </> : <p className="text-sm leading-6 text-neutral-500">No friends yet. <Link className="font-medium text-emerald-800 underline dark:text-emerald-400" href="/dashboard/social">Add friends</Link> or start a trip on your own.</p>}
+      <button type="button" className="primary-button w-full" onClick={() => setStep("details")}>{selectedFriends.length ? `Continue with ${selectedFriends.length} friend${selectedFriends.length === 1 ? "" : "s"}` : "Continue on my own"}</button>
+    </div>;
+  }
+
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
-      <p className="text-sm text-neutral-500">
-        Start a packing plan. You can add gear and invite people next.
-      </p>
+      <div className="flex items-center justify-between gap-3"><p className="text-sm text-neutral-500">{selectedFriends.length ? `${selectedFriends.length} friend${selectedFriends.length === 1 ? "" : "s"} selected` : "Solo trip"}</p><button type="button" className="text-sm font-medium text-emerald-800 underline dark:text-emerald-400" onClick={() => setStep("friends")}>Change friends</button></div>
+      <p className="text-sm text-neutral-500">Add a name and date, then choose gear from your friends’ closets.</p>
       {error && (
         <p
           role="alert"
@@ -142,6 +272,9 @@ export function CreateTripModal({
           />
         </div>
       </div>
+      <details className="rounded-lg border border-neutral-200 p-4 dark:border-neutral-800">
+        <summary className="cursor-pointer text-sm font-medium">Route details (optional)</summary>
+        <div className="mt-4 space-y-4">
       <div className="space-y-2">
         <label htmlFor="trip-type" className="text-sm font-medium">
           Trip Type
@@ -159,11 +292,6 @@ export function CreateTripModal({
           ))}
         </select>
       </div>
-      <details className="rounded-lg border border-neutral-200 p-4 dark:border-neutral-800">
-        <summary className="cursor-pointer text-sm font-medium">
-          Route details (optional)
-        </summary>
-        <div className="mt-4 space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <label htmlFor="trip-distance" className="text-sm font-medium">
@@ -248,16 +376,6 @@ export function CreateTripModal({
         className="primary-button w-full"
       >
         {isPending ? "Creating trip…" : "Create Trip"}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          router.push(pathname + "?chat=open");
-          onSuccess();
-        }}
-        className="w-full text-xs text-neutral-500 underline hover:text-emerald-700"
-      >
-        Plan with PackBot
       </button>
     </form>
   );

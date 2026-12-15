@@ -1,12 +1,12 @@
 # First staging deployment
 
-Target: Vercel + a new Supabase project. Keep staging data separate from production. The crew packing feature works without Backboard; leave PackBot disabled for the first deployment.
+Target: the existing Vercel `gear-pack` project and restored Supabase `gear-pack` project. The live database was backed up, baselined, and upgraded with existing data preserved. Keep isolated test data separate from production. The crew packing feature works without Backboard; PackBot remains gated by account access.
 
 ## Repository gate
 
 The cleanup is on `feature/website-cleanup`. Create a PR to `main` to trigger CI. Its job must appear as `test`, matching the repository rule. Wait for it to pass before merging. Branch pushes alone do not run the current workflow.
 
-The signup-free `/try` planner works without Supabase; its data stays in browser storage. Online collaboration requires the setup below. Apply all committed migrations, including inbox reliability and sequence-based message reads. Transaction-scoped advisory locks require compatible PostgreSQL transaction pooling.
+The interactive `/try` demo works without Supabase. Personal plans at `/try/plan` stay in browser storage. Online collaboration requires the setup below. Apply all committed migrations, including inbox reliability and sequence-based message reads. Transaction-scoped advisory locks require compatible PostgreSQL transaction pooling.
 
 ## Configure Supabase
 

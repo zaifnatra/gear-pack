@@ -19,9 +19,6 @@ export default async function MessagesPage({
 
   return (
     <div className="h-full">
-      <h1 className="mb-6 text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-50">
-        Direct Messages
-      </h1>
       <ChatInterface
         key={`${user.id}:${id || ""}`}
         currentUserId={user.id}

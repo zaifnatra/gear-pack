@@ -104,7 +104,7 @@ export function ListingControls({
   const available = currentStatus === "ACTIVE";
   const reserved = currentStatus === "RESERVED";
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {error && (
         <p
           role="alert"
@@ -121,9 +121,6 @@ export function ListingControls({
           >
             Sign in to reserve
           </Link>
-          <p className="text-sm text-neutral-500">
-            An account keeps your reservation and conversation safe.
-          </p>
         </>
       )}
       {viewerId && !isSeller && available && (
@@ -136,15 +133,14 @@ export function ListingControls({
             {pending ? "Reserving…" : "Reserve for 24 hours"}
           </button>
           <p className="text-sm text-neutral-500">
-            No payment now. Reserve this item, then arrange pickup in a private
-            chat.
+            No payment now. Arrange pickup in chat.
           </p>
         </>
       )}
       {!isSeller && reserved && reservedChat && (
         <>
           <p className="text-sm text-emerald-700">
-            Reserved for you. Arrange pickup before the reservation expires.
+            Reserved for you.
           </p>
           <button
             disabled={pending}
@@ -156,7 +152,7 @@ export function ListingControls({
           <button
             disabled={pending}
             onClick={() => run("cancel")}
-            className="secondary-button w-full"
+            className="min-h-10 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
           >
             Cancel reservation
           </button>
@@ -164,10 +160,10 @@ export function ListingControls({
       )}
       {!isSeller && reserved && !reservedChat && (
         <p className="text-sm text-neutral-500">
-          Someone has reserved this item. Check back if it becomes available.
+          Someone has reserved this item.
         </p>
       )}
-      {isSeller && (available || reserved) && (
+      {isSeller && (available || reserved) && !confirmation && (
         <>
           {reserved && (
             <>
@@ -181,7 +177,7 @@ export function ListingControls({
               <button
                 disabled={pending}
                 onClick={() => setConfirmation("sold")}
-                className="secondary-button w-full"
+                className="min-h-10 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
               >
                 Mark as sold
               </button>
@@ -190,26 +186,22 @@ export function ListingControls({
           <button
             disabled={pending}
             onClick={() => setConfirmation("withdraw")}
-            className="secondary-button w-full"
+            className="min-h-10 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
           >
             Withdraw listing
           </button>
-          <p className="text-xs text-neutral-500">
-            Your closet item stays in your inventory. Sold gear cannot be listed
-            again.
-          </p>
         </>
       )}
       {confirmation && (
         <div
           role="group"
           aria-label="Confirm listing change"
-          className="rounded-lg border border-neutral-200 p-4"
+          className="border-t border-neutral-200 pt-4 dark:border-neutral-800"
         >
           <p className="text-sm">
             {confirmation === "sold"
-              ? "Have you completed the handoff? This permanently marks the listing sold."
-              : "Remove this listing from browsing and release any reservation?"}
+              ? "Handoff complete? Marking sold is permanent."
+              : "Withdraw this listing and cancel its reservation?"}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button
@@ -238,10 +230,7 @@ export function ListingControls({
           This item is {currentStatus.toLowerCase()} and cannot be reserved.
         </p>
       )}
-      <p className="text-xs leading-5 text-neutral-500">
-        Meet in a public place and inspect the item. Share an exact pickup
-        location only in your private conversation.
-      </p>
+      <details className="pt-2 text-xs text-neutral-500"><summary className="cursor-pointer py-2">Pickup tips</summary><p className="max-w-sm py-2 leading-5">Meet in public, inspect the item, and share an exact pickup location only in private chat.</p></details>
     </div>
   );
 }

@@ -165,7 +165,7 @@ export async function getFriends(userId: string) {
     const friendships = await prisma.friendship.findMany({
       where: {
         AND: [
-          { status: "ACCEPTED" },
+          { status: { in: ["ACCEPTED", "BLOCKED"] } },
           {
             OR: [{ userId: userId }, { friendId: userId }],
           },
@@ -182,9 +182,11 @@ export async function getFriends(userId: string) {
     });
 
     // Map to just the OTHER user
-    const friends = friendships.map((f) =>
-      f.userId === userId ? f.friend : f.user,
-    );
+    const blocked = new Set(friendships.filter(f => f.status === "BLOCKED").map(f => f.userId === userId ? f.friendId : f.userId));
+    const friends = Array.from(new Map(friendships.filter(f => f.status === "ACCEPTED")
+      .map(f => f.userId === userId ? f.friend : f.user)
+      .filter(friend => !blocked.has(friend.id))
+      .map(friend => [friend.id, friend])).values());
 
     return { success: true, data: friends };
   } catch (error) {
@@ -274,17 +276,14 @@ export async function cancelFriendRequest(requestId: string, userId: string) {
 export async function areFriends(userId: string, otherUserId: string) {
   if (userId === otherUserId) return true;
 
-  const friendship = await prisma.friendship.findFirst({
+  const relationships = await prisma.friendship.findMany({
     where: {
-      OR: [
-        { userId: userId, friendId: otherUserId, status: "ACCEPTED" },
-        { userId: otherUserId, friendId: userId, status: "ACCEPTED" },
-      ],
+      OR: [{ userId, friendId: otherUserId }, { userId: otherUserId, friendId: userId }],
+      status: { in: ["ACCEPTED", "BLOCKED"] },
     },
-    select: { id: true },
+    select: { status: true },
   });
-
-  return !!friendship;
+  return relationships.some(r => r.status === "ACCEPTED") && !relationships.some(r => r.status === "BLOCKED");
 }
 
 /**

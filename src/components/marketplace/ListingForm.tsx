@@ -19,7 +19,7 @@ export function ListingForm({
   items: ClosetItem[];
   initialGearId?: string;
 }) {
-  const initialItem = items.find((item) => item.id === initialGearId);
+  const initialItem = items.find((item) => item.id === initialGearId) || (items.length === 1 ? items[0] : undefined);
   const [gearId, setGearId] = useState(initialItem?.id || "");
   const [title, setTitle] = useState(initialItem?.name || "");
   const [description, setDescription] = useState("");
@@ -34,15 +34,16 @@ export function ListingForm({
     event.preventDefault();
     if (busy.current) return;
     const cents = parseListingPrice(price);
+    const listingTitle = title.trim() || items.find(item => item.id === gearId)?.name.slice(0, 120) || "";
     if (
       !gearId ||
-      !title.trim() ||
+      !listingTitle ||
       !description.trim() ||
       !pickupArea.trim() ||
       cents === null
     ) {
       setError(
-        "Choose an item and complete the listing. Enter a price with at most two decimal places (use 0 for free gear).",
+        "Complete the listing and enter a valid price (0 for free gear).",
       );
       return;
     }
@@ -52,7 +53,7 @@ export function ListingForm({
     try {
       const result = await createListing({
         gearId,
-        title: title.trim(),
+        title: listingTitle,
         description: description.trim(),
         priceCents: cents,
         currency,
@@ -78,13 +79,12 @@ export function ListingForm({
   }
   if (!items.length)
     return (
-      <div className="surface p-8">
+      <div className="py-8">
         <h2 className="font-heading text-xl font-semibold">
           Add gear to your closet first.
         </h2>
         <p className="mt-2 text-sm text-neutral-500">
-          Listings start with an item you own. Its photo, condition, and
-          category become part of the listing.
+          Choose an item you own to sell.
         </p>
         <Link href="/dashboard/gear" className="primary-button mt-5">
           Open gear closet
@@ -92,11 +92,7 @@ export function ListingForm({
       </div>
     );
   return (
-    <form onSubmit={submit} className="surface max-w-2xl space-y-5 p-6">
-      <p className="text-sm leading-6 text-neutral-500">
-        Your listing is public. Use a city or neighborhood for pickup; share an
-        exact address only in private chat. Closet notes are never copied.
-      </p>
+    <form onSubmit={submit} className="max-w-xl space-y-6">
       {error && (
         <p
           role="alert"
@@ -129,25 +125,14 @@ export function ListingForm({
           </select>
         </label>
         <label className="block text-sm font-medium">
-          Listing title
-          <input
-            required
-            maxLength={120}
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            className="field mt-1"
-          />
-        </label>
-        <label className="block text-sm font-medium">
           Description
           <textarea
             required
-            minLength={10}
             maxLength={2000}
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            placeholder="Describe condition, wear, size, and what is included."
-            rows={5}
+            placeholder="Condition, wear, and what’s included"
+            rows={3}
             className="field mt-1"
           />
         </label>
@@ -179,8 +164,7 @@ export function ListingForm({
           </label>
         </div>
         <p id="price-help" className="text-xs text-neutral-500">
-          Use 0 to offer it for free. No platform fee. Payment happens directly
-          at pickup.
+          Use 0 for free gear.
         </p>
         <label className="block text-sm font-medium">
           Pickup area
@@ -190,20 +174,27 @@ export function ListingForm({
             maxLength={80}
             value={pickupArea}
             onChange={(event) => setPickupArea(event.target.value)}
-            placeholder="e.g. Toronto, The Annex"
+            placeholder="City or neighborhood"
             className="field mt-1"
           />
         </label>
-        <p className="text-xs text-neutral-500">
-          The photo and gear details are copied from your closet when you
-          publish. Updating your closet later will not change this listing.
-        </p>
+        <p className="text-xs text-neutral-500">Keep exact addresses for private chat.</p>
+        <details className="border-t border-neutral-200 pt-4 dark:border-neutral-800"><summary className="cursor-pointer text-sm text-neutral-500">Customize title</summary><div className="pt-3">        <label className="block text-sm font-medium">
+          Listing title
+          <input
+            maxLength={120}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            className="field mt-1"
+          />
+        </label>
+</div></details>
       </fieldset>
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap items-center gap-4 border-t border-neutral-200 pt-5 dark:border-neutral-800">
         <button disabled={pending} className="primary-button">
           {pending ? "Publishing…" : "Publish listing"}
         </button>
-        <Link href="/dashboard/marketplace" className="secondary-button">
+        <Link href="/dashboard/marketplace" className="text-sm text-neutral-500 hover:text-neutral-900">
           Cancel
         </Link>
       </div>

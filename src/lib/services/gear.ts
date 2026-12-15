@@ -11,7 +11,7 @@ export type GearItemInput = {
   imageUrl?: string;
 };
 
-export async function getGearItems(userId: string) {
+export async function getGearItems(userId: string, includePrivateNotes = true) {
   try {
     const gear = await prisma.gearItem.findMany({
       where: {
@@ -24,7 +24,7 @@ export async function getGearItems(userId: string) {
         createdAt: "desc",
       },
     });
-    return { success: true, data: gear };
+    return { success: true, data: includePrivateNotes ? gear : gear.map(item => ({ ...item, notes: null })) };
   } catch (error) {
     console.error("Failed to fetch gear:", error);
     return { success: false, error: "Failed to fetch gear" };

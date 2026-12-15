@@ -2,7 +2,6 @@ import Link from "next/link";
 import { browseListings } from "@/app/actions/marketplace";
 import { getActionUserId } from "@/lib/action-auth";
 import { ListingCard } from "@/components/marketplace/ListingCard";
-import { MarketplaceHeader } from "@/components/marketplace/MarketplaceHeader";
 export const dynamic = "force-dynamic";
 export default async function MarketplacePage({
   searchParams,
@@ -32,45 +31,48 @@ export default async function MarketplacePage({
   if (filters.category) next.set("category", filters.category);
   if (filters.currency) next.set("currency", filters.currency);
   if (result.nextCursor) next.set("cursor", result.nextCursor);
+  const filtered = !!(filters.q || filters.category || filters.currency);
   return (
     <>
-      <MarketplaceHeader signedIn={!!viewer} />
-      <main className="mx-auto max-w-6xl space-y-7 px-5 py-10">
-        <div>
-          <p className="text-sm font-medium text-emerald-700">
-            Gear for the next trail
-          </p>
-          <h1 className="mt-2 font-heading text-3xl font-semibold sm:text-4xl">
-            Good gear. Another adventure.
-          </h1>
-          <p className="mt-3 max-w-2xl text-neutral-500">
-            Buy and sell used outdoor gear with local pickup. Browse freely,
-            reserve for 24 hours, and arrange the handoff with the seller. No
-            platform fee.
-          </p>
+      <div className="">
+        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="font-heading text-3xl font-semibold tracking-tight">
+              Used gear
+            </h1>
+            <p className="mt-2 text-sm text-neutral-500">
+              Local pickup. No platform fees.
+            </p>
+          </div>
+          {viewer && (
+            <Link href="/dashboard/marketplace/new" className="primary-button">
+              Sell an item
+            </Link>
+          )}
         </div>
         <form
           action="/marketplace"
-          className="surface flex flex-wrap items-end gap-3 p-4"
+          className="mb-8 flex flex-wrap items-center gap-3 border-b border-neutral-200 pb-6 dark:border-neutral-800"
         >
-          <label className="min-w-48 flex-1 text-sm">
-            Search gear
+          <label className="relative min-w-48 flex-1 sm:max-w-md">
+            <span className="sr-only">Search gear</span>
             <input
               name="q"
               defaultValue={filters.q}
-              placeholder="Tent, backpack, sleeping bag…"
-              className="field mt-1"
+              placeholder="Search gear"
+              className="field"
               maxLength={120}
             />
           </label>
-          <label className="text-sm">
-            Currency
+          <button className="secondary-button">Search</button>
+          <label>
+            <span className="sr-only">Currency</span>
             <select
               name="currency"
               defaultValue={filters.currency || ""}
-              className="field mt-1"
+              className="field w-auto"
             >
-              <option value="">All currencies</option>
+              <option value="">Any currency</option>
               <option value="CAD">CAD</option>
               <option value="USD">USD</option>
             </select>
@@ -78,67 +80,75 @@ export default async function MarketplacePage({
           {filters.category && (
             <input type="hidden" name="category" value={filters.category} />
           )}
-          <button className="primary-button">Search</button>
-          {(filters.q || filters.category || filters.currency) && (
-            <Link href="/marketplace" className="secondary-button">
+          {filtered && (
+            <Link
+              href="/marketplace"
+              className="text-sm text-emerald-700 hover:underline"
+            >
               Clear filters
             </Link>
           )}
         </form>
         {!result.success ? (
-          <div role="alert" className="surface p-8">
-            We couldn’t load the marketplace. Please try again shortly.
+          <div role="alert" className="py-12 text-center">
+            <p className="text-sm text-neutral-500">
+              The marketplace couldn’t load. Try again shortly.
+            </p>
+            <Link href="/marketplace" className="secondary-button mt-4">
+              Try again
+            </Link>
           </div>
         ) : result.data?.length ? (
           <>
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-8 md:grid-cols-3 lg:grid-cols-4">
               {result.data.map((listing) => (
                 <ListingCard key={listing.id} listing={listing} />
               ))}
             </div>
-            {result.nextCursor && (
-              <Link href={`/marketplace?${next}`} className="secondary-button">
-                Next page
-              </Link>
-            )}
-            {filters.cursor && (
-              <Link
-                href="/marketplace"
-                className="ml-3 text-sm text-emerald-700"
-              >
-                Back to newest listings
-              </Link>
-            )}
+            <div className="mt-8 flex gap-4">
+              {result.nextCursor && (
+                <Link
+                  href={`/marketplace?${next}`}
+                  className="secondary-button"
+                >
+                  Next page
+                </Link>
+              )}
+              {filters.cursor && (
+                <Link
+                  href="/marketplace"
+                  className="py-2 text-sm text-emerald-700"
+                >
+                  Newest listings
+                </Link>
+              )}
+            </div>
           </>
         ) : (
-          <div className="surface p-12 text-center">
+          <div className="py-16 text-center">
             <h2 className="font-heading text-xl font-semibold">
-              {filters.q || filters.currency
-                ? "No matching gear yet"
-                : "Give your unused gear a next adventure."}
+              {filtered ? "No matching gear" : "No listings yet"}
             </h2>
             <p className="mt-2 text-sm text-neutral-500">
-              {filters.q || filters.currency
-                ? "Try a broader search or clear the filters."
-                : "Create the first listing from your gear closet."}
+              {filtered
+                ? "Try another search."
+                : "Have something you no longer use?"}
             </p>
             <Link
               href={
-                viewer
-                  ? "/dashboard/marketplace/new"
-                  : "/login?next=%2Fdashboard%2Fmarketplace%2Fnew"
+                filtered
+                  ? "/marketplace"
+                  : viewer
+                    ? "/dashboard/marketplace/new"
+                    : "/login?next=%2Fdashboard%2Fmarketplace%2Fnew"
               }
               className="primary-button mt-5"
             >
-              Sell an item
+              {filtered ? "Clear filters" : "Sell an item"}
             </Link>
           </div>
         )}
-        <p className="text-xs text-neutral-500">
-          GearPack coordinates reservations and chat. Payment happens directly
-          at pickup. Inspect gear before paying.
-        </p>
-      </main>
+      </div>
     </>
   );
 }

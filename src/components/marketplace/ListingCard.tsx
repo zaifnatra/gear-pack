@@ -27,9 +27,9 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
   return (
     <Link
       href={`/marketplace/${listing.id}`}
-      className="group overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-900 transition-shadow hover:shadow-md dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100"
+      className="group block min-w-0 text-neutral-900 dark:text-neutral-100"
     >
-      <div className="relative aspect-[4/3] bg-neutral-100">
+      <div className="relative aspect-square overflow-hidden rounded-xl bg-neutral-100 dark:bg-neutral-900">
         {image ? (
           <Image
             src={image}
@@ -37,7 +37,7 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
             fill
             sizes="(min-width:1024px) 25vw, (min-width:640px) 33vw, 50vw"
             unoptimized={!canOptimizeImage(image)}
-            className="object-cover"
+            className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
         ) : (
           <div className="flex h-full items-center justify-center text-sm text-neutral-500">
@@ -50,9 +50,9 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
           </span>
         )}
       </div>
-      <div className="space-y-2 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <h2 className="font-medium">{listing.title}</h2>
+      <div className="space-y-1.5 pt-3">
+        <div className="space-y-1">
+          <h2 className="truncate text-sm font-medium">{listing.title}</h2>
           <p className="font-semibold">
             {listingPrice(listing.priceCents, listing.currency)}{" "}
             <span className="text-xs font-normal text-neutral-500">
@@ -60,11 +60,11 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
             </span>
           </p>
         </div>
-        <p className="text-xs text-neutral-500">
+        <p className="truncate text-xs text-neutral-500">
           {listing.categoryName || "Gear"} ·{" "}
           {listing.condition.toLowerCase().replaceAll("_", " ")}
         </p>
-        <p className="flex items-center gap-1 text-sm text-neutral-500">
+        <p className="flex items-center gap-1 text-xs text-neutral-500">
           <MapPin size={14} aria-hidden="true" />
           {listing.pickupArea}
         </p>

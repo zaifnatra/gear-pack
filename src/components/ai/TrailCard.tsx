@@ -61,7 +61,7 @@ export function TrailCard({ trail, onSelect }: TrailCardProps) {
                     </div>
                     <div className="rounded-lg bg-neutral-50 p-2.5 dark:bg-neutral-800/50">
                         <div className="text-xs font-medium text-neutral-500 uppercase">Elevation</div>
-                        <div className="font-semibold text-neutral-900 dark:text-neutral-100">{trail.elevationGain} m ↗</div>
+                        <div className="font-semibold text-neutral-900 dark:text-neutral-100">{trail.elevationGain} m</div>
                     </div>
                 </div>
 

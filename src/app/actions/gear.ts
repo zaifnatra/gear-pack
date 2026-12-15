@@ -9,7 +9,7 @@ import type { GearItemInput } from '@/lib/services/gear'
 export async function getGearItems(userId: string) {
   const callerId = await getActionUserId()
   if (!callerId || !(await areFriends(callerId, userId))) return unauthorizedAction
-  return gearService.getGearItems(userId)
+  return gearService.getGearItems(userId, callerId === userId)
 }
 
 export async function createGearItem(userId: string, data: GearItemInput) {

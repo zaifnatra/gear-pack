@@ -15,14 +15,14 @@ export default async function NewListingPage({
     getGearItems(userId),
   ]);
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-xl space-y-7">
       <Link href="/dashboard/marketplace" className="text-sm text-emerald-700">
-        ← My listings
+        My listings
       </Link>
       <div>
         <h1 className="font-heading text-3xl font-semibold">Sell your gear</h1>
         <p className="mt-2 text-sm text-neutral-500">
-          Local pickup. A 24-hour reservation. No platform fee.
+          List an item from your closet. No fees.
         </p>
       </div>
       {result.success ? (

@@ -6,8 +6,7 @@ const mocks = vi.hoisted(() => ({
   add: vi.fn(),
   refresh: vi.fn(),
 }));
-vi.mock("@/app/actions/gear", () => ({ getGearItems: mocks.get }));
-vi.mock("@/app/actions/tripGear", () => ({ addMultipleGearToTrip: mocks.add }));
+vi.mock("@/app/actions/tripGear", () => ({ addMultipleGearToTrip: mocks.add, getTripClosetGear: mocks.get }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: mocks.refresh }),
 }));
@@ -17,8 +16,8 @@ beforeEach(() => {
   mocks.get.mockResolvedValue({
     success: true,
     data: [
-      { id: "tent", name: "Existing tent", brand: null, weightGrams: 1800 },
-      { id: "stove", name: "New stove", brand: null, weightGrams: 300 },
+      { id: "tent", name: "Existing tent", brand: null, weightGrams: 1800, userId: "owner", user: { id: "owner", username: "Me" } },
+      { id: "stove", name: "New stove", brand: null, weightGrams: 300, userId: "owner", user: { id: "owner", username: "Me" } },
     ],
   });
   mocks.add.mockResolvedValue({ success: true });
@@ -73,7 +72,22 @@ it("gives an empty closet a clear next action", async () => {
     <AddTripGearModal isOpen onClose={vi.fn()} tripId="trip" userId="owner" />,
   );
   expect(
-    await screen.findByRole("link", { name: "Add gear to your closet →" }),
+    await screen.findByRole("link", { name: "Add gear to your closet" }),
   ).toHaveAttribute("href", "/dashboard/gear");
   expect(screen.getByRole("button", { name: "Add 0 Items" })).toBeDisabled();
+});
+
+it("browses accepted crew closets, filters by owner and selects friend gear as shared", async () => {
+  mocks.get.mockResolvedValue({ success: true, data: [
+    { id: "mine", name: "My pack", userId: "owner", user: { id: "owner", username: "Me" } },
+    { id: "friend-tent", name: "Rae tent", userId: "rae", user: { id: "rae", username: "Rae" } },
+  ] });
+  render(<AddTripGearModal isOpen onClose={vi.fn()} tripId="trip" userId="owner" />);
+  await screen.findByRole("button", { name: /Rae tent/ });
+  expect(mocks.get).toHaveBeenCalledWith("trip", true);
+  await userEvent.selectOptions(screen.getByLabelText("Choose a closet"), "rae");
+  expect(screen.queryByText("My pack")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /Rae tent/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Add 1 Item" }));
+  expect(mocks.add).toHaveBeenCalledWith("trip", ["friend-tent"], "owner", true);
 });

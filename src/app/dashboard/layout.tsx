@@ -20,14 +20,7 @@ export default async function DashboardLayout({
       <Suspense fallback={null}>
         <AIChat isPaid={!!dbUser?.isPaid} />
       </Suspense>
-      <div className="relative flex min-h-dvh flex-col bg-neutral-50/50 dark:bg-neutral-950 md:flex-row overflow-hidden font-sans">
-        <div
-          className="pointer-events-none fixed inset-0 overflow-hidden dark:opacity-10"
-          aria-hidden="true"
-        >
-          <div className="absolute -left-[10%] -top-[10%] h-[40%] w-[40%] rounded-full bg-emerald-100/50 blur-[100px]" />
-          <div className="absolute -bottom-[10%] -right-[10%] h-[40%] w-[40%] rounded-full bg-teal-100/40 blur-[100px]" />
-        </div>
+      <div className="relative flex min-h-dvh flex-col bg-[#fafbf8] dark:bg-neutral-950 md:flex-row overflow-hidden font-sans">
         {/* Desktop Sidebar */}
         <div className="z-20 hidden md:flex h-dvh">
           <Sidebar />

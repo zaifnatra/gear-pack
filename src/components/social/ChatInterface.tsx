@@ -18,7 +18,7 @@ import {
 import { getFriends } from "@/app/actions/social";
 import { toast } from "sonner";
 import { MessageBubble } from "./MessageBubble";
-import { ArrowLeft, Archive, Plus, X } from "lucide-react";
+import { Archive, Plus, X } from "lucide-react";
 import { SocialAvatar } from "./SocialAvatar";
 import {
   INBOX_CHANGED,
@@ -144,7 +144,7 @@ export function ChatInterface({
         className={`w-full min-h-0 shrink-0 flex-col border-r border-neutral-200 dark:border-neutral-800 md:flex md:w-72 ${active ? "hidden" : "flex"}`}
       >
         <div className="flex items-center justify-between border-b border-neutral-200 p-4 dark:border-neutral-800">
-          <h2 className="font-heading font-semibold">Messages</h2>
+          <h1 className="font-heading text-lg font-semibold">Messages</h1>
           <button
             aria-label={
               newChat ? "Cancel new conversation" : "New conversation"
@@ -548,9 +548,9 @@ function ConversationPane({
         <button
           aria-label="Back to conversations"
           onClick={back}
-          className="rounded-lg p-2 md:hidden"
+          className="rounded-md p-2 text-sm md:hidden"
         >
-          <ArrowLeft size={20} />
+          Back
         </button>
         <SocialAvatar
           src={meta.avatar}

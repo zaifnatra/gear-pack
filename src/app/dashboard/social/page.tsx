@@ -11,16 +11,17 @@ export default async function SocialPage() {
         redirect('/login')
     }
 
-    const { data: friends } = await getFriends(user.id)
-    const { data: requests } = await getPendingRequests(user.id)
-    const { data: sentRequests } = await getSentRequests(user.id)
+    const [friends, requests, sentRequests] = await Promise.all([
+        getFriends(user.id), getPendingRequests(user.id), getSentRequests(user.id),
+    ])
+    if (!friends.success || !requests.success || !sentRequests.success) throw new Error('Could not load friends')
 
     return (
         <SocialDashboardView
             userId={user.id}
-            friends={friends || []}
-            requests={requests || []}
-            sentRequests={sentRequests || []}
+            friends={friends.data || []}
+            requests={requests.data || []}
+            sentRequests={sentRequests.data || []}
         />
     )
 }

@@ -2,6 +2,7 @@ import { DashboardView } from "@/components/dashboard/DashboardView";
 import { redirect } from "next/navigation";
 import { getCurrentUser, getAccountProfile } from "@/lib/server-session";
 import { prisma } from "@/lib/prisma";
+import { getFriends } from "@/lib/services/social";
 
 export default async function DashboardPage() {
   const user = await getCurrentUser();
@@ -21,30 +22,43 @@ export default async function DashboardPage() {
       { endDate: null, startDate: { gte: today } },
     ],
   };
-  const [profile, gearCount, upcomingTrips, inviteCount] = await Promise.all([
-    getAccountProfile(user.id),
-    prisma.gearItem.count({ where: { userId: user.id } }),
-    prisma.trip.findMany({
-      where: upcomingWhere,
-      include: {
-        _count: {
-          select: {
-            gearList: true,
-            participants: { where: { status: "ACCEPTED" } },
+  const [profile, gearCount, upcomingTrips, inviteCount, activity, friends] =
+    await Promise.all([
+      getAccountProfile(user.id),
+      prisma.gearItem.count({ where: { userId: user.id } }),
+      prisma.trip.findMany({
+        where: upcomingWhere,
+        include: {
+          _count: {
+            select: {
+              gearList: true,
+              participants: { where: { status: "ACCEPTED" } },
+            },
           },
         },
-      },
-      orderBy: { startDate: "asc" },
-      take: 3,
-    }),
-    prisma.participant.count({ where: { userId: user.id, status: "INVITED" } }),
-  ]);
+        orderBy: { startDate: "asc" },
+        take: 3,
+      }),
+      prisma.participant.count({
+        where: { userId: user.id, status: "INVITED" },
+      }),
+      prisma.notification.findMany({
+        where: { userId: user.id },
+        select: { id: true, message: true, link: true, createdAt: true },
+        orderBy: { createdAt: "desc" },
+        take: 5,
+      }),
+      getFriends(user.id),
+    ]);
+  if (!friends.success) throw new Error("Could not load friends");
   return (
     <DashboardView
       name={profile?.fullName?.split(" ")[0] || profile?.username || "explorer"}
       gearCount={gearCount}
       upcomingTrips={upcomingTrips}
       inviteCount={inviteCount}
+      activity={activity}
+      friends={friends.success ? friends.data : []}
     />
   );
 }

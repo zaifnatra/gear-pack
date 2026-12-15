@@ -291,4 +291,19 @@ describe("Marketplace controls", () => {
       screen.getByRole("button", { name: "Publish listing" }),
     ).toBeEnabled();
   });
+  it('keeps title customization optional and uses the closet name when left blank', async () => {
+    mocks.create.mockResolvedValue({ success: true, data: listing });
+    render(<ListingForm items={[{ id: 'gear', name: 'Tent', brand: null, imageUrl: null, weightGrams: null, condition: 'GOOD', category: null }]} />);
+    expect(screen.getByLabelText('Closet item')).toHaveValue('gear');
+    const customization = screen.getByText('Customize title').closest('details');
+    expect(customization).not.toHaveAttribute('open');
+    await userEvent.click(screen.getByText('Customize title'));
+    await userEvent.clear(screen.getByLabelText('Listing title'));
+    await userEvent.type(screen.getByLabelText('Description'), 'Good condition tent');
+    await userEvent.type(screen.getByLabelText('Price'), '45');
+    await userEvent.type(screen.getByLabelText('Pickup area'), 'Toronto');
+    await userEvent.click(screen.getByRole('button', { name: 'Publish listing' }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ title: 'Tent', gearId: 'gear' })));
+  });
+
 });
