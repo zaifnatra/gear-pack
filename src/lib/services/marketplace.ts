@@ -94,7 +94,7 @@ async function tripConflict(tx: Tx, gearId: string, sellerId: string) {
   return !!(await tx.tripGear.findFirst({
     where: {
       gearId,
-      trip: {
+      OR: [{ handedOverAt: { not: null }, returnedAt: null }, { trip: {
         AND: [
           {
             OR: [
@@ -113,7 +113,7 @@ async function tripConflict(tx: Tx, gearId: string, sellerId: string) {
             ],
           },
         ],
-      },
+      } }],
     },
     select: { id: true },
   }));

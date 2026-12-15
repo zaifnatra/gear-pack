@@ -50,7 +50,7 @@ export default async function FriendClosetPage({
             status={profile.friendshipStatus}
           />
         </div>
-        {user.id !== userId && <UserSafetyControls userId={userId} name={name} />}
+        {user.id !== userId && <UserSafetyControls key={userId} userId={userId} name={name} />}
         <Link href="/dashboard/social" className="secondary-button">
           Back to friends
         </Link>
@@ -63,5 +63,5 @@ export default async function FriendClosetPage({
     imageUrl: item.imageUrl, condition: item.condition,
     category: item.category ? { id: item.category.id, name: item.category.name } : null,
   }));
-  return <FriendClosetView profile={{ id: userId, username: profile.username, fullName: profile.fullName, avatarUrl: profile.avatarUrl }} items={items} />;
+  return <FriendClosetView key={userId} profile={{ id: userId, username: profile.username, fullName: profile.fullName, avatarUrl: profile.avatarUrl }} items={items} />;
 }

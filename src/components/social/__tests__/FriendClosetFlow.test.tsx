@@ -33,7 +33,7 @@ describe("friends closet flow", () => {
   });
   it("lets you inspect and filter a friend's gear without offering ownership changes", async () => {
     render(<FriendClosetView profile={alex} items={items} />);
-    expect(screen.getByRole("link", { name: "Choose a trip" })).toHaveAttribute("href", "/dashboard/trips");
+    expect(screen.getByRole("link", { name: "Choose a trip" })).toHaveAttribute("href", "/dashboard/trips?create=true&friend=alex");
     expect(screen.queryByRole("button", { name: /Edit / })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sell this item" })).not.toBeInTheDocument();
     await userEvent.type(screen.getByRole("textbox", { name: "Search closet" }), "tent");

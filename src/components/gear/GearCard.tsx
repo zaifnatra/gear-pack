@@ -7,12 +7,14 @@ export function GearCard({
   item,
   onEdit,
   onSell,
+  onReport,
   showWeight = true,
   readOnly = false,
 }: {
   item: ClosetItem;
   onEdit?: (item: ClosetItem) => void;
   onSell?: (item: ClosetItem) => void;
+  onReport?: (item: ClosetItem) => void;
   showWeight?: boolean;
   readOnly?: boolean;
 }) {
@@ -76,6 +78,7 @@ export function GearCard({
           </div>
         </div>
       </button>
+      {readOnly && onReport && <details className="border-t border-neutral-100 px-3 text-xs dark:border-neutral-800"><summary aria-label={`Options for ${item.name}`} className="min-h-11 cursor-pointer py-3 text-neutral-500">Options</summary><button className="min-h-11 text-neutral-600 dark:text-neutral-300" type="button" onClick={event => { onReport(item); event.currentTarget.closest("details")?.removeAttribute("open"); }}>Report gear</button></details>}
       {!readOnly && onSell && (
         <div className="border-t border-neutral-100 px-3 py-2 dark:border-neutral-800">
           <button

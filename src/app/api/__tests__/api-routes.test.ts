@@ -312,10 +312,11 @@ describe('API v1 routes', () => {
 
     describe('moderation', () => {
         it('records a content report', async () => {
+            const conversation = await prisma.conversation.create({ data: { participants: { create: [{ userId: user.id }, { userId: otherUser.id }] }, messages: { create: { senderId: otherUser.id, content: 'Reported message' } } }, include: { messages: true } })
             authAs(user)
             const res = await createReportRoute(jsonRequest('POST', {
                 targetType: 'MESSAGE',
-                targetId: 'some-message-id',
+                targetId: conversation.messages[0].id,
                 reason: 'Spam content',
             }))
             expect(res.status).toBe(200)

@@ -306,6 +306,18 @@ describe("marketplace security and lifecycle", () => {
     await service.withdrawListing(seller.id, row.id);
     expect((await deleteGearItem(gear.id, seller.id)).success).toBe(true);
   });
+  it("blocks publishing and selling overdue physical loans until confirmed return", async () => {
+    const trip = await prisma.trip.create({ data: { organizerId: seller.id, name: "Past trip", startDate: new Date(0), endDate: new Date(86400000) } });
+    const loan = await prisma.tripGear.create({ data: { tripId: trip.id, gearId: gear.id, carriedById: buyer.id, ownerApproval: "ACCEPTED", carrierAcceptance: "ACCEPTED", handedOverAt: new Date(0) } });
+    expect((await service.createListing(seller.id, input())).success).toBe(false);
+    await prisma.tripGear.update({ where: { id: loan.id }, data: { returnedAt: new Date() } });
+    const row = await listing();
+    expect((await service.reserveListing(buyer.id, row.id)).success).toBe(true);
+    await prisma.tripGear.update({ where: { id: loan.id }, data: { returnedAt: null } });
+    expect((await service.markSold(seller.id, row.id)).success).toBe(false);
+    await prisma.tripGear.update({ where: { id: loan.id }, data: { returnedAt: new Date() } });
+    expect((await service.markSold(seller.id, row.id)).success).toBe(true);
+  });
   it("filters currency and keyset pagination without duplicates", async () => {
     await listing();
     for (let n = 0; n < 2; n++) {

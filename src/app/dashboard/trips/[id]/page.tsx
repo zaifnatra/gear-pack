@@ -11,6 +11,7 @@ import { createClient } from "@/lib/supabase/server";
 import { CrewCheck } from "@/components/trips/CrewCheck";
 import { canOptimizeImage } from "@/lib/images";
 import { TripDetailsHeader } from "./TripDetailsHeader";
+import { ReportButton } from "@/components/safety/ReportDialog";
 
 export default async function TripDetailsPage({
   params,
@@ -48,6 +49,8 @@ export default async function TripDetailsPage({
         Trips
       </Link>
       <TripDetailsHeader trip={trip} currentUserId={user.id} />
+      {trip.organizerId !== user.id && <ReportButton targetType="TRIP" targetId={trip.id} targetLabel="this trip" label="Report trip" />}
+      {Array.isArray(trip.plannedKit) && trip.plannedKit.length > 0 && trip.organizerId === user.id && <Link href={`/dashboard/trips/import?kit=${encodeURIComponent(trip.id)}`} className="inline-block min-h-10 text-sm font-medium text-emerald-700 dark:text-emerald-400">Review previous kit</Link>}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0 space-y-5">
           {trip.participants.some(
@@ -70,6 +73,11 @@ export default async function TripDetailsPage({
                 carriedById: item.carriedById,
                 isShared: item.isShared,
                 isPacked: item.isPacked,
+                ownerApproval: item.ownerApproval,
+                carrierAcceptance: item.carrierAcceptance,
+                handedOverAt: item.handedOverAt,
+                returnRequestedAt: item.returnRequestedAt,
+                returnedAt: item.returnedAt,
               }))}
             />
           )}
@@ -78,6 +86,8 @@ export default async function TripDetailsPage({
               tripId={id}
               currentUserId={user.id}
               gearList={gearList}
+              organizerId={trip.organizerId}
+              members={joined.map(participant => ({ id: participant.userId, name: participant.user.fullName || participant.user.username }))}
             />
           ) : (
             <p className="surface p-6 text-sm text-neutral-500">
@@ -89,6 +99,7 @@ export default async function TripDetailsPage({
               Trip details
             </summary>
             <div className="mt-4 space-y-4 text-sm text-neutral-600 dark:text-neutral-400">
+              {isJoined && gearList.length > 0 && <Link href={`/dashboard/trips/import?source=${encodeURIComponent(trip.id)}`} className="inline-block min-h-10 font-medium text-emerald-700 dark:text-emerald-400">Reuse this kit</Link>}
               <p>
                 {trip.type.replaceAll("_", " ").toLowerCase()} ·{" "}
                 {trip.difficulty.toLowerCase()}

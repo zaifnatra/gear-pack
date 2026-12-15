@@ -37,6 +37,9 @@ export function TripPlanReview({ context }: { context: Context }) {
   }, [savedRaw, context, demo])
   const { name, date, friends, selected, mapping } = choices
   const updateChoices = (patch: Partial<TripReviewChoices>) => saveTripReviewChoices(keyContext, { ...choices, ...patch })
+  useEffect(() => {
+    if (savedRaw && JSON.stringify(choices) !== JSON.stringify(parseTripReviewChoices(savedRaw))) saveTripReviewChoices(keyContext, choices)
+  }, [savedRaw, choices, keyContext])
   const [pending, setPending] = useState(false)
   const [completed, setCompleted] = useState(false)
   const [error, setError] = useState('')
