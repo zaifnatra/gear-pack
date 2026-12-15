@@ -1,0 +1,57 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { TripPlanReview } from '@/components/trips/TripPlanReview'
+import { saveDemoTrip, getDemoTripSnapshot } from '@/lib/demo-trip'
+const mocks = vi.hoisted(() => ({ create: vi.fn(), apply: vi.fn(), push: vi.fn(), refresh: vi.fn() }))
+vi.mock('@/app/actions/tripPlans', () => ({ createReviewedTrip: mocks.create, applyPlannedKit: mocks.apply }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }) }))
+const ownerId = 'b2907228-8fd2-4117-b2ee-3122c5a3fe60'
+const gearId = '3a2afcce-cd5a-4939-8b9c-cc8f6972de59'
+const friendId = 'a8e9ae3c-d714-4240-a4fd-6d82e38a15d7'
+const base = { success: true as const, mode: 'demo' as const, source: null, friends: [{ id: friendId, username: 'maya', fullName: 'Maya', avatarUrl: null }], items: [{ gearId, name: 'My real tent', ownerId, ownerName: 'You', quantity: 1, isShared: true, joined: true }] }
+beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); saveDemoTrip(null); mocks.create.mockResolvedValue({ success: true, tripId: 'created-trip' }); mocks.apply.mockResolvedValue({ success: true, tripId: 'kit-trip' }) })
+describe('trip plan review', () => {
+  it('maps demo labels explicitly to real gear and clears the demo only after successful creation', async () => {
+    saveDemoTrip({ friends: ['Alex'], items: [{ id: 'tent', carrier: 'Alex', packed: true }] })
+    mocks.create.mockResolvedValueOnce({ success: false, error: 'Friendship changed. Review again.' })
+    render(<TripPlanReview context={base} />)
+    expect(screen.getByRole('combobox', { name: 'Match Two-person tent' })).toHaveValue('')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Match Two-person tent' }), gearId)
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Maya' }))
+    fireEvent.change(screen.getByLabelText('New trip date'), { target: { value: '2027-03-01' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Create reviewed trip' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Friendship changed')
+    expect(getDemoTripSnapshot()).not.toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Match Two-person tent' })).toHaveValue(gearId)
+    const submitted = mocks.create.mock.calls[0][0]
+    expect(submitted).toMatchObject({ friendIds: [friendId], gearIds: [gearId] })
+    expect(JSON.stringify(submitted)).not.toMatch(/Alex|packed|tent"/)
+    await userEvent.click(screen.getByRole('button', { name: 'Create reviewed trip' }))
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/dashboard/trips/created-trip'))
+    expect(mocks.create.mock.calls[1][0].importKey).toBe(submitted.importKey)
+    expect(getDemoTripSnapshot()).toBeNull()
+  })
+  it('retains the import key when the review page remounts', async () => {
+    mocks.create.mockResolvedValue({ success: false, error: 'Connection interrupted' })
+    const first = render(<TripPlanReview context={base} />)
+    fireEvent.change(screen.getByLabelText('New trip date'), { target: { value: '2027-03-01' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Create reviewed trip' }))
+    const key = mocks.create.mock.calls[0][0].importKey
+    first.unmount()
+    render(<TripPlanReview context={base} />)
+    fireEvent.change(screen.getByLabelText('New trip date'), { target: { value: '2027-03-01' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Create reviewed trip' }))
+    expect(mocks.create.mock.calls[1][0].importKey).toBe(key)
+  })
+  it('requires selection and a fresh joined owner before proposing kit gear', async () => {
+    const context = { ...base, mode: 'kit' as const, source: { id: 'kit-trip', name: 'Next trip' }, items: [{ ...base.items[0], ownerId: friendId, ownerName: 'Maya', joined: false }] }
+    const { rerender } = render(<TripPlanReview context={context} />)
+    expect(screen.getByRole('checkbox')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Propose selected gear' })).toBeDisabled()
+    rerender(<TripPlanReview context={{ ...context, items: [{ ...context.items[0], joined: true }] }} />)
+    await userEvent.click(screen.getByRole('checkbox'))
+    await userEvent.click(screen.getByRole('button', { name: 'Propose selected gear' }))
+    await waitFor(() => expect(mocks.apply).toHaveBeenCalledWith('kit-trip', [gearId]))
+  })
+})

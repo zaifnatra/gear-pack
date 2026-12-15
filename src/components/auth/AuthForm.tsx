@@ -39,6 +39,7 @@ export function AuthForm({
     text: string;
   } | null>(authError ? { type: "error", text: authError } : null);
   const router = useRouter();
+  const destination = demoTrip ? "/dashboard/trips/import" : nextPath;
   const configured =
     !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
     !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -50,7 +51,7 @@ export function AuthForm({
   };
 
   const handleSubmit = (formData: FormData) => {
-    formData.set("next", nextPath);
+    formData.set("next", destination);
     if (!configured) {
       setStatus({
         type: "error",
@@ -86,7 +87,7 @@ export function AuthForm({
                 : "Check your email to confirm your account, then sign in.",
           });
         } else {
-          router.push(nextPath);
+          router.push(destination);
           router.refresh();
         }
       } catch {
@@ -113,7 +114,7 @@ export function AuthForm({
         "/auth/callback",
         getAppOrigin(window.location.origin),
       );
-      callback.searchParams.set("next", nextPath);
+      callback.searchParams.set("next", destination);
       const { error } = await createClient().auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo: callback.toString() },

@@ -195,7 +195,7 @@ export async function sendMessage(
           ? { success: true, data: existing }
           : { success: false, error: "Message identifier already used." };
     }
-    const { allowed } = checkRateLimit(`msg:${senderId}`, 60, 60 * 1000);
+    const { allowed } = await checkRateLimit(`msg:${senderId}`, 60, 60 * 1000);
     if (!allowed)
       return {
         success: false,

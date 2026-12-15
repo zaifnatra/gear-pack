@@ -1,3 +1,4 @@
+import { checkRateLimit } from "@/lib/rate-limit"
 import { prisma } from '@/lib/prisma'
 import { addMessage, createThread, getLatestResponse, getThreadHistory } from '@/lib/backboard'
 import {
@@ -31,6 +32,8 @@ export async function sendAIMessage(
   if (!dbUser?.isPaid) {
     return { status: 'not_paid' }
   }
+
+  if (!(await checkRateLimit(`ai:${userId}`, 30, 60 * 60 * 1000)).allowed) throw new Error("Assistant request limit reached. Please try again later.")
 
   let threadId = dbUser?.backboardThreadId ?? null
 

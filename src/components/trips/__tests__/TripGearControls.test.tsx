@@ -1,0 +1,104 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TripGearControls } from "../TripGearControls";
+import { TripGearList } from "../TripGearList";
+import type { TripGearDetails } from "@/types/entities";
+
+const mocks = vi.hoisted(() => ({ update: vi.fn(), commitment: vi.fn(), packed: vi.fn(), remove: vi.fn(), refresh: vi.fn() }));
+vi.mock("@/app/actions/tripGear", () => ({ updateTripGear: mocks.update, setGearCommitment: mocks.commitment, togglePacked: mocks.packed, removeGearFromTrip: mocks.remove }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mocks.refresh }) }));
+vi.mock("../AddTripGearModal", () => ({ AddTripGearModal: () => null }));
+const members = [{ id: "owner", name: "Alex" }, { id: "carrier", name: "Sam" }, { id: "organizer", name: "Taylor" }];
+const item = { id: "tent-row", quantity: 1, carriedById: "carrier", ownerApproval: "PENDING" as const, carrierAcceptance: "PENDING" as const, handedOverAt: null, returnRequestedAt: null, returnedAt: null, gear: { name: "Tent", userId: "owner" } };
+const listItem = (changes = {}) => ({ ...item, tripId: "trip", gearId: "gear", isShared: true, isPacked: false, carrier: { id: "carrier", username: "sam", fullName: "Sam", avatarUrl: null }, gear: { ...item.gear, weightGrams: 1000, brand: null }, ...changes } as unknown as TripGearDetails);
+describe("gear assignments and physical handoffs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.update.mockResolvedValue({ success: true });
+    mocks.commitment.mockResolvedValue({ success: true });
+    mocks.packed.mockResolvedValue({ success: true });
+  });
+
+  it("keeps owner approval, carrier acceptance, pickup, and return as separate role-specific decisions", async () => {
+    const view = render(<TripGearControls item={item} currentUserId="owner" organizerId="organizer" members={members} />);
+    await userEvent.click(screen.getByRole("button", { name: "Confirm owner approval for Tent" }));
+    expect(mocks.commitment).toHaveBeenLastCalledWith("tent-row", "OWNER_ACCEPT");
+    const ownerApproved = { ...item, ownerApproval: "ACCEPTED" as const };
+    view.rerender(<TripGearControls item={ownerApproved} currentUserId="carrier" organizerId="organizer" members={members} />);
+    expect(screen.queryByRole("button", { name: "Confirm pickup of Tent" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Accept carrying Tent" }));
+    expect(mocks.commitment).toHaveBeenLastCalledWith("tent-row", "CARRIER_ACCEPT");
+    const agreed = { ...ownerApproved, carrierAcceptance: "ACCEPTED" as const };
+    view.rerender(<TripGearControls item={agreed} currentUserId="owner" organizerId="organizer" members={members} />);
+    expect(screen.getByText(/Awaiting pickup/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm pickup of Tent" }));
+    expect(mocks.commitment).toHaveBeenLastCalledWith("tent-row", "OWNER_HANDOFF");
+    const pickedUp = { ...agreed, handedOverAt: new Date() };
+    view.rerender(<TripGearControls item={pickedUp} currentUserId="carrier" organizerId="organizer" members={members} />);
+    expect(screen.queryByRole("button", { name: "Edit assignment for Tent" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Request return of Tent" }));
+    expect(mocks.commitment).toHaveBeenLastCalledWith("tent-row", "REQUEST_RETURN");
+    const returning = { ...pickedUp, returnRequestedAt: new Date() };
+    view.rerender(<TripGearControls item={returning} currentUserId="owner" organizerId="organizer" members={members} />);
+    await userEvent.click(screen.getByRole("button", { name: "Confirm return of Tent" }));
+    expect(mocks.commitment).toHaveBeenLastCalledWith("tent-row", "CONFIRM_RETURN");
+    view.rerender(<TripGearControls item={{ ...returning, returnedAt: new Date() }} currentUserId="owner" organizerId="organizer" members={members} />);
+    expect(screen.getByText(/Returned/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("preserves an assignment draft after failure and submits only the accepted crew selection", async () => {
+    mocks.update.mockResolvedValueOnce({ success: false, error: "Carrier no longer on this trip." });
+    render(<TripGearControls item={item} currentUserId="organizer" organizerId="organizer" members={members} />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit assignment for Tent" }));
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "2" } });
+    await userEvent.selectOptions(screen.getByLabelText("Carrier"), "owner");
+    await userEvent.click(screen.getByRole("button", { name: "Save assignment" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Carrier no longer");
+    expect(screen.getByLabelText("Quantity")).toHaveValue(2);
+    expect(screen.getByLabelText("Carrier")).toHaveValue("owner");
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Save assignment" }));
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalledTimes(1));
+    expect(mocks.update).toHaveBeenLastCalledWith("tent-row", { quantity: 2, carriedById: "owner" });
+    expect(screen.queryByLabelText("Quantity")).not.toBeInTheDocument();
+  });
+
+  it("does not expose another person's commitment actions to an unrelated crew member", () => {
+    render(<TripGearControls item={item} currentUserId="other" organizerId="organizer" members={members} />);
+    expect(screen.getByText(/Awaiting owner confirmation/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("keeps a failed commitment recoverable without implying confirmation", async () => {
+    mocks.commitment.mockRejectedValueOnce(new Error("Offline"));
+    render(<TripGearControls item={item} currentUserId="carrier" organizerId="organizer" members={members} />);
+    await userEvent.click(screen.getByRole("button", { name: "Accept carrying Tent" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Please try again");
+    expect(screen.getByRole("button", { name: "Accept carrying Tent" })).toBeEnabled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+
+  it("prevents packing until both confirmations and the actual borrowed-gear pickup", async () => {
+    const view = render(<TripGearList tripId="trip" currentUserId="carrier" organizerId="organizer" members={members} gearList={[listItem()]} />);
+    const packed = () => screen.getByRole("checkbox", { name: "Mark Tent as packed" });
+    expect(packed()).toBeDisabled();
+    const agreed = { ownerApproval: "ACCEPTED", carrierAcceptance: "ACCEPTED" };
+    view.rerender(<TripGearList tripId="trip" currentUserId="carrier" organizerId="organizer" members={members} gearList={[listItem(agreed)]} />);
+    expect(packed()).toBeDisabled();
+    view.rerender(<TripGearList tripId="trip" currentUserId="carrier" organizerId="organizer" members={members} gearList={[listItem({ ...agreed, handedOverAt: new Date() })]} />);
+    expect(packed()).toBeEnabled();
+    await userEvent.click(packed());
+    await waitFor(() => expect(mocks.packed).toHaveBeenCalledWith("tent-row", true));
+    view.rerender(<TripGearList tripId="trip" currentUserId="carrier" organizerId="organizer" members={members} gearList={[listItem({ ...agreed, handedOverAt: new Date(), returnRequestedAt: new Date() })]} />);
+    expect(packed()).toBeDisabled();
+  });
+
+  it("lets an owner confirm their own assignment without a fabricated pickup step", async () => {
+    render(<TripGearControls item={{ ...item, carriedById: "owner" }} currentUserId="owner" organizerId="organizer" members={members} />);
+    expect(screen.queryByRole("button", { name: "Accept carrying Tent" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm owner approval for Tent" }));
+    expect(mocks.commitment).toHaveBeenCalledWith("tent-row", "OWNER_ACCEPT");
+  });
+});

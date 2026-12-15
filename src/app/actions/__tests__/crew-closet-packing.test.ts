@@ -33,7 +33,7 @@ describe('accepted friend crew closet packing', () => {
   it.each(['single','bulk','plan'])('allows %s selection while retaining ownership and defaulting carrier to owner', async mode => {
     const result = mode === 'single' ? await addGearToTrip(trip.id, gear.id, caller.id, true) : mode === 'bulk' ? await addMultipleGearToTrip(trip.id, [gear.id], caller.id, true) : await addGearPlanToTrip(caller.id, plan())
     expect(result.success).toBe(true)
-    expect(JSON.stringify(await getTripGear(trip.id))).not.toContain("private note")
+    expect(JSON.stringify(await getTripGear(trip.id, caller.id))).not.toContain("private note")
     expect(await prisma.tripGear.findFirst({ where: { tripId: trip.id } })).toMatchObject({ gearId: gear.id, carriedById: friend.id, isShared: true })
     expect(await prisma.gearItem.findUnique({ where: { id: gear.id } })).toMatchObject({ userId: friend.id, notes: 'private note' })
     expect((await updateGearItem(gear.id, caller.id, { name: 'Hijack', categoryId: gear.categoryId })).success).toBe(false)

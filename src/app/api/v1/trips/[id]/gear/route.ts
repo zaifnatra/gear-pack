@@ -19,7 +19,7 @@ export async function GET(request: Request, { params }: Params) {
     if (!await isTripParticipant(id, auth.user.id)) {
         return forbidden('Only accepted trip participants can view the gear list')
     }
-    return respond(await getTripGear(id))
+    return respond(await getTripGear(id, auth.user.id))
 }
 
 export async function POST(request: Request, { params }: Params) {

@@ -25,9 +25,11 @@ const DIFFICULTIES = {
 export function CreateTripModal({
   userId,
   onSuccess,
+  initialFriendId,
 }: {
   userId: string;
   onSuccess: () => void;
+  initialFriendId?: string;
 }) {
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
@@ -37,7 +39,7 @@ export function CreateTripModal({
   const [friendsError, setFriendsError] = useState("");
   const [friendsRequest, setFriendsRequest] = useState(0);
   const [friendQuery, setFriendQuery] = useState("");
-  const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
+  const [selectedFriends, setSelectedFriends] = useState<string[]>(initialFriendId ? [initialFriendId] : []);
   const [savedTripId, setSavedTripId] = useState<string | null>(null);
   const [inviteErrors, setInviteErrors] = useState<{ id: string; error: string }[]>([]);
   const [error, setError] = useState("");
@@ -59,6 +61,7 @@ export function CreateTripModal({
         if (!active) return;
         if (result.success && result.data) {
           setFriends(result.data);
+          setSelectedFriends(ids => ids.filter(id => result.data!.some(friend => friend.id === id)));
           setFriendsError("");
         } else setFriendsError(result.error || "Could not load your friends.");
       })
@@ -198,7 +201,7 @@ export function CreateTripModal({
           {!visibleFriends.length && <p className="text-sm text-neutral-500">No matching friends.</p>}
         </div>
       </> : <p className="text-sm leading-6 text-neutral-500">No friends yet. <Link className="font-medium text-emerald-800 underline dark:text-emerald-400" href="/dashboard/social">Add friends</Link> or start a trip on your own.</p>}
-      <button type="button" className="primary-button w-full" onClick={() => setStep("details")}>{selectedFriends.length ? `Continue with ${selectedFriends.length} friend${selectedFriends.length === 1 ? "" : "s"}` : "Continue on my own"}</button>
+      <button type="button" disabled={friendsLoading || !!friendsError} className="primary-button w-full" onClick={() => setStep("details")}>{selectedFriends.length ? `Continue with ${selectedFriends.length} friend${selectedFriends.length === 1 ? "" : "s"}` : "Continue on my own"}</button>
     </div>;
   }
 

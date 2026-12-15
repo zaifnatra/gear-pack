@@ -1,3 +1,4 @@
+import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 import { Prisma, type MarketplaceListing } from "@prisma/client";
 import { z } from "zod";
@@ -255,6 +256,7 @@ export async function getListing(id: string) {
   }
 }
 export async function createListing(userId: string, input: CreateListingInput) {
+  if (!(await checkRateLimit(`listing-write:${userId}`, 30, 60 * 60 * 1000)).allowed) return fail("You are publishing listings too quickly. Please try again later.");
   const parsed = CreateListingSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   try {
@@ -310,6 +312,7 @@ export async function createListing(userId: string, input: CreateListingInput) {
   }
 }
 export async function reserveListing(userId: string, id: string) {
+  if (!(await checkRateLimit(`listing-reserve:${userId}`, 30, 60 * 60 * 1000)).allowed) return fail("You are reserving gear too quickly. Please try again later.");
   if (!idSchema.safeParse(id).success) return fail("Listing not found.");
   try {
     return await prisma.$transaction(async (tx) => {

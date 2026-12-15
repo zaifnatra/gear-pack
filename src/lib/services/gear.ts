@@ -1,4 +1,5 @@
 import { GearSchema } from "@/lib/api/schemas";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 import type { Condition } from "@prisma/client";
 
@@ -37,6 +38,7 @@ export async function createGearItem(userId: string, data: GearItemInput) {
     if (!parsed.success)
       return { success: false, error: parsed.error.issues[0].message };
     data = parsed.data;
+    if (!(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, error: "You are changing gear too quickly. Please try again later." };
     if (data.weightGrams !== undefined && data.weightGrams < 0) {
       return { success: false, error: "Weight cannot be negative" };
     }
@@ -69,6 +71,7 @@ export async function updateGearItem(
     if (!parsed.success)
       return { success: false, error: parsed.error.issues[0].message };
     data = parsed.data;
+    if (!(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, error: "You are changing gear too quickly. Please try again later." };
     // Verify ownership
     const existing = await prisma.gearItem.findUnique({
       where: { id: gearId },
@@ -102,6 +105,7 @@ export async function updateGearItem(
 
 export async function deleteGearItem(gearId: string, userId: string) {
   try {
+    if (!(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, error: "You are changing gear too quickly. Please try again later." };
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
       const existing = await tx.gearItem.findUnique({ where: { id: gearId } });
@@ -117,6 +121,9 @@ export async function deleteGearItem(gearId: string, userId: string) {
           success: false,
           error: "Withdraw the marketplace listing before deleting this gear.",
         };
+      }
+      if (await tx.tripGear.findFirst({ where: { gearId, handedOverAt: { not: null }, returnedAt: null }, select: { id: true } })) {
+        return { success: false, error: "Confirm this gear has been returned before deleting it." };
       }
       await tx.gearItem.delete({ where: { id: gearId } });
       return { success: true };

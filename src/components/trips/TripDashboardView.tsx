@@ -26,6 +26,7 @@ interface TripDashboardViewProps {
   }[];
   userId: string;
   initialCreateOpen?: boolean;
+  initialFriendId?: string;
 }
 
 export function TripDashboardView({
@@ -33,6 +34,7 @@ export function TripDashboardView({
   invites,
   userId,
   initialCreateOpen = false,
+  initialFriendId,
 }: TripDashboardViewProps) {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(initialCreateOpen);
   const [isPending, startTransition] = useTransition();
@@ -213,7 +215,7 @@ export function TripDashboardView({
         onClose={() => setIsCreateModalOpen(false)}
         title="Create a trip"
       >
-        <CreateTripModal userId={userId} onSuccess={handleSuccess} />
+        <CreateTripModal userId={userId} onSuccess={handleSuccess} initialFriendId={initialFriendId} />
       </Modal>
     </div>
   );

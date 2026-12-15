@@ -60,3 +60,17 @@ it("requests a handoff confirmation without claiming packed gear is unavailable"
   ).toBeInTheDocument();
   expect(screen.getByText("Listed gear packed")).toBeInTheDocument();
 });
+it("shows owner and carrier decisions instead of claiming a proposed kit is ready", () => {
+  render(<CrewCheck members={members} gear={[{ ...gear[0], ownerId: "alex", carriedById: "alex", weightGrams: 1000, ownerApproval: "PENDING", carrierAcceptance: "DECLINED" }]} />);
+  expect(screen.getByText("Owner approval needed.")).toBeInTheDocument();
+  expect(screen.getByText("Carrier confirmation needed.")).toBeInTheDocument();
+  expect(screen.getByText("1 need confirmation")).toBeInTheDocument();
+  expect(screen.getByText("1 pending · 0.00 kg confirmed")).toBeInTheDocument();
+  expect(screen.queryByText(/Every listed entry/)).not.toBeInTheDocument();
+});
+it("keeps physical pickup distinct from an accepted borrowing proposal", () => {
+  render(<CrewCheck members={members} gear={[{ ...gear[0], ownerId: "sam", carriedById: "alex", weightGrams: 1000, ownerApproval: "ACCEPTED", carrierAcceptance: "ACCEPTED" }]} />);
+  expect(screen.getByText("Confirm pickup.")).toBeInTheDocument();
+  expect(screen.queryByText("Confirm gear availability.")).not.toBeInTheDocument();
+  expect(screen.getByText("1 awaiting pickup")).toBeInTheDocument();
+});

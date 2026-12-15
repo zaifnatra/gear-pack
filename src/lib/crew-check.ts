@@ -8,6 +8,11 @@ export type CrewGear = {
   isShared: boolean;
   isPacked: boolean;
   ownerId?: string;
+  ownerApproval?: "PENDING" | "ACCEPTED" | "DECLINED";
+  carrierAcceptance?: "PENDING" | "ACCEPTED" | "DECLINED";
+  handedOverAt?: Date | string | null;
+  returnRequestedAt?: Date | string | null;
+  returnedAt?: Date | string | null;
 };
 
 /** Planning facts only: listed weights are not a complete trail-load or safety assessment. */
@@ -18,15 +23,22 @@ export function checkCrewPacking(members: CrewMember[], gear: CrewGear[]) {
     Number.isFinite(item.weightGrams) &&
     item.weightGrams >= 0;
   const unassigned = gear.filter(
-    (item) => !item.carriedById || !crewIds.has(item.carriedById),
+    (item) => !item.returnedAt && (!item.carriedById || !crewIds.has(item.carriedById)),
   );
   const providersToConfirm = gear.filter(
-    (item) => item.isShared && item.ownerId && !crewIds.has(item.ownerId),
+    (item) => !item.returnedAt && item.isShared && item.ownerId && !crewIds.has(item.ownerId) && item.ownerApproval !== "ACCEPTED",
   );
-  const unknownWeights = gear.filter((item) => !hasWeight(item));
-  const unpacked = gear.filter((item) => !item.isPacked);
+  const ownerConfirmations = gear.filter(item => !item.returnedAt && item.ownerApproval !== undefined && item.ownerApproval !== "ACCEPTED");
+  const carrierConfirmations = gear.filter(item => !item.returnedAt && item.carrierAcceptance !== undefined && item.carrierAcceptance !== "ACCEPTED");
+  const pickupsToConfirm = gear.filter(item => !item.returnedAt && item.ownerId && item.carriedById && item.ownerId !== item.carriedById && item.ownerApproval === "ACCEPTED" && item.carrierAcceptance === "ACCEPTED" && !item.handedOverAt);
+  const returnsRequested = gear.filter(item => !!item.returnRequestedAt && !item.returnedAt);
+  const returned = gear.filter(item => !!item.returnedAt);
+  const pendingCommitments = gear.filter(item => ownerConfirmations.includes(item) || carrierConfirmations.includes(item));
+  const confirmed = (item: CrewGear) => !item.returnedAt && !item.returnRequestedAt && !pendingCommitments.includes(item) && !pickupsToConfirm.includes(item);
+  const unknownWeights = gear.filter((item) => !item.returnedAt && !hasWeight(item));
+  const unpacked = gear.filter((item) => !item.returnedAt && !item.isPacked);
   const loads = members.map((member) => {
-    const assigned = gear.filter((item) => item.carriedById === member.id);
+    const assigned = gear.filter((item) => !item.returnedAt && item.carriedById === member.id);
     return {
       ...member,
       entries: assigned.length,
@@ -38,15 +50,23 @@ export function checkCrewPacking(members: CrewMember[], gear: CrewGear[]) {
       ),
       unknownWeights: assigned.filter((item) => !hasWeight(item)).length,
       sharedEntries: assigned.filter((item) => item.isShared).length,
+      pendingEntries: assigned.filter(item => !confirmed(item)).length,
+      confirmedWeightGrams: assigned.filter(confirmed).reduce((sum, item) => sum + (hasWeight(item) ? item.weightGrams! * item.quantity : 0), 0),
     };
   });
   return {
     loads,
     unassigned,
     providersToConfirm,
+    ownerConfirmations,
+    carrierConfirmations,
+    pickupsToConfirm,
+    pendingCommitments,
+    returnsRequested,
+    returned,
     unknownWeights,
     unpacked,
-    packedEntries: gear.length - unpacked.length,
+    packedEntries: gear.filter(item => !item.returnedAt && item.isPacked).length,
     totalEntries: gear.length,
   };
 }

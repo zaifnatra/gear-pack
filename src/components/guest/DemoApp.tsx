@@ -338,7 +338,7 @@ export function DemoApp({
             <span className="hidden md:inline">{view}</span>
           </div>
           <Link
-            href={customGear.length ? "/login?next=%2Fdashboard%2Ftrips&demo=trip" : "/login"}
+            href={customGear.length ? "/login?next=%2Fdashboard%2Ftrips%2Fimport&demo=trip" : "/login"}
             className="text-sm font-medium text-[#36523b] dark:text-emerald-400"
           >
             Sign in
@@ -658,7 +658,7 @@ export function DemoApp({
                     {selected === "custom" && (
                       <div className="mb-6 border-b border-neutral-200 pb-6 dark:border-neutral-800">
                         <p className="mb-3 text-sm">Your demo trip is ready. Plan with your real friends next.</p>
-                        <Link href="/login?view=signup&next=%2Fdashboard%2Ftrips&demo=trip" className="primary-button">Create account</Link>
+                        <Link href="/login?view=signup&next=%2Fdashboard%2Ftrips%2Fimport&demo=trip" className="primary-button">Create account</Link>
                         <p className="mt-3 text-xs text-neutral-500">Keep exploring here. This demo stays in this tab.</p>
                       </div>
                     )}
@@ -679,7 +679,7 @@ export function DemoApp({
                         </div>
                       ))}
                       <Link
-                        href={selected === "custom" ? "/login?view=signup&next=%2Fdashboard%2Ftrips&demo=trip" : "/login?view=signup&next=%2Fdashboard%2Ftrips"}
+                        href={selected === "custom" ? "/login?view=signup&next=%2Fdashboard%2Ftrips%2Fimport&demo=trip" : "/login?view=signup&next=%2Fdashboard%2Ftrips"}
                         className="mt-3 inline-block text-xs text-emerald-700 dark:text-emerald-400"
                       >
                         Invite your crew

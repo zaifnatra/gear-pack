@@ -17,7 +17,7 @@ describe('trip packing API access', () => {
     const category = await createTestCategory()
     const gear = await prisma.gearItem.create({ data: { userId: owner.id, categoryId: category.id, name: 'Crew tent', notes: 'Private closet notes' } })
     trip = await prisma.trip.create({ data: { name: 'Public hike', visibility: 'PUBLIC', organizerId: owner.id, startDate: new Date(), participants: { create: { userId: owner.id, status: 'ACCEPTED' } } } })
-    row = await prisma.tripGear.create({ data: { tripId: trip.id, gearId: gear.id, isShared: true } })
+    row = await prisma.tripGear.create({ data: { tripId: trip.id, gearId: gear.id, isShared: true, carriedById: owner.id, ownerApproval: 'ACCEPTED', carrierAcceptance: 'ACCEPTED' } })
     session.userId = outsider.id
   })
   afterAll(cleanDatabase)

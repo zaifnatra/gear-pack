@@ -6,11 +6,20 @@ import { prisma } from '@/lib/prisma'
 import { getAppOrigin, safeRedirectPath } from '@/lib/urls'
 import { LoginSchema, RegistrationSchema, ResetSchema } from '@/lib/auth-schemas'
 import { syncAuthUser } from '@/lib/services/users'
+import { headers } from 'next/headers'
+import { checkRateLimit } from '@/lib/rate-limit'
+
+async function allowAuthAction(action: string, count: number) {
+  const incoming = await headers()
+  const ip = incoming.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  return (await checkRateLimit(`web:${action}:${ip}`, count, 15 * 60 * 1000)).allowed
+}
 
 export async function signIn(formData: FormData) {
   const parsed = LoginSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message }
   try {
+    if (!await allowAuthAction('login', 10)) return { success: false, error: 'Please wait before trying to sign in again.' }
     const { login, password } = parsed.data
     const email = login.includes('@')
       ? login
@@ -29,6 +38,7 @@ export async function signUp(formData: FormData) {
   const parsed = RegistrationSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message }
   try {
+    if (!await allowAuthAction('register', 5)) return { success: false, error: 'Please wait before trying to create an account again.' }
     const { email, username, password, fullName } = parsed.data
     const existing = await prisma.user.findFirst({
       where: { OR: [{ username }, { email }] },
@@ -86,6 +96,7 @@ export async function resetPassword(formData: FormData) {
   const parsed = ResetSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message }
   try {
+    if (!await allowAuthAction('reset', 5)) return { success: false, error: 'Please wait before requesting another reset link.' }
     const supabase = await createClient()
     const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email, {
       redirectTo: `${getAppOrigin()}/auth/callback?next=/dashboard/profile`,

@@ -121,7 +121,7 @@ describe("interactive demo", () => {
       screen.getByRole("heading", { name: "Weekend with the crew" }),
     ).toBeInTheDocument();
     expect(screen.getByText("0 of 2 packed")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Create account" })).toHaveAttribute("href", "/login?view=signup&next=%2Fdashboard%2Ftrips&demo=trip");
+    expect(screen.getByRole("link", { name: "Create account" })).toHaveAttribute("href", "/login?view=signup&next=%2Fdashboard%2Ftrips%2Fimport&demo=trip");
     expect(replace).toHaveBeenCalledWith("/try?view=trips&trip=custom", { scroll: false });
     await userEvent.click(
       screen.getByRole("button", { name: "Carry Water filter" }),

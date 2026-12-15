@@ -35,13 +35,18 @@ export function CrewCheck({
           <p className="mt-1 text-sm text-neutral-500">
             {members.length} joined · {check.packedEntries} of{" "}
             {check.totalEntries} gear entries packed
+            {check.returned.length > 0 && ` · ${check.returned.length} returned`}
           </p>
         </div>
         {gear.length > 0 && (
           <span className="text-sm font-medium">
-            {check.unpacked.length
+            {check.pendingCommitments.length ? `${check.pendingCommitments.length} need confirmation`
+              : check.pickupsToConfirm.length ? `${check.pickupsToConfirm.length} awaiting pickup`
+              : check.returnsRequested.length ? `${check.returnsRequested.length} ready to return`
+              : check.returned.length === gear.length ? "Listed gear returned"
+              : check.unpacked.length
               ? `${check.unpacked.length} still to pack`
-              : "Listed gear packed"}
+              : check.returned.length ? "Active gear packed" : "Listed gear packed"}
           </span>
         )}
       </div>
@@ -52,6 +57,10 @@ export function CrewCheck({
       ) : (
         <>
           <ul className="mt-4 space-y-3 text-sm">
+            {check.ownerConfirmations.length > 0 && <li><strong>Owner approval needed.</strong> {check.ownerConfirmations.map(item => item.name).join(", ")}. Owners can approve or decline in the packing list.</li>}
+            {check.carrierConfirmations.length > 0 && <li><strong>Carrier confirmation needed.</strong> {check.carrierConfirmations.map(item => item.name).join(", ")}. Each carrier confirms what they will carry.</li>}
+            {check.pickupsToConfirm.length > 0 && <li><strong>Confirm pickup.</strong> {check.pickupsToConfirm.map(item => item.name).join(", ")}. The owner confirms after handing the gear to its carrier.</li>}
+            {check.returnsRequested.length > 0 && <li><strong>Ready to return.</strong> {check.returnsRequested.map(item => item.name).join(", ")}. The owner confirms once the gear is back.</li>}
             {check.unassigned.length > 0 && (
               <li>
                 <strong>
@@ -89,17 +98,24 @@ export function CrewCheck({
             {check.unassigned.length === 0 &&
               check.providersToConfirm.length === 0 &&
               check.unknownWeights.length === 0 &&
+              check.pendingCommitments.length === 0 &&
+              check.pickupsToConfirm.length === 0 &&
+              check.returnsRequested.length === 0 &&
+              check.returned.length === 0 &&
               check.unpacked.length === 0 && (
                 <li className="flex items-start gap-2">
                   <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
                   <span>
                     Every listed entry has a joined carrier, recorded weight,
-                    and packing confirmation.
+                    owner approval, carrier acceptance, and packing confirmation.
                   </span>
                 </li>
               )}
             {check.unassigned.length === 0 &&
               check.providersToConfirm.length === 0 &&
+              check.pendingCommitments.length === 0 &&
+              check.pickupsToConfirm.length === 0 &&
+              check.returnsRequested.length === 0 &&
               check.unpacked.length > 0 && (
                 <li className="text-neutral-500">
                   Carriers are assigned. Confirm entries in the packing list as
@@ -139,12 +155,13 @@ export function CrewCheck({
                       ? "No assigned gear"
                       : `${load.entries} assigned · ${load.sharedEntries} shared · ${load.packedEntries} packed`}
                   </p>
+                  {load.pendingEntries > 0 && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{load.pendingEntries} pending · {weight(load.confirmedWeightGrams)} confirmed</p>}
                 </li>
               ))}
             </ul>
             <p className="mt-4 text-xs leading-relaxed text-neutral-500">
               Only gear listed on this trip is counted. Food, water, and
-              unlisted items may add weight.
+              unlisted items may add weight. Listed totals include proposed assignments; returned gear is excluded.
             </p>
           </details>
         </>

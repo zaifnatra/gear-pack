@@ -6,6 +6,7 @@ import { FriendClosetView } from "@/components/social/FriendClosetView";
 import { FriendConnection } from "@/components/social/FriendConnection";
 import { SocialAvatar } from "@/components/social/SocialAvatar";
 import Link from "next/link";
+import { UserSafetyControls } from "@/components/safety/UserSafetyControls";
 
 export default async function FriendClosetPage({
   params,
@@ -49,6 +50,7 @@ export default async function FriendClosetPage({
             status={profile.friendshipStatus}
           />
         </div>
+        {user.id !== userId && <UserSafetyControls userId={userId} name={name} />}
         <Link href="/dashboard/social" className="secondary-button">
           Back to friends
         </Link>
@@ -61,5 +63,5 @@ export default async function FriendClosetPage({
     imageUrl: item.imageUrl, condition: item.condition,
     category: item.category ? { id: item.category.id, name: item.category.name } : null,
   }));
-  return <FriendClosetView profile={{ username: profile.username, fullName: profile.fullName, avatarUrl: profile.avatarUrl }} items={items} />;
+  return <FriendClosetView profile={{ id: userId, username: profile.username, fullName: profile.fullName, avatarUrl: profile.avatarUrl }} items={items} />;
 }
