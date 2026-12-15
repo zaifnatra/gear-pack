@@ -1,15 +1,15 @@
-import { GearSchema } from '@/lib/api/schemas'
-import { prisma } from '@/lib/prisma'
-import type { Condition } from '@prisma/client'
+import { GearSchema } from "@/lib/api/schemas";
+import { prisma } from "@/lib/prisma";
+import type { Condition } from "@prisma/client";
 
 export type GearItemInput = {
-  name: string
-  brand?: string
-  weightGrams?: number
-  categoryId: string
-  condition?: string
-  imageUrl?: string
-}
+  name: string;
+  brand?: string;
+  weightGrams?: number;
+  categoryId: string;
+  condition?: string;
+  imageUrl?: string;
+};
 
 export async function getGearItems(userId: string) {
   try {
@@ -21,23 +21,24 @@ export async function getGearItems(userId: string) {
         category: true,
       },
       orderBy: {
-        createdAt: 'desc',
+        createdAt: "desc",
       },
-    })
-    return { success: true, data: gear }
+    });
+    return { success: true, data: gear };
   } catch (error) {
-    console.error('Failed to fetch gear:', error)
-    return { success: false, error: 'Failed to fetch gear' }
+    console.error("Failed to fetch gear:", error);
+    return { success: false, error: "Failed to fetch gear" };
   }
 }
 
 export async function createGearItem(userId: string, data: GearItemInput) {
   try {
-    const parsed = GearSchema.safeParse(data)
-    if (!parsed.success) return { success: false, error: parsed.error.issues[0].message }
-    data = parsed.data
+    const parsed = GearSchema.safeParse(data);
+    if (!parsed.success)
+      return { success: false, error: parsed.error.issues[0].message };
+    data = parsed.data;
     if (data.weightGrams !== undefined && data.weightGrams < 0) {
-      return { success: false, error: 'Weight cannot be negative' }
+      return { success: false, error: "Weight cannot be negative" };
     }
 
     const newItem = await prisma.gearItem.create({
@@ -47,33 +48,38 @@ export async function createGearItem(userId: string, data: GearItemInput) {
         brand: data.brand || null,
         weightGrams: data.weightGrams ?? null,
         category: { connect: { id: data.categoryId } },
-        condition: (data.condition as Condition) || 'GOOD',
+        condition: (data.condition as Condition) || "GOOD",
         imageUrl: data.imageUrl || null,
       },
-    })
-    return { success: true, data: newItem }
+    });
+    return { success: true, data: newItem };
   } catch (error) {
-    console.error('Failed to create gear item:', error)
-    return { success: false, error: 'Failed to create gear item' }
+    console.error("Failed to create gear item:", error);
+    return { success: false, error: "Failed to create gear item" };
   }
 }
 
-export async function updateGearItem(gearId: string, userId: string, data: GearItemInput) {
+export async function updateGearItem(
+  gearId: string,
+  userId: string,
+  data: GearItemInput,
+) {
   try {
-    const parsed = GearSchema.safeParse(data)
-    if (!parsed.success) return { success: false, error: parsed.error.issues[0].message }
-    data = parsed.data
+    const parsed = GearSchema.safeParse(data);
+    if (!parsed.success)
+      return { success: false, error: parsed.error.issues[0].message };
+    data = parsed.data;
     // Verify ownership
     const existing = await prisma.gearItem.findUnique({
       where: { id: gearId },
-    })
+    });
 
     if (!existing || existing.userId !== userId) {
-      return { success: false, error: 'Unauthorized or not found' }
+      return { success: false, error: "Unauthorized or not found" };
     }
 
     if (data.weightGrams !== undefined && data.weightGrams < 0) {
-      return { success: false, error: 'Weight cannot be negative' }
+      return { success: false, error: "Weight cannot be negative" };
     }
 
     const updatedItem = await prisma.gearItem.update({
@@ -83,34 +89,40 @@ export async function updateGearItem(gearId: string, userId: string, data: GearI
         brand: data.brand || null,
         weightGrams: data.weightGrams ?? null,
         categoryId: data.categoryId,
-        condition: (data.condition as Condition) || 'GOOD',
+        condition: (data.condition as Condition) || "GOOD",
         imageUrl: data.imageUrl || null,
       },
-    })
-    return { success: true, data: updatedItem }
+    });
+    return { success: true, data: updatedItem };
   } catch (error) {
-    console.error('Failed to update gear item:', error)
-    return { success: false, error: 'Failed to update gear item' }
+    console.error("Failed to update gear item:", error);
+    return { success: false, error: "Failed to update gear item" };
   }
 }
 
 export async function deleteGearItem(gearId: string, userId: string) {
   try {
-    const existing = await prisma.gearItem.findUnique({
-      where: { id: gearId },
-    })
-
-    if (!existing || existing.userId !== userId) {
-      return { success: false, error: 'Unauthorized or not found' }
-    }
-
-    await prisma.gearItem.delete({
-      where: { id: gearId },
-    })
-
-    return { success: true }
+    return await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
+      const existing = await tx.gearItem.findUnique({ where: { id: gearId } });
+      if (!existing || existing.userId !== userId) {
+        return { success: false, error: "Unauthorized or not found" };
+      }
+      const listing = await tx.marketplaceListing.findUnique({
+        where: { gearId },
+        select: { status: true },
+      });
+      if (listing && ["ACTIVE", "RESERVED"].includes(listing.status)) {
+        return {
+          success: false,
+          error: "Withdraw the marketplace listing before deleting this gear.",
+        };
+      }
+      await tx.gearItem.delete({ where: { id: gearId } });
+      return { success: true };
+    });
   } catch (error) {
-    console.error('Failed to delete gear item:', error)
-    return { success: false, error: 'Failed to delete gear item' }
+    console.error("Failed to delete gear item:", error);
+    return { success: false, error: "Failed to delete gear item" };
   }
 }

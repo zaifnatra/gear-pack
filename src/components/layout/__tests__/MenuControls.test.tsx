@@ -1,55 +1,180 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { NotificationDropdown } from '@/components/layout/NotificationDropdown'
-import { ProfileDropdown } from '@/components/layout/ProfileDropdown'
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NotificationDropdown } from "@/components/layout/NotificationDropdown";
+import { ProfileDropdown } from "@/components/layout/ProfileDropdown";
 
-const mocks = vi.hoisted(() => ({ notifications: vi.fn(), count: vi.fn(), read: vi.fn(), readAll: vi.fn(), signOut: vi.fn(), error: vi.fn() }))
-vi.mock('@/app/actions/notifications', () => ({ getNotifications: mocks.notifications, getUnreadCount: mocks.count, markAsRead: mocks.read, markAllAsRead: mocks.readAll }))
-vi.mock('@/app/actions/auth', () => ({ signOut: mocks.signOut }))
-vi.mock('next/navigation', () => ({ usePathname: () => '/dashboard' }))
-vi.mock('sonner', () => ({ toast: { error: mocks.error } }))
-describe('header menu controls', () => {
-  const note = { id: 'note', userId: 'owner', message: 'Trip invitation', type: 'TRIP_INVITE', link: '/dashboard/trips', isRead: false, createdAt: new Date() }
-  beforeEach(() => { vi.clearAllMocks(); mocks.notifications.mockResolvedValue({ success: true, data: [note] }); mocks.count.mockResolvedValue({ success: true, count: 1 }); mocks.read.mockResolvedValue({ success: true }); mocks.readAll.mockResolvedValue({ success: true }); mocks.signOut.mockResolvedValue({ success: false, error: 'Could not sign out' }) })
-  it('opens notifications and marks all read after backend success', async () => {
-    render(<NotificationDropdown userId="owner" />)
-    await userEvent.click(screen.getByRole('button', { name: 'Notifications' }))
-    await userEvent.click(await screen.findByRole('button', { name: /Mark all/i }))
-    await waitFor(() => expect(mocks.readAll).toHaveBeenCalledWith('owner'))
-    expect(screen.queryByRole('button', { name: /Mark all/i })).not.toBeInTheDocument()
-  })
-  it('keeps notifications unread on a failed mark-all request', async () => {
-    mocks.readAll.mockResolvedValue({ success: false, error: 'Unavailable' })
-    render(<NotificationDropdown userId="owner" />)
-    await userEvent.click(screen.getByRole('button', { name: 'Notifications' }))
-    await userEvent.click(await screen.findByRole('button', { name: /Mark all/i }))
-    await waitFor(() => expect(mocks.error).toHaveBeenCalledWith('Unavailable'))
-    expect(screen.getByRole('button', { name: /Mark all/i })).toBeEnabled()
-  })
-  it('marks an individual notification read and exposes its destination', async () => {
-    render(<NotificationDropdown userId="owner" />)
-    await userEvent.click(screen.getByRole('button', { name: 'Notifications' }))
-    const link = await screen.findByRole('link', { name: 'View' })
-    expect(link).toHaveAttribute('href', '/dashboard/trips')
-    await userEvent.click(screen.getByText('Trip invitation'))
-    await waitFor(() => expect(mocks.read).toHaveBeenCalledWith('note'))
-  })
-  it('shows notification load failures instead of treating them as an empty inbox', async () => {
-    mocks.notifications.mockResolvedValue({ success: false })
-    render(<NotificationDropdown userId="owner" />)
-    await userEvent.click(screen.getByRole('button', { name: 'Notifications' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load notifications')
-  })
-  it('opens profile links, closes with Escape, and reports sign-out failures', async () => {
-    render(<ProfileDropdown user={{ username: 'explorer', fullName: null, avatarUrl: null }} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Open profile menu' }))
-    expect(screen.getByRole('link', { name: 'Your Profile' })).toHaveAttribute('href', '/dashboard/profile')
-    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/dashboard/settings')
-    await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Open profile menu' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
-    await waitFor(() => expect(mocks.error).toHaveBeenCalledWith('Could not sign out'))
-  })
-})
+const mocks = vi.hoisted(() => ({
+  notifications: vi.fn(),
+  count: vi.fn(),
+  read: vi.fn(),
+  readAll: vi.fn(),
+  signOut: vi.fn(),
+  error: vi.fn(),
+}));
+vi.mock("@/app/actions/notifications", () => ({
+  getNotifications: mocks.notifications,
+  getNotificationInbox: async () => {
+    const [notes, count] = await Promise.all([
+      mocks.notifications(),
+      mocks.count(),
+    ]);
+    return {
+      success: notes.success && count.success,
+      data: notes.data || [],
+      count: count.count || 0,
+    };
+  },
+  getUnreadCount: mocks.count,
+  markAsRead: mocks.read,
+  markAllAsRead: mocks.readAll,
+}));
+vi.mock("@/app/actions/auth", () => ({ signOut: mocks.signOut }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard" }));
+vi.mock("sonner", () => ({ toast: { error: mocks.error } }));
+describe("header menu controls", () => {
+  const note = {
+    id: "note",
+    userId: "owner",
+    message: "Trip invitation",
+    type: "TRIP_INVITE",
+    link: "/dashboard/trips",
+    isRead: false,
+    createdAt: new Date(),
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.notifications.mockResolvedValue({ success: true, data: [note] });
+    mocks.count.mockResolvedValue({ success: true, count: 1 });
+    mocks.read.mockResolvedValue({ success: true });
+    mocks.readAll.mockImplementation(async () => {
+      mocks.notifications.mockResolvedValue({
+        success: true,
+        data: [{ ...note, isRead: true }],
+      });
+      mocks.count.mockResolvedValue({ success: true, count: 0 });
+      return { success: true };
+    });
+    mocks.signOut.mockResolvedValue({
+      success: false,
+      error: "Could not sign out",
+    });
+  });
+  it("opens notifications and marks all read after backend success", async () => {
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Notifications" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Mark all/i }),
+    );
+    await waitFor(() => expect(mocks.readAll).toHaveBeenCalledWith("owner"));
+    expect(
+      screen.queryByRole("button", { name: /Mark all/i }),
+    ).not.toBeInTheDocument();
+  });
+  it("keeps notifications unread on a failed mark-all request", async () => {
+    mocks.readAll.mockResolvedValue({ success: false, error: "Unavailable" });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Notifications" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Mark all/i }),
+    );
+    await waitFor(() =>
+      expect(mocks.error).toHaveBeenCalledWith("Unavailable"),
+    );
+    expect(screen.getByRole("button", { name: /Mark all/i })).toBeEnabled();
+  });
+  it("marks an individual notification read and exposes its destination", async () => {
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Notifications" }),
+    );
+    const link = await screen.findByRole("link", { name: /View/ });
+    expect(link).toHaveAttribute("href", "/dashboard/trips");
+    await userEvent.click(screen.getByText("Trip invitation"));
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledWith("note"));
+  });
+  it("shows notification load failures instead of treating them as an empty inbox", async () => {
+    mocks.notifications.mockResolvedValue({ success: false });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Notifications" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not load notifications",
+    );
+  });
+  it("opens profile links, closes with Escape, and reports sign-out failures", async () => {
+    render(
+      <ProfileDropdown
+        user={{ username: "explorer", fullName: null, avatarUrl: null }}
+      />,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open profile menu" }),
+    );
+    expect(screen.getByRole("link", { name: "Your Profile" })).toHaveAttribute(
+      "href",
+      "/dashboard/profile",
+    );
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/dashboard/settings",
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("button", { name: "Sign out" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open profile menu" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() =>
+      expect(mocks.error).toHaveBeenCalledWith("Could not sign out"),
+    );
+  });
+  it("supports keyboard notification navigation and Escape dismissal", async () => {
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Notifications" }),
+    );
+    const note = await screen.findByRole("link", { name: /Trip invitation/ });
+    note.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledWith("note"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Notifications" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("region", { name: "Notification inbox" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Notifications" })).toHaveFocus();
+  });
+  it("does not request notification bodies before the inbox is opened", async () => {
+    render(<NotificationDropdown userId="owner" />);
+    await waitFor(() => expect(mocks.count).toHaveBeenCalled());
+    expect(mocks.notifications).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Notifications" }),
+    );
+    await waitFor(() => expect(mocks.notifications).toHaveBeenCalled());
+  });
+  it("keeps unread status after an individual mark-read failure", async () => {
+    mocks.read.mockResolvedValue({ success: false, error: "Try later" });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Notifications" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("link", { name: /Trip invitation/ }),
+    );
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledWith("Try later"));
+    expect(
+      screen.getByRole("button", { name: "Notifications" }),
+    ).toHaveTextContent("1");
+  });
+});

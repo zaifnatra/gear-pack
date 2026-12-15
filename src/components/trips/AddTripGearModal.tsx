@@ -1,97 +1,120 @@
-'use client'
+"use client";
 
-import type { GearWithCategory } from '@/types/entities'
-import { useState, useEffect } from 'react'
-import { getGearItems } from '@/app/actions/gear'
-import { addMultipleGearToTrip } from '@/app/actions/tripGear'
-import { Modal } from '@/components/ui/Modal'
-import { useRouter } from 'next/navigation'
+import type { GearWithCategory } from "@/types/entities";
+import { useState, useEffect } from "react";
+import { getGearItems } from "@/app/actions/gear";
+import { addMultipleGearToTrip } from "@/app/actions/tripGear";
+import { Modal } from "@/components/ui/Modal";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
 
 interface AddTripGearModalProps {
-  isOpen: boolean
-  onClose: () => void
-  tripId: string
-  userId: string
+  isOpen: boolean;
+  onClose: () => void;
+  tripId: string;
+  userId: string;
+  isShared?: boolean;
+  existingGearIds?: string[];
 }
 
-export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGearModalProps) {
-  const router = useRouter()
-  const [gear, setGear] = useState<GearWithCategory[]>([])
-  const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [error, setError] = useState('')
-  const [adding, setAdding] = useState(false)
+export function AddTripGearModal({
+  isOpen,
+  onClose,
+  tripId,
+  userId,
+  isShared = true,
+  existingGearIds = [],
+}: AddTripGearModalProps) {
+  const router = useRouter();
+  const [gear, setGear] = useState<GearWithCategory[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [error, setError] = useState("");
+  const [adding, setAdding] = useState(false);
 
-  const [previousOpen, setPreviousOpen] = useState(isOpen)
+  const [previousOpen, setPreviousOpen] = useState(isOpen);
   if (isOpen !== previousOpen) {
-    setPreviousOpen(isOpen)
-    setSelectedIds(new Set())
-    setSearch('')
-    setLoading(true)
+    setPreviousOpen(isOpen);
+    setSelectedIds(new Set());
+    setSearch("");
+    setLoading(true);
   }
 
   useEffect(() => {
-    if (!isOpen) return
-    let active = true
+    if (!isOpen) return;
+    let active = true;
     getGearItems(userId)
       .then((res) => {
-        if (!active) return
+        if (!active) return;
         if (res.success && res.data) {
-          setGear(res.data)
-          setError('')
-        } else setError(res.error || 'Could not load your closet.')
-        setLoading(false)
+          setGear(res.data);
+          setError("");
+        } else setError(res.error || "Could not load your closet.");
+        setLoading(false);
       })
       .catch(() => {
         if (active) {
-          setError('Could not load your closet. Try again.')
-          setLoading(false)
+          setError("Could not load your closet. Try again.");
+          setLoading(false);
         }
-      })
+      });
     return () => {
-      active = false
-    }
-  }, [isOpen, userId])
+      active = false;
+    };
+  }, [isOpen, userId]);
 
   const filteredGear = gear.filter(
     (item) =>
-      item.name.toLowerCase().includes(search.toLowerCase()) ||
-      item.brand?.toLowerCase().includes(search.toLowerCase()),
-  )
+      !existingGearIds.includes(item.id) &&
+      (item.name.toLowerCase().includes(search.toLowerCase()) ||
+        item.brand?.toLowerCase().includes(search.toLowerCase())),
+  );
 
   const toggleSelection = (id: string) => {
-    const newSet = new Set(selectedIds)
+    const newSet = new Set(selectedIds);
     if (newSet.has(id)) {
-      newSet.delete(id)
+      newSet.delete(id);
     } else {
-      newSet.add(id)
+      newSet.add(id);
     }
-    setSelectedIds(newSet)
-  }
+    setSelectedIds(newSet);
+  };
 
   const handleAdd = async () => {
-    if (selectedIds.size === 0) return
+    if (selectedIds.size === 0) return;
 
-    setAdding(true)
+    setAdding(true);
     try {
-      const res = await addMultipleGearToTrip(tripId, Array.from(selectedIds), userId, true)
+      const res = await addMultipleGearToTrip(
+        tripId,
+        Array.from(selectedIds),
+        userId,
+        isShared,
+      );
       if (res.success) {
-        router.refresh()
-        onClose()
-        setSelectedIds(new Set())
-      } else setError(res.error || 'Failed to add gear')
+        router.refresh();
+        onClose();
+        setSelectedIds(new Set());
+      } else setError(res.error || "Failed to add gear");
     } catch {
-      setError('Could not add gear. Try again.')
+      setError("Could not add gear. Try again.");
     } finally {
-      setAdding(false)
+      setAdding(false);
     }
-  }
+  };
 
-  if (!isOpen) return null
+  if (!isOpen) return null;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Add group gear">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={isShared ? "Add shared gear" : "Add my gear"}
+    >
+      <p className="mb-4 text-sm text-neutral-500">
+        Choose from your closet. Items already on this trip are hidden.
+      </p>
       {error && (
         <p role="alert" className="mb-4 text-sm text-red-600">
           {error}
@@ -116,7 +139,21 @@ export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGea
           </div>
         ) : filteredGear.length === 0 ? (
           <div className="flex h-full items-center justify-center text-sm text-neutral-500">
-            No items found matching &quot;{search}&quot;
+            <div className="text-center">
+              {search
+                ? `No matching gear for “${search}”.`
+                : gear.length
+                  ? "All your gear is already on this trip."
+                  : "Your closet is empty."}
+              {gear.length === 0 && (
+                <Link
+                  href="/dashboard/gear"
+                  className="mt-3 block font-medium text-emerald-700 dark:text-emerald-400"
+                >
+                  Add gear to your closet →
+                </Link>
+              )}
+            </div>
           </div>
         ) : (
           filteredGear.map((item) => (
@@ -127,12 +164,12 @@ export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGea
               onClick={() => toggleSelection(item.id)}
               className={`flex w-full items-center gap-3 rounded-lg border p-2 text-left text-sm transition-all ${
                 selectedIds.has(item.id)
-                  ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20'
-                  : 'border-transparent hover:bg-white dark:hover:bg-neutral-800'
+                  ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20"
+                  : "border-transparent hover:bg-white dark:hover:bg-neutral-800"
               }`}
             >
               <div
-                className={`relative flex h-5 w-5 items-center justify-center rounded border ${selectedIds.has(item.id) ? 'bg-emerald-500 border-emerald-500' : 'border-neutral-300 dark:border-neutral-600'}`}
+                className={`relative flex h-5 w-5 items-center justify-center rounded border ${selectedIds.has(item.id) ? "bg-emerald-500 border-emerald-500" : "border-neutral-300 dark:border-neutral-600"}`}
               >
                 {selectedIds.has(item.id) && (
                   <svg
@@ -153,7 +190,11 @@ export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGea
               </div>
               <div className="h-10 w-10 flex-shrink-0 overflow-hidden rounded-md bg-neutral-200 object-cover dark:bg-neutral-700">
                 {item.imageUrl ? (
-                  <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
+                  <img
+                    src={item.imageUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
                 ) : null}
               </div>
               <div className="flex-1">
@@ -162,7 +203,9 @@ export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGea
                 </div>
                 <div className="flex items-center gap-2 text-xs text-neutral-500">
                   <span>{item.brand}</span>
-                  {item.weightGrams != null && <span>• {item.weightGrams}g</span>}
+                  {item.weightGrams != null && (
+                    <span>• {item.weightGrams}g</span>
+                  )}
                 </div>
               </div>
             </button>
@@ -183,10 +226,10 @@ export function AddTripGearModal({ isOpen, onClose, tripId, userId }: AddTripGea
           className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {adding
-            ? 'Adding...'
-            : `Add ${selectedIds.size} Item${selectedIds.size !== 1 ? 's' : ''}`}
+            ? "Adding..."
+            : `Add ${selectedIds.size} Item${selectedIds.size !== 1 ? "s" : ""}`}
         </button>
       </div>
     </Modal>
-  )
+  );
 }

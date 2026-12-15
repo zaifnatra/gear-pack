@@ -18,15 +18,15 @@ Open [localhost:3000](http://localhost:3000). The welcome screen renders immedia
 2. Set `DATABASE_URL` to the PostgreSQL connection for application queries. With Prisma’s pg adapter, use a direct or session-pooler connection. Set `DIRECT_URL` if schema commands use a different direct connection.
 3. Set `NEXT_PUBLIC_APP_ORIGIN` to the actual app URL. In Supabase Auth URL Configuration, set the site URL and allow `/auth/callback` on your local and deployed origins.
 4. To enable Google sign-in, configure the Google provider in Supabase Auth. Google credentials belong in Supabase’s provider configuration.
-5. Create a public Storage bucket named `gear` for uploaded gear and trip images. Allow authenticated uploads using Storage policies; public read access is used for displayed image URLs. The current uploader writes images at the bucket root. Review policies for your deployment’s ownership and deletion requirements.
+5. Apply `supabase/storage-policies.sql` before deploying the uploader. It provisions public `gear` and `avatars` image buckets with owner-folder write policies and restrictive guards. New uploads use verified user IDs and UUID filenames; migrate legacy root-level objects deliberately. Publish site photos with `scripts/upload-site-assets.mjs` and configure `NEXT_PUBLIC_ASSET_BASE_URL`; see [image setup](DEPLOYMENT.md#site-photos-and-image-urls).
 6. Apply the schema and seed the categories on your development database:
 
 ```bash
-npx prisma db push
+npx prisma migrate deploy
 npx prisma db seed
 ```
 
-The Prisma CLI also reads `.env.local`. There are no committed migration files yet: `db push` is for development setup. For production, establish a migration baseline before using `prisma migrate deploy`. If you use `migrate dev`, `SHADOW_DATABASE_URL` must point to a **separate disposable database**.
+The Prisma CLI also reads `.env.local`. A committed initial migration creates a new empty application database. For an existing database, compare the schema and establish its baseline before running deployment migrations; see [deployment instructions](DEPLOYMENT.md). If you use `migrate dev`, `SHADOW_DATABASE_URL` must point to a **separate disposable database**.
 
 `SUPABASE_SERVICE_ROLE_KEY` is only needed for server-side admin operations. Keep it server-only.
 
@@ -46,7 +46,7 @@ Server tests need a dedicated disposable PostgreSQL database. Copy `.env.test.ex
 
 ```bash
 cp .env.test.example .env.test
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/gearpack_test npx prisma db push
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/gearpack_test npx prisma migrate deploy
 npm run test:server
 ```
 

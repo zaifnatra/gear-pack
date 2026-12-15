@@ -2,22 +2,23 @@
 
 ![Mountain hiking landscape used on the GearPack welcome screen](public/signinpicture.jpeg)
 
-GearPack helps hikers organize equipment, build trip packing lists, and coordinate adventures with friends. It combines a gear closet, trip planning, messaging, and an optional outdoor assistant.
+GearPack helps small hiking crews decide who brings what and check off their packing. Start without an account; sign in for crew collaboration and buying or selling used gear with local pickup.
 
 ## Tech stack
 
-| Layer          | Technology                                  | How it is used                                                                                                            |
-| -------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Application    | Next.js 16 App Router, React 19, TypeScript | Server-rendered pages, interactive forms, server actions, and a versioned HTTP API in one app.                            |
-| UI             | Tailwind CSS 4, Lucide, Framer Motion       | Responsive layouts, icons, and sidebar transitions. Inter and Outfit fonts are self-hosted.                               |
-| Authentication | Supabase Auth and SSR                       | Email/password and Google sign-in; session cookies for the website and bearer tokens for native clients.                  |
-| Data           | PostgreSQL, Prisma 7, `pg` adapter          | Users, equipment, trips, packing lists, friendships, messages, and notifications.                                         |
-| Images         | Supabase Storage                            | Uploaded gear, trip, and profile images. Static background photography lives in `public/`.                                |
-| Validation     | Zod                                         | Validates form and API inputs before writing data.                                                                        |
-| Assistant      | Backboard                                   | PackBot threads, conversation history, and tool calls for outdoor planning. Access is gated by the user's `isPaid` field. |
-| Weather        | Open-Meteo                                  | Forecast data for trip coordinates and dates.                                                                             |
-| Testing        | Vitest, Testing Library, Happy DOM          | Database-backed service/API tests, interactive component tests, and unit tests.                                           |
-| Delivery       | GitHub Actions, Docker                      | Automated checks and a single application container.                                                                      |
+| Layer          | Technology                                  | How it is used                                                                                                                                                        |
+| -------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Application    | Next.js 16 App Router, React 19, TypeScript | Server-rendered pages, interactive forms, server actions, and a versioned HTTP API in one app.                                                                        |
+| UI             | Tailwind CSS 4, Lucide, Framer Motion       | Responsive layouts, icons, and sidebar transitions. Inter and Outfit fonts are self-hosted.                                                                           |
+| Browser plans  | React external store, localStorage, Zod     | Signup-free trip/packing state on the current device, with CSV export and validated JSON backups.                                                                     |
+| Authentication | Supabase Auth and SSR                       | Email/password and Google sign-in; session cookies for the website and bearer tokens for native clients.                                                              |
+| Data           | PostgreSQL, Prisma 7, `pg` adapter          | Users, equipment, trips, packing lists, friendships, messages, notifications, and marketplace reservations.                                                           |
+| Images         | Supabase Storage                            | Uploaded gear, trip, and profile images. Site photography can be published from `public/` to a versioned public bucket; the app resolves its URLs from configuration. |
+| Validation     | Zod                                         | Validates form and API inputs before writing data.                                                                                                                    |
+| Assistant      | Backboard                                   | PackBot threads, conversation history, and tool calls for outdoor planning. Access is gated by the user's `isPaid` field.                                             |
+| Weather        | Open-Meteo                                  | Forecast data for trip coordinates and dates.                                                                                                                         |
+| Testing        | Vitest, Testing Library, Happy DOM          | Database-backed service/API tests, interactive component tests, and unit tests.                                                                                       |
+| Delivery       | GitHub Actions, Docker                      | Automated checks and a single application container.                                                                                                                  |
 
 ## How it works
 
@@ -25,6 +26,8 @@ The website and native API share the same service layer. Pages load data on the 
 
 ```mermaid
 flowchart TD
+    Guest[Signup-free planner] --> Local[(Browser storage)]
+    Guest --> Backup[CSV and JSON downloads]
     Browser[Website · React UI] --> Pages[Next.js server pages]
     Browser --> Actions[Server actions]
     Native[Native clients] --> API["HTTP API · /api/v1"]
@@ -35,7 +38,9 @@ flowchart TD
     Token --> Services
     Services --> Prisma[Prisma · pg adapter]
     Prisma --> DB[(PostgreSQL)]
-    Browser --> Storage[Supabase Storage · images]
+    Browser --> Storage[Supabase Storage · user images]
+    Browser --> Photos[Versioned public site-photo URLs]
+    Photos --> AssetBucket[Supabase Storage · site-assets]
     Services --> Weather[Open-Meteo · weather]
     Services --> AI[Backboard · PackBot]
 ```
@@ -80,7 +85,29 @@ erDiagram
     USER ||--o{ MESSAGE : sends
     MESSAGE ||--o{ REACTION : receives
     USER ||--o{ NOTIFICATION : receives
+    USER ||--o{ MARKETPLACE_LISTING : sells
+    GEAR_ITEM ||--o| MARKETPLACE_LISTING : snapshots
+    MARKETPLACE_LISTING ||--o{ CONVERSATION : inquiries
 ```
+
+Site photos use `NEXT_PUBLIC_ASSET_BASE_URL` after a verified bucket upload; local images remain the development fallback. User uploads save only their Storage URL in PostgreSQL. See [image setup](docs/DEPLOYMENT.md#site-photos-and-image-urls).
+
+## Marketplace
+
+Visitors browse `/marketplace` without signup. Sellers publish a snapshot of an owned closet item; buyers reserve it for 24 hours and arrange pickup in a private conversation. The seller marks it sold after pickup. There is no platform fee or online payment processing.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Available: Publish closet item
+    Available --> Reserved: Buyer reserves
+    Reserved --> Available: Cancel or expire after 24 hours
+    Reserved --> Sold: Seller confirms pickup
+    Available --> Withdrawn: Seller withdraws
+    Reserved --> Withdrawn: Seller withdraws
+    Withdrawn --> Available: Republish
+```
+
+Transactions serialize changes per item, and database constraints protect price, ownership references, and reservation state. Public responses exclude private closet notes and buyer identity. Selling and packing use shared locks to avoid conflicting assignments. See [database security](docs/DATABASE_SECURITY.md) for RLS, Storage setup, connection limits, and deployment checks.
 
 ## Run locally
 
@@ -93,7 +120,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The welcome screen and [read-only Basecamp preview](http://localhost:3000/preview) work without credentials. Sign-in and saved data require Supabase and PostgreSQL configuration; see [setup instructions](docs/SETUP.md).
+Open [localhost:3000](http://localhost:3000). The welcome screen, [browser-saved packing planner](http://localhost:3000/try), and [read-only Basecamp preview](http://localhost:3000/preview) work without credentials. Guest plans stay on the device; online collaboration and cloud data require Supabase and PostgreSQL configuration; see [setup instructions](docs/SETUP.md).
 
 ```bash
 npm run check        # Types, lint, component tests, and unit tests
@@ -116,4 +143,6 @@ Server tests create and delete fixtures, so they refuse connections to non-local
 | `prisma/schema.prisma` | PostgreSQL data model                                      |
 | `public`               | Logos, background photos, and category images              |
 
-PackBot has no billing integration yet. Development uses `prisma db push`; production needs an established migration baseline. Detailed configuration lives in [setup instructions](docs/SETUP.md), with implementation notes in [CLAUDE.md](CLAUDE.md).
+Messaging uses idempotent retry identifiers and sequence-based read markers. Notifications are created transactionally with their source request or invite. See the [systems audit](docs/SYSTEMS_AUDIT.md) for measured query improvements and verification limits.
+
+Trip pages include shared/personal packing lists and a crew check for assignments, packing confirmations, and owner handoffs to verify. PackBot has no billing integration yet. New databases use committed migrations; existing databases need a reviewed baseline. See [setup instructions](docs/SETUP.md), [deployment instructions](docs/DEPLOYMENT.md), and [product research](docs/PRODUCT_RESEARCH.md).

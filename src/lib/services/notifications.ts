@@ -1,17 +1,17 @@
-import { prisma } from '@/lib/prisma'
-import { NotificationType } from '@prisma/client'
+import { prisma } from "@/lib/prisma";
+import { NotificationType } from "@prisma/client";
 
 export async function getNotifications(userId: string) {
   try {
     const notifications = await prisma.notification.findMany({
       where: { userId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ isRead: "asc" }, { createdAt: "desc" }, { id: "desc" }],
       take: 20,
-    })
-    return { success: true, data: notifications }
+    });
+    return { success: true, data: notifications };
   } catch (error) {
-    console.error('Failed to get notifications:', error)
-    return { success: false, error: 'Failed to fetch notifications' }
+    console.error("Failed to get notifications:", error);
+    return { success: false, error: "Failed to fetch notifications" };
   }
 }
 
@@ -22,28 +22,28 @@ export async function getUnreadCount(userId: string) {
         userId,
         isRead: false,
       },
-    })
-    return { success: true, count }
+    });
+    return { success: true, count };
   } catch {
-    return { success: false, count: 0 }
+    return { success: false, count: 0 };
   }
 }
 
-export async function markAsRead(notificationId: string, userId?: string) {
+export async function markAsRead(notificationId: string, userId: string) {
   try {
     // When a userId is provided (API path), only the owner may mark it read
     const result = await prisma.notification.updateMany({
-      where: { id: notificationId, ...(userId ? { userId } : {}) },
+      where: { id: notificationId, userId },
       data: { isRead: true },
-    })
+    });
 
     if (result.count === 0) {
-      return { success: false, error: 'Notification not found' }
+      return { success: false, error: "Notification not found" };
     }
 
-    return { success: true }
+    return { success: true };
   } catch {
-    return { success: false, error: 'Failed to mark as read' }
+    return { success: false, error: "Failed to mark as read" };
   }
 }
 
@@ -52,10 +52,10 @@ export async function markAllAsRead(userId: string) {
     await prisma.notification.updateMany({
       where: { userId, isRead: false },
       data: { isRead: true },
-    })
-    return { success: true }
+    });
+    return { success: true };
   } catch {
-    return { success: false, error: 'Failed to mark all as read' }
+    return { success: false, error: "Failed to mark all as read" };
   }
 }
 
@@ -64,6 +64,7 @@ export async function createNotification(
   type: NotificationType,
   message: string,
   link?: string,
+  sourceId?: string,
 ) {
   try {
     await prisma.notification.create({
@@ -72,11 +73,12 @@ export async function createNotification(
         type,
         message,
         link,
+        sourceId,
       },
-    })
-    return { success: true }
+    });
+    return { success: true };
   } catch (error) {
-    console.error('Failed to create notification:', error)
-    return { success: false }
+    console.error("Failed to create notification:", error);
+    return { success: false };
   }
 }

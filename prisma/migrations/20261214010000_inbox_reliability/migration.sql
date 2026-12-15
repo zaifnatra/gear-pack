@@ -1,0 +1,11 @@
+ALTER TABLE "Conversation" ADD COLUMN "dmKey" TEXT;
+CREATE UNIQUE INDEX "Conversation_dmKey_key" ON "Conversation"("dmKey");
+ALTER TABLE "Message" ADD COLUMN "clientMessageId" TEXT;
+CREATE UNIQUE INDEX "Message_senderId_clientMessageId_key" ON "Message"("senderId", "clientMessageId");
+DROP INDEX "Message_conversationId_idx";
+CREATE INDEX "Message_conversationId_createdAt_id_idx" ON "Message"("conversationId", "createdAt", "id");
+ALTER TABLE "Notification" ADD COLUMN "sourceId" TEXT;
+CREATE INDEX "Notification_userId_isRead_createdAt_idx" ON "Notification"("userId", "isRead", "createdAt");
+CREATE INDEX "Notification_userId_type_sourceId_idx" ON "Notification"("userId", "type", "sourceId");
+ALTER TABLE "Conversation" DROP CONSTRAINT "Conversation_tripId_fkey";
+ALTER TABLE "Conversation" ADD CONSTRAINT "Conversation_tripId_fkey" FOREIGN KEY ("tripId") REFERENCES "Trip"("id") ON DELETE CASCADE ON UPDATE CASCADE;

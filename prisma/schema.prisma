@@ -64,9 +64,13 @@ model User {
 
   // Moderation
   reports          Report[]
+  marketplaceSales MarketplaceListing[] @relation("MarketplaceSeller")
+  marketplaceReservations MarketplaceListing[] @relation("MarketplaceBuyer")
+  marketplaceChats Conversation[] @relation("MarketplaceChatBuyer")
 }
 
 model Conversation {
+  dmKey         String?  @unique
   id            String   @id @default(uuid())
   name          String?  // Null for DMs, required for Groups usually
   isGroup       Boolean  @default(false)
@@ -77,14 +81,21 @@ model Conversation {
   messages      Message[]
   participants  ConversationParticipant[]
   
+  marketplaceListingId String?
+  marketplaceBuyerId String?
+  marketplaceListing MarketplaceListing? @relation(fields: [marketplaceListingId], references: [id], onDelete: Cascade)
+  marketplaceBuyer User? @relation("MarketplaceChatBuyer", fields: [marketplaceBuyerId], references: [id], onDelete: Cascade)
+  @@unique([marketplaceListingId, marketplaceBuyerId])
+
   tripId        String?  @unique
-  trip          Trip?    @relation(fields: [tripId], references: [id])
+  trip          Trip?    @relation(fields: [tripId], references: [id], onDelete: Cascade)
 }
 
 model ConversationParticipant {
   id             String   @id @default(uuid())
   joinedAt       DateTime @default(now())
   lastReadAt     DateTime @default(now())
+  lastReadSequence Int @default(0)
   isArchived     Boolean  @default(false)
   
   userId         String
@@ -99,6 +110,8 @@ model ConversationParticipant {
 }
 
 model Message {
+  sequence       Int @default(autoincrement()) @unique
+  clientMessageId String?
   id             String   @id @default(uuid())
   content        String
   isRead         Boolean  @default(false) // Deprecated in favor of participant read status, but kept for simple status
@@ -122,7 +135,9 @@ model Message {
   reactions      Reaction[]
 
   @@index([senderId])
-  @@index([conversationId])
+  @@index([conversationId, createdAt, id])
+  @@index([conversationId, sequence])
+  @@unique([senderId, clientMessageId])
 }
 
 model Reaction {
@@ -216,6 +231,7 @@ model GearItem {
   categoryId  String
   category    Category  @relation(fields: [categoryId], references: [id])
   
+  marketplaceListing MarketplaceListing?
   tripAppearances TripGear[]
   
   createdAt   DateTime @default(now())
@@ -335,6 +351,7 @@ model TripGear {
   gearId    String
   gear      GearItem @relation(fields: [gearId], references: [id], onDelete: Cascade)
 
+  @@unique([tripId, gearId])
   @@index([tripId])
   @@index([carriedById])
 }
@@ -354,6 +371,7 @@ model Notification {
   type      NotificationType
   message   String
   isRead    Boolean          @default(false)
+  sourceId  String?          // Request or trip that caused this notification
   link      String?          // URL to redirect to (e.g. /dashboard/social)
   
   userId    String
@@ -362,6 +380,8 @@ model Notification {
   createdAt DateTime         @default(now())
 
   @@index([userId])
+  @@index([userId, isRead, createdAt])
+  @@index([userId, type, sourceId])
 }
 
 // ==========================================
@@ -407,4 +427,41 @@ model Report {
   createdAt  DateTime         @default(now())
 
   @@index([status, createdAt])
+}
+
+
+enum MarketplaceStatus {
+  ACTIVE
+  RESERVED
+  SOLD
+  WITHDRAWN
+}
+
+model MarketplaceListing {
+  id String @id @default(uuid())
+  gearId String? @unique
+  gear GearItem? @relation(fields: [gearId], references: [id], onDelete: SetNull)
+  sellerId String
+  seller User @relation("MarketplaceSeller", fields: [sellerId], references: [id], onDelete: Cascade)
+  reservedById String?
+  reservedBy User? @relation("MarketplaceBuyer", fields: [reservedById], references: [id], onDelete: Restrict)
+  reservedUntil DateTime?
+  status MarketplaceStatus @default(ACTIVE)
+  title String
+  description String
+  priceCents Int
+  currency String @default("CAD")
+  pickupArea String
+  condition Condition
+  imageUrl String?
+  brand String?
+  weightGrams Int?
+  categoryName String
+  conversations Conversation[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, createdAt, id])
+  @@index([sellerId, createdAt])
+  @@index([reservedById, status])
+  @@index([status, currency, priceCents])
 }

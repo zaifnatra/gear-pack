@@ -1,31 +1,35 @@
-import Image from 'next/image'
-import Link from 'next/link'
-import { DashboardView } from '@/components/dashboard/DashboardView'
-import { Sidebar } from '@/components/layout/Sidebar'
+import Image from "next/image";
+import Link from "next/link";
+import { DashboardView } from "@/components/dashboard/DashboardView";
+import { Sidebar } from "@/components/layout/Sidebar";
+import { CrewCheck } from "@/components/trips/CrewCheck";
 
-export const metadata = { title: 'Basecamp preview', robots: { index: false, follow: false } }
+export const metadata = {
+  title: "Basecamp preview",
+  robots: { index: false, follow: false },
+};
 
 export default function PreviewPage() {
-  const departure = new Date()
-  departure.setUTCDate(departure.getUTCDate() + 14)
-  const later = new Date(departure)
-  later.setUTCDate(later.getUTCDate() + 21)
+  const departure = new Date();
+  departure.setUTCDate(departure.getUTCDate() + 14);
+  const later = new Date(departure);
+  later.setUTCDate(later.getUTCDate() + 21);
   const trips = [
     {
-      id: 'sample-1',
-      name: 'A weekend in Algonquin',
-      location: 'Algonquin Provincial Park, Ontario',
+      id: "sample-1",
+      name: "A weekend in Algonquin",
+      location: "Algonquin Provincial Park, Ontario",
       startDate: departure,
       _count: { gearList: 12, participants: 3 },
     },
     {
-      id: 'sample-2',
-      name: 'Bruce Trail escape',
-      location: 'Niagara Escarpment, Ontario',
+      id: "sample-2",
+      name: "Bruce Trail escape",
+      location: "Niagara Escarpment, Ontario",
       startDate: later,
       _count: { gearList: 8, participants: 2 },
     },
-  ]
+  ];
   return (
     <div className="relative flex min-h-dvh bg-neutral-50/50 font-sans dark:bg-neutral-950 md:h-dvh md:overflow-hidden">
       <div
@@ -40,8 +44,17 @@ export default function PreviewPage() {
       </div>
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-neutral-200/50 bg-white/60 px-5 py-3 backdrop-blur-xl dark:border-neutral-800 dark:bg-neutral-900/60">
-          <Link href="/" className="flex items-center gap-2 font-heading text-xl font-bold">
-            <Image src="/logo-light.svg" alt="" width={28} height={28} className="dark:hidden" />
+          <Link
+            href="/"
+            className="flex items-center gap-2 font-heading text-xl font-bold"
+          >
+            <Image
+              src="/logo-light.svg"
+              alt=""
+              width={28}
+              height={28}
+              className="dark:hidden"
+            />
             <Image
               src="/logo-dark.svg"
               alt=""
@@ -65,11 +78,12 @@ export default function PreviewPage() {
         </header>
         <nav
           aria-label="Preview navigation"
-          className="flex gap-6 border-b border-neutral-200 bg-white px-5 py-3 text-sm dark:border-neutral-800 dark:bg-neutral-900 md:hidden"
+          className="flex flex-wrap gap-4 border-b border-neutral-200 bg-white px-5 py-3 text-sm dark:border-neutral-800 dark:bg-neutral-900 md:hidden"
         >
-          <Link href="/preview">Basecamp</Link>
+          <a href="#basecamp">Basecamp</a>
           <a href="#upcoming-trips">Trips</a>
           <a href="#gear-preview">Gear closet</a>
+          <a href="#crew-check">Crew check</a>
         </nav>
         <main className="flex-1 overflow-y-auto p-4 md:p-6">
           <div className="mx-auto max-w-7xl space-y-8">
@@ -77,42 +91,97 @@ export default function PreviewPage() {
               preview
               name="explorer"
               gearCount={12}
-              totalWeight={6840}
-              upcomingCount={2}
               upcomingTrips={trips}
               inviteCount={0}
-              friendsResult={{
-                success: true,
-                data: [
-                  {
-                    id: 'sample-friend',
-                    name: 'Killarney ridge hike',
-                    location: 'Killarney Provincial Park',
-                    startDate: later,
-                    organizer: { fullName: 'Alex', username: 'alex' },
-                  },
-                ],
-              }}
             />
+            <div id="crew-check" className="scroll-mt-6">
+              <p className="mb-3 text-xs font-medium text-neutral-500">
+                Algonquin crew · sample packing plan
+              </p>
+              <CrewCheck
+                members={[
+                  { id: "alex", name: "Alex" },
+                  { id: "sam", name: "Sam" },
+                  { id: "you", name: "You" },
+                ]}
+                gear={[
+                  {
+                    id: "tent",
+                    name: "Group tent",
+                    weightGrams: 1800,
+                    quantity: 1,
+                    carriedById: "alex",
+                    isShared: true,
+                    isPacked: true,
+                  },
+                  {
+                    id: "stove",
+                    name: "Stove",
+                    weightGrams: 350,
+                    quantity: 1,
+                    carriedById: "sam",
+                    isShared: true,
+                    isPacked: false,
+                  },
+                  {
+                    id: "filter",
+                    name: "Water filter",
+                    ownerId: "former-member",
+                    weightGrams: null,
+                    quantity: 1,
+                    carriedById: null,
+                    isShared: true,
+                    isPacked: false,
+                  },
+                  {
+                    id: "sleep",
+                    name: "Sleeping bag",
+                    weightGrams: 850,
+                    quantity: 1,
+                    carriedById: "you",
+                    isShared: false,
+                    isPacked: true,
+                  },
+                ]}
+              />
+            </div>
             <section id="gear-preview" className="scroll-mt-6">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-heading text-xl font-semibold">
                   A look inside your gear closet
                 </h2>
-                <span className="text-xs text-neutral-500">Sample inventory · read-only</span>
+                <span className="text-xs text-neutral-500">
+                  Sample inventory · read-only
+                </span>
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
                 {[
-                  { name: 'Trail backpack', category: 'Packs', weight: '1.2 kg' },
-                  { name: 'Two-person tent', category: 'Shelter', weight: '1.8 kg' },
-                  { name: 'Down sleeping bag', category: 'Sleep system', weight: '850 g' },
+                  {
+                    name: "Trail backpack",
+                    category: "Packs",
+                    weight: "1.2 kg",
+                  },
+                  {
+                    name: "Two-person tent",
+                    category: "Shelter",
+                    weight: "1.8 kg",
+                  },
+                  {
+                    name: "Down sleeping bag",
+                    category: "Sleep system",
+                    weight: "850 g",
+                  },
                 ].map((item) => (
                   <div key={item.name} className="surface p-5">
                     <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
                       {item.category}
                     </p>
-                    <h3 className="mt-2 font-heading text-lg font-semibold">{item.name}</h3>
-                    <p className="mt-3 text-sm text-neutral-500">{item.weight}</p>
+                    <h3 className="mt-2 font-heading text-lg font-semibold">
+                      {item.name}
+                    </h3>
+                    <p className="mt-3 text-sm text-neutral-500">
+                      {item.weight}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -121,5 +190,5 @@ export default function PreviewPage() {
         </main>
       </div>
     </div>
-  )
+  );
 }

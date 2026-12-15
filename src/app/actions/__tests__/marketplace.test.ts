@@ -1,0 +1,385 @@
+import { beforeEach, afterAll, describe, it, expect, vi } from "vitest";
+import { prisma } from "@/lib/prisma";
+import { cleanDatabase, createTestUser, createTestCategory } from "@/test/db";
+import * as service from "@/lib/services/marketplace";
+vi.mock("@/lib/action-auth", () => ({
+  getActionUserId: vi.fn().mockResolvedValue(null),
+  unauthorizedAction: { success: false, error: "Sign in to continue." },
+}));
+import * as actions from "@/app/actions/marketplace";
+import { getActionUserId } from "@/lib/action-auth";
+import {
+  addGearToTrip,
+  addMultipleGearToTrip,
+  addGearPlanToTrip,
+} from "@/lib/services/tripGear";
+import { deleteGearItem } from "@/lib/services/gear";
+import { isConversationParticipant } from "@/lib/services/messages";
+
+describe("marketplace security and lifecycle", () => {
+  let seller: Awaited<ReturnType<typeof createTestUser>>,
+    buyer: typeof seller,
+    stranger: typeof seller;
+  let gear: Awaited<ReturnType<typeof prisma.gearItem.create>>;
+  const input = () => ({
+    gearId: gear.id,
+    description: "Good tent, local pickup.",
+    priceCents: 12500,
+    currency: "CAD" as const,
+    pickupArea: "Toronto",
+  });
+  async function listing() {
+    const r = await service.createListing(seller.id, input());
+    expect(r.success).toBe(true);
+    return r.data!;
+  }
+  beforeEach(async () => {
+    await cleanDatabase();
+    vi.mocked(getActionUserId).mockResolvedValue(null);
+    seller = await createTestUser({ preferences: { secret: "private" } });
+    buyer = await createTestUser();
+    stranger = await createTestUser();
+    const category = await createTestCategory();
+    gear = await prisma.gearItem.create({
+      data: {
+        userId: seller.id,
+        categoryId: category.id,
+        name: "Trail Tent",
+        notes: "private closet note",
+        weightGrams: 1200,
+      },
+    });
+  });
+  afterAll(cleanDatabase);
+  it("publishes public snapshots without private gear or user data", async () => {
+    const row = await listing();
+    const result = await service.getListing(row.id);
+    expect(result.data?.title).toBe("Trail Tent");
+    expect(JSON.stringify(result)).not.toMatch(
+      /private|email|reservedById|gearId|preferences/,
+    );
+    expect((await service.browseListings()).data).toHaveLength(1);
+  });
+  it("validates prices, text, currencies and ownership", async () => {
+    expect((await service.createListing(stranger.id, input())).success).toBe(
+      false,
+    );
+    for (const patch of [
+      { priceCents: -1 },
+      { priceCents: 1.5 },
+      { priceCents: 10000001 },
+      { description: " " },
+      { currency: "GBP" },
+    ]) {
+      expect(
+        (
+          await service.createListing(seller.id, {
+            ...input(),
+            ...patch,
+          } as service.CreateListingInput)
+        ).success,
+      ).toBe(false);
+    }
+    expect(
+      (await service.browseListings({ minPriceCents: 10, maxPriceCents: 1 }))
+        .success,
+    ).toBe(false);
+    expect((await service.browseListings({ cursor: "bad" })).success).toBe(
+      false,
+    );
+  });
+  it("never accepts a forged caller at server action boundaries", async () => {
+    expect((await actions.createListing(input())).success).toBe(false);
+    expect((await actions.reserveListing(gear.id)).success).toBe(false);
+    vi.mocked(getActionUserId).mockResolvedValue(stranger.id);
+    expect((await actions.createListing(input())).success).toBe(false);
+  });
+  it("allows one reservation under concurrent buyers, idempotently retries own hold", async () => {
+    const row = await listing();
+    const results = await Promise.all([
+      service.reserveListing(buyer.id, row.id),
+      service.reserveListing(stranger.id, row.id),
+    ]);
+    expect(results.filter((r) => r.success)).toHaveLength(1);
+    const stored = await prisma.marketplaceListing.findUniqueOrThrow({
+      where: { id: row.id },
+    });
+    const repeat = await service.reserveListing(stored.reservedById!, row.id);
+    expect(repeat.success).toBe(true);
+    expect(repeat.data?.listing.reservedUntil).toEqual(stored.reservedUntil);
+    expect(await prisma.notification.count()).toBe(1);
+    expect(await prisma.conversation.count()).toBe(1);
+  });
+  it("deduplicates simultaneous publishing of a closet item", async () => {
+    const results = await Promise.all([
+      service.createListing(seller.id, input()),
+      service.createListing(seller.id, input()),
+    ]);
+    expect(results.filter((r) => r.success)).toHaveLength(1);
+    expect(await prisma.marketplaceListing.count()).toBe(1);
+  });
+  it("blocks self-reservation and either-direction blocked contacts", async () => {
+    const row = await listing();
+    expect((await service.reserveListing(seller.id, row.id)).success).toBe(
+      false,
+    );
+    await prisma.friendship.create({
+      data: { userId: seller.id, friendId: buyer.id, status: "BLOCKED" },
+    });
+    expect((await service.reserveListing(buyer.id, row.id)).success).toBe(
+      false,
+    );
+    expect(
+      (await service.openListingConversation(buyer.id, row.id)).success,
+    ).toBe(false);
+  });
+  it("creates a scoped chat only for its seller and buyer without requiring friendship", async () => {
+    const row = await listing();
+    const r = await service.reserveListing(buyer.id, row.id);
+    expect(r.success).toBe(true);
+    expect(
+      await isConversationParticipant(r.data!.conversationId, buyer.id),
+    ).toBe(true);
+    expect(
+      await isConversationParticipant(r.data!.conversationId, seller.id),
+    ).toBe(true);
+    expect(
+      await isConversationParticipant(r.data!.conversationId, stranger.id),
+    ).toBe(false);
+    expect(
+      (await service.getMyReservation(stranger.id, row.id)).data,
+    ).toBeNull();
+    expect((await service.getMyReservations(buyer.id)).data).toHaveLength(1);
+    expect((await service.getMyListings(stranger.id)).data).toHaveLength(0);
+  });
+  it("only the reserved buyer may cancel and only seller may finish or withdraw", async () => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    expect((await service.cancelReservation(stranger.id, row.id)).success).toBe(
+      false,
+    );
+    expect((await service.markSold(buyer.id, row.id)).success).toBe(false);
+    expect((await service.withdrawListing(buyer.id, row.id)).success).toBe(
+      false,
+    );
+    expect((await service.cancelReservation(buyer.id, row.id)).success).toBe(
+      true,
+    );
+    expect((await service.markSold(seller.id, row.id)).success).toBe(false);
+    expect((await service.withdrawListing(seller.id, row.id)).success).toBe(
+      true,
+    );
+    expect((await service.getListing(row.id)).data).toBeNull();
+    expect((await service.createListing(seller.id, input())).success).toBe(
+      true,
+    );
+  });
+  it("completes a sale without removing or transferring closet gear", async () => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    expect((await service.markSold(seller.id, row.id)).data?.status).toBe(
+      "SOLD",
+    );
+    expect(
+      await prisma.gearItem.findUnique({ where: { id: gear.id } }),
+    ).toMatchObject({ userId: seller.id, notes: "private closet note" });
+    expect((await service.createListing(seller.id, input())).success).toBe(
+      false,
+    );
+    expect((await service.reserveListing(stranger.id, row.id)).success).toBe(
+      false,
+    );
+    expect((await service.browseListings()).data).toHaveLength(0);
+  });
+  it("projects expired holds as available and permits the next buyer", async () => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    await prisma.marketplaceListing.update({
+      where: { id: row.id },
+      data: {
+        createdAt: new Date(Date.now() - 48 * 3600000),
+        reservedUntil: new Date(Date.now() - 3600000),
+      },
+    });
+    expect((await service.getListing(row.id)).data?.status).toBe("ACTIVE");
+    expect((await service.getMyReservations(buyer.id)).data).toHaveLength(0);
+    expect((await service.reserveListing(stranger.id, row.id)).success).toBe(
+      true,
+    );
+  });
+  it("rejects deletion while live, retains withdrawn history when gear is deleted", async () => {
+    const row = await listing();
+    await expect(
+      prisma.gearItem.delete({ where: { id: gear.id } }),
+    ).rejects.toThrow();
+    await service.withdrawListing(seller.id, row.id);
+    await prisma.gearItem.delete({ where: { id: gear.id } });
+    expect(
+      await prisma.marketplaceListing.findUnique({ where: { id: row.id } }),
+    ).toMatchObject({ gearId: null, title: "Trail Tent" });
+  });
+  it("prevents selling gear committed to an upcoming accepted trip", async () => {
+    const trip = await prisma.trip.create({
+      data: {
+        name: "Upcoming",
+        organizerId: seller.id,
+        startDate: new Date(Date.now() + 86400000),
+      },
+    });
+    await prisma.tripGear.create({
+      data: { tripId: trip.id, gearId: gear.id },
+    });
+    expect((await service.createListing(seller.id, input())).success).toBe(
+      false,
+    );
+    await prisma.tripGear.deleteMany();
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    await prisma.tripGear.create({
+      data: { tripId: trip.id, gearId: gear.id },
+    });
+    expect((await service.markSold(seller.id, row.id)).success).toBe(false);
+  });
+  async function upcomingTrip() {
+    return prisma.trip.create({
+      data: {
+        name: "Crew hike",
+        organizerId: seller.id,
+        startDate: new Date(Date.now() + 86400000),
+        participants: { create: { userId: seller.id, status: "ACCEPTED" } },
+      },
+    });
+  }
+  it("blocks every packing path for active and sold gear, permits withdrawn gear", async () => {
+    const trip = await upcomingTrip();
+    const row = await listing();
+    for (const attempt of [
+      () => addGearToTrip(trip.id, gear.id, seller.id),
+      () => addMultipleGearToTrip(trip.id, [gear.id], seller.id),
+      () =>
+        addGearPlanToTrip(seller.id, {
+          tripId: trip.id,
+          gearItems: [{ gearId: gear.id }],
+        }),
+    ]) {
+      expect((await attempt()).success).toBe(false);
+    }
+    await service.reserveListing(buyer.id, row.id);
+    await service.markSold(seller.id, row.id);
+    expect((await addGearToTrip(trip.id, gear.id, seller.id)).success).toBe(
+      false,
+    );
+    const nextGear = await prisma.gearItem.create({
+      data: {
+        userId: seller.id,
+        categoryId: gear.categoryId,
+        name: "Other tent",
+      },
+    });
+    const next = await service.createListing(seller.id, {
+      ...input(),
+      gearId: nextGear.id,
+    });
+    await service.withdrawListing(seller.id, next.data!.id);
+    expect((await addGearToTrip(trip.id, nextGear.id, seller.id)).success).toBe(
+      true,
+    );
+  });
+  it("serializes listing publication against assigning the same gear to a trip", async () => {
+    const trip = await upcomingTrip();
+    const results = await Promise.all([
+      service.createListing(seller.id, input()),
+      addGearToTrip(trip.id, gear.id, seller.id),
+    ]);
+    expect(results.filter((r) => r.success)).toHaveLength(1);
+    const active = await prisma.marketplaceListing.count({
+      where: { gearId: gear.id, status: "ACTIVE" },
+    });
+    const packed = await prisma.tripGear.count({ where: { gearId: gear.id } });
+    expect(active + packed).toBe(1);
+  });
+  it("returns a friendly deletion error for live listings and permits withdrawn deletion", async () => {
+    const row = await listing();
+    const rejected = await deleteGearItem(gear.id, seller.id);
+    expect(rejected.success).toBe(false);
+    expect(rejected.error).toMatch(/withdraw/i);
+    await service.withdrawListing(seller.id, row.id);
+    expect((await deleteGearItem(gear.id, seller.id)).success).toBe(true);
+  });
+  it("filters currency and keyset pagination without duplicates", async () => {
+    await listing();
+    for (let n = 0; n < 2; n++) {
+      const next = await prisma.gearItem.create({
+        data: {
+          userId: seller.id,
+          categoryId: gear.categoryId,
+          name: `Tent ${n}`,
+        },
+      });
+      await service.createListing(seller.id, {
+        ...input(),
+        gearId: next.id,
+        currency: n === 0 ? "USD" : "CAD",
+      });
+    }
+    const first = await service.browseListings({ currency: "CAD", limit: 1 });
+    expect(first.nextCursor).toBeTruthy();
+    const second = await service.browseListings({
+      currency: "CAD",
+      limit: 1,
+      cursor: first.nextCursor!,
+    });
+    expect(second.data?.[0].id).not.toBe(first.data?.[0].id);
+    expect(second.nextCursor).toBeNull();
+  });
+});
+
+vi.mock("@/lib/supabase/api", () => ({
+  getApiUser: vi.fn().mockResolvedValue(null),
+}));
+import * as listingRoute from "@/app/api/v1/marketplace/route";
+import * as mineRoute from "@/app/api/v1/marketplace/mine/route";
+import * as reservationsRoute from "@/app/api/v1/marketplace/reservations/route";
+import * as reserveRoute from "@/app/api/v1/marketplace/[id]/reserve/route";
+import * as cancelRoute from "@/app/api/v1/marketplace/[id]/cancel/route";
+import * as withdrawRoute from "@/app/api/v1/marketplace/[id]/withdraw/route";
+import * as soldRoute from "@/app/api/v1/marketplace/[id]/sold/route";
+import * as conversationRoute from "@/app/api/v1/marketplace/[id]/conversation/route";
+
+describe("marketplace API authorization", () => {
+  it.each([
+    listingRoute.POST,
+    mineRoute.GET,
+    reservationsRoute.GET,
+    reserveRoute.POST,
+    cancelRoute.POST,
+    withdrawRoute.POST,
+    soldRoute.POST,
+    conversationRoute.POST,
+  ])(
+    "requires a session before accessing private data or mutating",
+    async (handler) => {
+      const response = await handler(
+        new Request("http://localhost/api/v1/marketplace"),
+        { params: Promise.resolve({ id: "missing" }) },
+      );
+      expect(response.status).toBe(401);
+    },
+  );
+  it("allows unauthenticated public browsing and rejects malformed queries", async () => {
+    expect(
+      (
+        await listingRoute.GET(
+          new Request("http://localhost/api/v1/marketplace"),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await listingRoute.GET(
+          new Request("http://localhost/api/v1/marketplace?limit=NaN"),
+        )
+      ).status,
+    ).toBe(400);
+  });
+});
