@@ -70,6 +70,8 @@ export async function createConversation(
           where: {
             isGroup: false,
             dmKey: null,
+            tripId: null,
+            marketplaceListingId: null,
             AND: [
               { participants: { some: { userId: currentUserId } } },
               { participants: { some: { userId: participantIds[0] } } },

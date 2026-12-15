@@ -28,32 +28,31 @@ function getWeatherIcon(code: number) {
 }
 
 export function WeatherWidget({ latitude, longitude, startDate, endDate }: WeatherWidgetProps) {
-    const [forecast, setForecast] = useState<DailyForecast[]>([])
-    const [loading, setLoading] = useState(true)
-    const [error, setError] = useState<string | null>(null)
+    const startStr = startDate.toISOString().split('T')[0]
+    const endStr = (endDate || startDate).toISOString().split('T')[0]
+    const requestKey = `${latitude}:${longitude}:${startStr}:${endStr}`
+    const [result, setResult] = useState<{ key: string; forecast: DailyForecast[]; error: string | null } | null>(null)
+    const current = result?.key === requestKey ? result : null
+    const forecast = current?.forecast || []
+    const loading = !current
+    const error = current?.error
 
     useEffect(() => {
         if (latitude == null || longitude == null) return
+        let active = true
+        const controller = new AbortController()
+        const timeout = window.setTimeout(() => controller.abort(), 15000)
 
         const fetchWeather = async () => {
             try {
-                // Open-Meteo works well for 7-14 days forecast. 
-                // Creating start/end dates for API query
-                const startStr = startDate.toISOString().split('T')[0]
-                const endStr = (endDate || startDate).toISOString().split('T')[0]
-
-                // Check if dates are too far in past or future (Open-Meteo free tier limits)
-                // Free tier: 90 days past, 14 days future usually.
-                // We'll just try to fetch.
-
                 const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&start_date=${startStr}&end_date=${endStr}`
 
-                const res = await fetch(url)
+                const res = await fetch(url, { signal: controller.signal })
                 if (!res.ok) throw new Error('Weather data unavailable')
 
                 const data = await res.json()
 
-                if (data.daily) {
+                if (data.daily?.time?.length) {
                     const days = data.daily.time.map((time: string, i: number) => ({
                         date: time,
                         maxTemp: data.daily.temperature_2m_max[i],
@@ -61,18 +60,21 @@ export function WeatherWidget({ latitude, longitude, startDate, endDate }: Weath
                         precipitationProb: data.daily.precipitation_probability_max[i],
                         weatherCode: data.daily.weather_code[i]
                     }))
-                    setForecast(days)
-                }
+                    if (active) setResult({ key: requestKey, forecast: days, error: null })
+                } else throw new Error('Weather data unavailable')
             } catch (err) {
-                console.error(err)
-                setError("Forecast unavailable for these dates.")
+                if (active) {
+                    console.error(err)
+                    setResult({ key: requestKey, forecast: [], error: "Forecast unavailable for these dates." })
+                }
             } finally {
-                setLoading(false)
+                window.clearTimeout(timeout)
             }
         }
 
         fetchWeather()
-    }, [latitude, longitude, startDate, endDate])
+        return () => { active = false; controller.abort(); window.clearTimeout(timeout) }
+    }, [latitude, longitude, startStr, endStr, requestKey])
 
     if (latitude == null || longitude == null) return null
 

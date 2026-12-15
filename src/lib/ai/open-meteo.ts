@@ -65,7 +65,7 @@ export async function geocodeLocationName(name: string, limit = 5): Promise<Geoc
     url.searchParams.set("language", "en")
     url.searchParams.set("format", "json")
 
-    const res = await fetch(url.toString(), { method: "GET" })
+    const res = await fetch(url.toString(), { method: "GET", signal: AbortSignal.timeout(8_000) })
     if (!res.ok) {
         const text = await res.text()
         throw new Error(`Open-Meteo geocoding failed (${res.status}): ${text}`)
@@ -149,7 +149,7 @@ export async function fetchWeatherForecast(params: {
         )
     }
 
-    const res = await fetch(url.toString(), { method: "GET" })
+    const res = await fetch(url.toString(), { method: "GET", signal: AbortSignal.timeout(8_000) })
     if (!res.ok) {
         const text = await res.text()
         throw new Error(`Open-Meteo forecast failed (${res.status}): ${text}`)

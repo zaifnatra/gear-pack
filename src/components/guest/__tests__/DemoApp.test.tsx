@@ -143,6 +143,35 @@ describe("interactive demo", () => {
     await userEvent.click(screen.getByRole("button", { name: "Reset demo" }));
     expect(screen.getByRole("heading", { name: "Crew activity" })).toBeInTheDocument();
   });
+  it("keeps a newly created trip and its own messages when opening crew chat and returning", async () => {
+    render(<DemoApp />);
+    await userEvent.click(screen.getByRole("button", { name: "Open Alex's closet" }));
+    await userEvent.click(screen.getByRole("button", { name: "Plan a trip with Alex" }));
+    await userEvent.click(screen.getByRole("button", { name: "Browse their gear" }));
+    await userEvent.click(screen.getByLabelText("Take Two-person tent"));
+    await userEvent.click(screen.getByRole("button", { name: "Create trip with 1 item" }));
+    expect(screen.getByRole("status")).toHaveTextContent("You planned a trip using the crew’s gear.");
+    await userEvent.click(screen.getByRole("button", { name: "Crew chat" }));
+    expect(screen.getByRole("heading", { name: "Weekend with the crew" })).toBeInTheDocument();
+    expect(screen.queryByText(/I’ve got the stove/)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox", { name: "Message the crew" }), "I’ll carry the tent.");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("status")).toHaveTextContent("You sent a message to the crew.");
+    await userEvent.click(screen.getByRole("button", { name: "Open trip" }));
+    expect(screen.getByRole("heading", { name: "Weekend with the crew", level: 1 })).toBeInTheDocument();
+    expect(screen.getByLabelText("Packed Two-person tent")).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "All trips" }));
+    await userEvent.click(screen.getByRole("button", { name: /Alpine weekend/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Crew chat" }));
+    expect(screen.getByRole("heading", { name: "Alpine weekend" })).toBeInTheDocument();
+    expect(screen.getByText(/I’ve got the stove/)).toBeInTheDocument();
+    expect(screen.queryByText("I’ll carry the tent.")).not.toBeInTheDocument();
+    const nav = within(screen.getByRole("navigation", { name: "Demo navigation" }));
+    await userEvent.click(nav.getByRole("button", { name: "Trips" }));
+    await userEvent.click(screen.getByRole("button", { name: /Weekend with the crew/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Crew chat" }));
+    expect(screen.getByText("I’ll carry the tent.")).toBeInTheDocument();
+  });
   it("keeps branding and all primary demo sections in the guest app", async () => {
     render(<DemoApp />);
     const nav = within(screen.getByRole("navigation", { name: "Demo navigation" }));

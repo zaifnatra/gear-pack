@@ -105,6 +105,10 @@ const initialActivity = [
     time: "Yesterday",
   },
 ];
+type DemoMessage = { person: string; text: string };
+const initialCrewMessages: Record<string, DemoMessage[]> = {
+  algonquin: [{ person: "Sam", text: "I’ve got the stove and fuel. Who can bring a water filter?" }],
+};
 function Avatar({ name }: { name: string }) {
   return (
     <span
@@ -187,12 +191,8 @@ export function DemoApp({
     setSelected(null);
   };
   const [activity, setActivity] = useState(initialActivity);
-  const [messages, setMessages] = useState([
-    {
-      person: "Sam",
-      text: "I’ve got the stove and fuel. Who can bring a water filter?",
-    },
-  ]);
+  const [messages, setMessages] = useState(initialCrewMessages);
+  const [crewChatTripId, setCrewChatTripId] = useState(resumeTrip ? "custom" : "algonquin");
   const [chatContext, setChatContext] = useState("crew");
   const [sellerName, setSellerName] = useState("Seller");
   const [sellerItem, setSellerItem] = useState("");
@@ -200,11 +200,11 @@ export function DemoApp({
     { person: string; text: string }[]
   >([]);
   const [demoVersion, setDemoVersion] = useState(0);
-  const currentMessages = chatContext === "crew" ? messages : sellerMessages;
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState("");
   const openTrip = (id = "algonquin") => {
     setSelected(id);
+    setCrewChatTripId(id);
     setView("Trips");
     setNotice("");
   };
@@ -212,7 +212,7 @@ export function DemoApp({
     setActivity((previous) =>
       [{ person: "You", text, time: "Just now" }, ...previous].slice(0, 8),
     );
-    setNotice(text);
+    setNotice(`You ${text}`);
   };
   const claim = (item: Item) => {
     const carrier = item.carrier === "You" ? "" : "You";
@@ -249,6 +249,11 @@ export function DemoApp({
     selected === "custom"
       ? customTrip
       : trips.find((trip) => trip.id === selected) || trips[0];
+  const chatTrip = crewChatTripId === "custom" && customGear.length
+    ? customTrip
+    : trips.find(trip => trip.id === crewChatTripId) || trips[0];
+  const chatCrew = chatTrip.id === "custom" ? customFriends : chatTrip.id === "bruce" ? ["Sam"] : ["Sam", "Alex"];
+  const currentMessages = chatContext === "crew" ? messages[chatTrip.id] || [] : sellerMessages;
   const packed = activeGear.filter((item) => item.packed).length;
   const weight = activeGear
     .filter((item) => item.carrier === "You")
@@ -256,7 +261,10 @@ export function DemoApp({
   const setSection = (name: View) => {
     setBuilding(false);
     setView(name);
-    if (name === "Messages") setChatContext("crew");
+    if (name === "Messages") {
+      setChatContext("crew");
+      if (selected) setCrewChatTripId(selected);
+    }
     setSelected(null);
     setNotice("");
   };
@@ -267,12 +275,8 @@ export function DemoApp({
     setDemoVersion((previous) => previous + 1);
     setSellerMessages([]);
     setActivity(initialActivity);
-    setMessages([
-      {
-        person: "Sam",
-        text: "I’ve got the stove and fuel. Who can bring a water filter?",
-      },
-    ]);
+    setMessages(initialCrewMessages);
+    setCrewChatTripId("algonquin");
     setDraft("");
     setSection("Basecamp");
   };
@@ -758,6 +762,7 @@ export function DemoApp({
                   saveDemoTrip({ friends, items: items.map(item => ({ id: item.id, carrier: item.owner, packed: false })) });
                   setBuilding(false);
                   setSelected("custom");
+                  setCrewChatTripId("custom");
                   setView("Trips");
                   router.replace("/try?view=trips&trip=custom", { scroll: false });
                   announce("planned a trip using the crew’s gear.");
@@ -782,14 +787,11 @@ export function DemoApp({
               <div className="max-w-3xl">
                 <div className="mb-7 flex items-center gap-3 border-b border-neutral-200 pb-5 dark:border-neutral-800">
                   <span className="flex -space-x-2">
-                    <Avatar
-                      name={chatContext === "crew" ? "Sam" : sellerName}
-                    />
-                    {chatContext === "crew" && <Avatar name="Alex" />}
+                    {(chatContext === "crew" ? chatCrew : [sellerName]).map(name => <Avatar key={name} name={name} />)}
                   </span>
                   <div>
                     <h2 className="text-sm font-medium">
-                      {chatContext === "crew" ? "Alpine crew" : sellerName}
+                      {chatContext === "crew" ? chatTrip.name : sellerName}
                     </h2>
                     <p className="mt-1 text-xs text-neutral-500">
                       {chatContext === "crew"
@@ -799,7 +801,7 @@ export function DemoApp({
                   </div>
                   <button
                     onClick={() =>
-                      chatContext === "crew" ? openTrip() : setView("Used gear")
+                      chatContext === "crew" ? openTrip(chatTrip.id) : setView("Used gear")
                     }
                     className="ml-auto text-xs text-emerald-700 dark:text-emerald-400"
                   >
@@ -837,12 +839,11 @@ export function DemoApp({
                     event.preventDefault();
                     const text = draft.trim();
                     if (!text) return;
-                    const update =
-                      chatContext === "crew" ? setMessages : setSellerMessages;
-                    update((previous) => [
+                    if (chatContext === "crew") setMessages(previous => ({
                       ...previous,
-                      { person: "You", text },
-                    ]);
+                      [chatTrip.id]: [...(previous[chatTrip.id] || []), { person: "You", text }],
+                    }));
+                    else setSellerMessages(previous => [...previous, { person: "You", text }]);
                     setDraft("");
                     if (chatContext === "crew")
                       announce("sent a message to the crew.");

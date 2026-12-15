@@ -29,6 +29,9 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const [openPath, setOpenPath] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -59,7 +62,8 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
 
   // Scroll when messages update
   useEffect(() => {
-    setTimeout(scrollToBottom, 100);
+    const timer = setTimeout(scrollToBottom, 100);
+    return () => clearTimeout(timer);
   }, [messages, isOpen]);
 
   // Close on click outside
@@ -77,17 +81,28 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    const handleEscape = (event: KeyboardEvent) => {
+      if (isOpen && event.key === "Escape") handleOpenChange(false);
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
   }, [isOpen, handleOpenChange]);
 
   const historyLoaded = useRef(false);
   // Load history only when the assistant is opened.
   useEffect(() => {
     if (!isPaid || !isOpen || historyLoaded.current) return;
-    historyLoaded.current = true;
+    let active = true;
+    setHistoryLoading(true);
+    setHistoryError(false);
     const loadHistory = async () => {
       try {
         const history = await getChatHistory();
+        if (!active) return;
+        historyLoaded.current = true;
         if (history && history.length > 0) {
           setMessages(
             history.map((h, i) => ({
@@ -120,13 +135,17 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
         }
       } catch (e) {
         console.error("Failed to load history", e);
+        if (active) setHistoryError(true);
+      } finally {
+        if (active) setHistoryLoading(false);
       }
     };
     loadHistory();
-  }, [isPaid, isOpen]);
+    return () => { active = false; };
+  }, [isPaid, isOpen, historyAttempt]);
 
   const handleSend = async (text: string = input) => {
-    if (!text.trim() || isLoading) return;
+    if (!text.trim() || isLoading || historyLoading || historyError) return;
 
     const userText = text.trim();
     setInput(""); // Clear immediately for better UX
@@ -198,6 +217,7 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
       isOpen={isOpen}
       onOpenChange={handleOpenChange}
       showToggle={false}
+      contentRef={chatRef}
       className="border-none"
     >
       <ExpandableChatHeader className="flex-col items-start gap-0.5 px-6 py-5 bg-transparent border-none">
@@ -215,15 +235,13 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
             <Lock className="h-5 w-5" />
           </div>
           <p className="text-sm font-medium text-neutral-800 dark:text-neutral-100">
-            PackBot is a paid feature
-          </p>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 max-w-xs">
-            Upgrade your plan to get trail suggestions, trip planning, and gear
-            advice from PackBot.
+            PackBot isn’t enabled for this account
           </p>
         </ExpandableChatBody>
       ) : (
         <ExpandableChatBody className="px-6 py-0 space-y-6 bg-transparent scrollbar-thin scrollbar-thumb-neutral-200 dark:scrollbar-thumb-neutral-800 hover:scrollbar-thumb-neutral-300 dark:hover:scrollbar-thumb-neutral-700">
+          {historyLoading && <p role="status" className="text-sm text-neutral-500">Loading conversation…</p>}
+          {historyError && <div role="alert" className="text-sm"><p>Could not load your conversation.</p><button type="button" className="secondary-button mt-2" onClick={() => setHistoryAttempt(value => value + 1)}>Try again</button></div>}
           {messages.map((msg) => (
             <div
               key={msg.id}
@@ -377,28 +395,15 @@ export function AIChat({ isPaid }: { isPaid: boolean }) {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSend()}
               placeholder="Type a message..."
-              disabled={isLoading}
+              disabled={isLoading || historyLoading || historyError}
               className="flex-1 w-full pl-5 pr-12 py-3.5 bg-white border border-neutral-200 dark:bg-neutral-900 dark:border-neutral-800 rounded-full text-sm placeholder:text-neutral-400 focus:outline-none focus:border-neutral-300 dark:focus:border-neutral-700 transition-colors"
             />
             <button
               onClick={() => handleSend()}
-              disabled={!input.trim() || isLoading}
+              disabled={!input.trim() || isLoading || historyLoading || historyError}
               className="absolute right-2 p-2 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 hover:opacity-90 active:scale-95 disabled:opacity-0 disabled:scale-75 transition-all duration-200 ease-out"
             >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="22" x2="11" y1="2" y2="13" />
-                <polygon points="22 2 15 22 11 13 2 9 22 2" />
-              </svg>
+              <span className="text-xs font-medium">Send</span>
             </button>
           </div>
           <div className="mt-2 text-center">

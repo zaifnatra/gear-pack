@@ -1,0 +1,56 @@
+# Feature audit — December 15, 2026
+
+This is a feature-by-feature verification record and prioritized next phase. It supersedes older pre-launch verification limits in the historical audit documents. Passing tests cover the cases listed here; they do not prove every possible combination, provider failure, or production load level.
+
+## Coverage matrix
+
+| Feature | Verification | Remaining gap |
+| --- | --- | --- |
+| Landing and demo navigation | Desktop/mobile browser checks, public entry/deep-link checks, component regressions | Broader keyboard/screen-reader audit |
+| Signup-free trip planning | Browser friend selection, closet gear selection, carrying/packing, reload, optional signup; component state/recovery tests | Automatically import a demo trip after account creation |
+| Demo chat and marketplace | Browser sample reservation/cancellation, seller chat, crew chat; per-trip message/navigation regression | Demo is explicitly sample data |
+| Email/username login, Google, logout | Real production browser login, invalid-password error, intended redirect, reload persistence, logout/route guards, Google return | Real mailbox signup/confirmation/reset delivery remains unverified |
+| Profile and avatars | Profile CRUD API, owner-folder Storage upload/public bytes, client upload failure/auth-expiry/retry regressions | Full signed-in browser upload pass |
+| Appearance/settings | Component theme controls and interrupted-deletion retry regression | Broader visual theme/accessibility audit |
+| Closet gear | Live create/read/edit/delete, weight/name/URL validation, owner/outsider checks, real image upload/bytes; local transaction tests | Import/reusable kits are future features |
+| Friends/closets | Live request/accept/cancel, pending/sent lists, profile/closet privacy, block/unblock; local reverse-block regressions | Discoverable web block/report/unfriend controls; preserve friend context into real trip creation |
+| Trips/invites | Live create/list/detail/invite/join/delete, invalid dates, unauthorized access, shared photo URL; local blocked/unrelated invitation regressions | Crew confirmations and reusable trip templates |
+| Shared packing | Live nomination/bulk nomination, owner preservation, packing/unpacking/removal and outsider denial; local quantity/carrier rules | Signed-in carrier/quantity editing controls |
+| Crew and direct chat | Live create/reuse/send/reply/edit/delete/react, pagination/cursor, read markers, archive/reopen, blocking, outsider denial, trip deletion; local concurrency/retry/context-isolation tests | Real multi-account browser interactions; polling rather than realtime |
+| Notifications | Live list/single read/all read/unread count and outsider denial; component retry/poll/keyboard tests | Complete paginated history; reliable delivery telemetry |
+| Marketplace | Live publish/browse/detail, reservation race, own-item denial, cancellation, withdrawal, sold, chat, listing/gear guards; local expiry/packing conflicts | Moderation workflow and listing report target; no payment/shipping integration is intended |
+| Search | Live own-gear/people search, short queries, private closet exclusion; client search and local trip/block access tests | Production latency measurements with larger real datasets |
+| Weather | Real production forecast and invalid-date error; client stale-response/error recovery; server deadlines | Provider-wide outages and historical/far-future forecast limits |
+| PackBot | Local tool authorization, bounded input and client history/draft/dismissal recovery regressions | Real Backboard response still unverified; paid access is gated, no billing/upgrade flow |
+| Waitlist | Database-backed validation/duplicate tests; visible Join control, draft retention and polling recovery regressions | Public abuse protection; consider retiring this pre-launch page |
+| Account deletion | Local real-DB/provider regressions for owned photos, failed cleanup/retry, batch removal and account lifecycle | Hosted upload-then-delete check recorded below; cross-provider failures still need durable jobs |
+| Database/storage security | RLS/grant/constraint/migration tests, live cross-account upload/delete denial and private projection checks | Shared rate limiting, error monitoring, sustained load and recovery drills |
+
+Every protected API method was inventoried directly from route exports: **63 live unsigned requests returned 401**. Public auth registration/reset are intentionally excluded from that guard check; public marketplace GET endpoints remain accessible. This is an authentication boundary check, not complete behavioral coverage for every API method.
+
+## Bugs fixed during this pass
+
+- Avatar uploads now match owner-folder Storage policies, derive the extension from MIME, and recover from expired sessions/provider failures.
+- Ordinary DMs cannot adopt marketplace or trip conversations.
+- Trip invitations require an accepted friendship and reject either-direction blocks; blocked friends no longer leak into friend-trip discovery.
+- Account deletion removes authoritatively caller-owned photos before requesting Auth deletion, with bounded batches and retryable failures. Other owners' objects are excluded.
+- Generated usernames retain their suffix for long names and try bounded alternate candidates.
+- Weather resets for changed inputs, ignores stale responses and times out; server provider requests also have deadlines.
+- Waitlist buttons have visible text, interrupted submissions keep email, and count polling avoids overlap/hidden tabs.
+- Assistant history can retry, outside click/Escape dismiss, and failed sends retain the draft. Its send control uses text; unavailable upgrade claims were removed.
+- Settings catches interrupted account-deletion actions.
+- Custom demo crew chats retain their trip identity, participants, messages, and return destination.
+
+## Highest-value next phase
+
+1. **Finish the ownership-to-carrier handoff.** From a friend's closet, choose the trip without losing that friend. Let each carrier accept or decline an assignment; immediately show unresolved gear. Add the missing signed-in carrier/quantity controls.
+2. **Keep the work done in the demo.** Carry a guest-created plan into the new account, with a review step that maps sample friends/items to real closets.
+3. **Make the next trip easier.** Reuse a crew's last confirmed kit, then collect brief post-trip used/missing/unnecessary feedback. Preserve the completed manifest; propose changes instead of silently rewriting commitments.
+4. **Make invitations effortless and scoped.** A recipient should see the trip and their proposed responsibilities before creating an account. Guest links need limited scope, revocation and explicit privacy rules.
+5. **Complete operations before a broad marketplace launch.** Add visible reporting/blocking, listing report support/review, durable account-deletion jobs, shared rate limits, error monitoring and restore/rollback drills.
+
+Shared packing, gear lists and borrowing alone are already offered by [RuckList](https://apps.apple.com/us/app/rucklist/id6468529769), [PackWizard](https://www.packwizard.com/) and [Community Gearbox](https://communitygearbox.com/). The product hypothesis worth testing is reliable owner/carrier commitments and a crew's reusable trip history. Recruit a small pilot and measure time to a confirmed shared assignment and use on the next trip; no unmeasured “100×” improvement is claimed.
+
+## Release evidence
+
+Local suites, production rollout and final hosted checks are recorded in QA.md after completion. Production integration fixtures are disposable accounts/listings/trips/messages/uploads, with cleanup restricted to those fixtures. Real users' conversations and listings are not used for mutation testing.

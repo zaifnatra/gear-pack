@@ -8,6 +8,7 @@ import {
   NotificationType,
 } from "@prisma/client";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { areFriends, getFriends } from "./social";
 
 export type TripInput = {
   name: string;
@@ -114,6 +115,13 @@ export async function inviteUserToTrip(
 
     if (!trip) {
       return { success: false, error: "Trip not found" };
+    }
+
+    if (!(await areFriends(performerId, friendId))) {
+      return {
+        success: false,
+        error: "You can only invite your accepted friends to this trip.",
+      };
     }
 
     // Check if already invited or joined
@@ -351,19 +359,11 @@ export async function deleteTrip(tripId: string, userId: string) {
 
 export async function getFriendTrips(userId: string) {
   try {
-    // 1. Get all friends
-    const friendships = await prisma.friendship.findMany({
-      where: {
-        OR: [
-          { userId: userId, status: "ACCEPTED" },
-          { friendId: userId, status: "ACCEPTED" },
-        ],
-      },
-    });
-
-    const friendIds = friendships.map((f) =>
-      f.userId === userId ? f.friendId : f.userId,
-    );
+    // Use the same either-direction block rule as friends' closet access.
+    const friends = await getFriends(userId);
+    if (!friends.success || !friends.data)
+      return { success: false, error: "Failed to get friend trips" };
+    const friendIds = friends.data.map((friend) => friend.id);
 
     if (friendIds.length === 0) {
       return { success: true, data: [] };

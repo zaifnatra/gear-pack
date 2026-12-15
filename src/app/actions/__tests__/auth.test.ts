@@ -1,4 +1,5 @@
-import { beforeEach, afterAll, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, afterAll, describe, expect, it, vi } from "vitest";
+import type { Prisma } from "@prisma/client";
 import { cleanDatabase, createTestCategory, createTestUser } from "@/test/db";
 import { prisma } from "@/lib/prisma";
 
@@ -8,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   reset: vi.fn(),
   getUser: vi.fn(),
   deleteAuth: vi.fn(),
+  removeFiles: vi.fn(),
+  storageObjects: [] as { owner_id: string; bucket_id: string; name: string }[],
   configured: true,
 }));
 vi.mock("@/lib/supabase/server", () => ({
@@ -23,11 +26,14 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () =>
     mocks.configured
-      ? { auth: { admin: { deleteUser: mocks.deleteAuth } } }
+      ? {
+          auth: { admin: { deleteUser: mocks.deleteAuth } },
+          storage: { from: (bucket: string) => ({ remove: (names: string[]) => mocks.removeFiles(bucket, names) }) },
+        }
       : null,
 }));
 import { signIn, signUp, resetPassword } from "@/app/actions/auth";
-import { deleteAccount } from "@/lib/services/users";
+import { deleteAccount, syncAuthUser } from "@/lib/services/users";
 import { createListing, reserveListing } from "@/lib/services/marketplace";
 
 const form = (values: Record<string, string>) => {
@@ -40,10 +46,30 @@ describe("auth workflows with provider responses isolated", () => {
     await cleanDatabase();
     vi.clearAllMocks();
     mocks.configured = true;
+    mocks.storageObjects = [];
     mocks.signIn.mockResolvedValue({ error: null });
     mocks.reset.mockResolvedValue({ error: null });
     mocks.deleteAuth.mockResolvedValue({ error: null });
+    mocks.removeFiles.mockImplementation(async (bucket: string, names: string[]) => {
+      mocks.storageObjects = mocks.storageObjects.filter(object => object.bucket_id !== bucket || !names.includes(object.name));
+      return { error: null };
+    });
+    const originalRaw = prisma.$queryRaw.bind(prisma);
+    // Only provider-owned Storage metadata is mocked; application lifecycle
+    // operations and their constraints still run against real PostgreSQL.
+    vi.spyOn(prisma, "$queryRaw").mockImplementation(((query: TemplateStringsArray | Prisma.Sql, ...values: unknown[]) => {
+      if (Array.isArray(query) && query.join("").includes("FROM storage.objects")) {
+        expect(query.join("")).toContain("WHERE owner_id = ");
+        expect(query.join("")).toContain("bucket_id IN ('gear', 'avatars', 'trips')");
+        return Promise.resolve(mocks.storageObjects
+          .filter(object => object.owner_id === values[0] && ["gear", "avatars", "trips"].includes(object.bucket_id))
+          .slice(0, 100)
+          .map(({ bucket_id, name }) => ({ bucket_id, name })));
+      }
+      return originalRaw(query, ...values);
+    }) as typeof prisma.$queryRaw);
   });
+  afterEach(() => vi.restoreAllMocks());
   afterAll(cleanDatabase);
 
   it("rejects incomplete sign-in and registration without calling providers", async () => {
@@ -148,6 +174,76 @@ describe("auth workflows with provider responses isolated", () => {
     expect((await deleteAccount(user.id)).success).toBe(true);
     expect(mocks.deleteAuth).toHaveBeenCalledWith(user.id);
     expect(await prisma.user.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+  it("removes only caller-owned image objects before deleting auth and application data", async () => {
+    const user = await createTestUser();
+    const other = await createTestUser();
+    mocks.storageObjects = [
+      { owner_id: user.id, bucket_id: "gear", name: "legacy-root-photo.png" },
+      { owner_id: user.id, bucket_id: "avatars", name: `${user.id}/avatar.png` },
+      { owner_id: user.id, bucket_id: "trips", name: `${user.id}/trip.png` },
+      { owner_id: other.id, bucket_id: "gear", name: `${other.id}/gear.png` },
+      { owner_id: other.id, bucket_id: "site-assets", name: "landing.png" },
+    ];
+    mocks.deleteAuth.mockImplementation(async (id: string) => {
+      expect(mocks.storageObjects.some(object => object.owner_id === id)).toBe(false);
+      return { error: null };
+    });
+    expect((await deleteAccount(user.id)).success).toBe(true);
+    expect(mocks.removeFiles).toHaveBeenCalledWith("gear", ["legacy-root-photo.png"]);
+    expect(mocks.removeFiles).toHaveBeenCalledWith("avatars", [`${user.id}/avatar.png`]);
+    expect(mocks.removeFiles).toHaveBeenCalledWith("trips", [`${user.id}/trip.png`]);
+    expect(mocks.storageObjects).toHaveLength(2);
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).toBeNull();
+    expect(await prisma.user.findUnique({ where: { id: other.id } })).not.toBeNull();
+  });
+  it("preserves sign-in and application records when photo removal fails, and allows retry", async () => {
+    const user = await createTestUser();
+    const category = await createTestCategory();
+    const gear = await prisma.gearItem.create({ data: { userId: user.id, categoryId: category.id, name: "Tent" } });
+    mocks.storageObjects = [{ owner_id: user.id, bucket_id: "gear", name: `${user.id}/tent.png` }];
+    mocks.removeFiles.mockResolvedValueOnce({ error: { message: "Storage unavailable" } });
+    const failed = await deleteAccount(user.id);
+    expect(failed.success).toBe(false);
+    expect(failed.error).toMatch(/photos.*retry/i);
+    expect(mocks.deleteAuth).not.toHaveBeenCalled();
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).not.toBeNull();
+    expect(await prisma.gearItem.findUnique({ where: { id: gear.id } })).not.toBeNull();
+    expect((await deleteAccount(user.id)).success).toBe(true);
+    expect(await prisma.gearItem.findUnique({ where: { id: gear.id } })).toBeNull();
+  });
+  it("cleans more than one page of owned uploads without touching another owner's files", async () => {
+    const user = await createTestUser();
+    const other = await createTestUser();
+    mocks.storageObjects = Array.from({ length: 105 }, (_, index) => ({ owner_id: user.id, bucket_id: "gear", name: `${user.id}/${index}.png` }));
+    mocks.storageObjects.push({ owner_id: other.id, bucket_id: "gear", name: `${other.id}/keep.png` });
+    expect((await deleteAccount(user.id)).success).toBe(true);
+    expect(mocks.removeFiles).toHaveBeenCalledTimes(2);
+    expect(mocks.removeFiles.mock.calls[0][1]).toHaveLength(100);
+    expect(mocks.removeFiles.mock.calls[1][1]).toHaveLength(5);
+    expect(mocks.storageObjects).toEqual([{ owner_id: other.id, bucket_id: "gear", name: `${other.id}/keep.png` }]);
+  });
+  it("keeps a unique suffix for long OAuth names and retries an existing generated username", async () => {
+    const name = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";
+    await createTestUser({ username: `${name.slice(0, 19)}000000` });
+    vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.5).mockReturnValue(0.75);
+    const first = await syncAuthUser({ userId: "long-oauth-one", email: "long-one@example.com", fullName: name });
+    const second = await syncAuthUser({ userId: "long-oauth-two", email: "long-two@example.com", fullName: name });
+    expect(first.success).toBe(true);
+    expect(second.success).toBe(true);
+    expect(first.data?.username).toBe(`${name.slice(0, 19)}500000`);
+    expect(second.data?.username).toBe(`${name.slice(0, 19)}750000`);
+    expect(first.data?.username).toHaveLength(25);
+    expect(second.data?.username).not.toBe(first.data?.username);
+  });
+  it("bounds generated-name retries when every candidate already exists", async () => {
+    await createTestUser({ username: "explorer000000" });
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    const result = await syncAuthUser({ userId: "collision-oauth", email: "collision@example.com", fullName: "Explorer" });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/username.*try again/i);
+    expect(random).toHaveBeenCalledTimes(10);
+    expect(await prisma.user.findUnique({ where: { id: "collision-oauth" } })).toBeNull();
   });
   it("releases buyer reservations and removes seller listings during account deletion", async () => {
     const seller = await createTestUser();

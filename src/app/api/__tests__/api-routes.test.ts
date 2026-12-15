@@ -134,7 +134,10 @@ describe('API v1 routes', () => {
 
         it('deletes all application data on account deletion', async () => {
             authAs(user)
+            // This plain local database has no Supabase Storage schema.
+            const metadata = vi.spyOn(prisma, '$queryRaw').mockResolvedValueOnce([])
             const res = await deleteAccountRoute(jsonRequest('DELETE'))
+            metadata.mockRestore()
             expect(res.status).toBe(200)
 
             const gone = await prisma.user.findUnique({ where: { id: user.id } })

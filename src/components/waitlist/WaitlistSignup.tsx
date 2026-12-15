@@ -1,12 +1,13 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useCallback, useState } from "react";
 import { CheckCircle2, Mail, Users } from "lucide-react";
 import {
   getWaitlistCount,
   joinWaitlist,
   type WaitlistState,
 } from "@/app/actions/waitlist";
+import { useVisiblePolling } from "@/lib/hooks/use-visible-polling";
 
 interface WaitlistSignupProps {
   initialCount: number;
@@ -14,6 +15,7 @@ interface WaitlistSignupProps {
 
 export function WaitlistSignup({ initialCount }: WaitlistSignupProps) {
   const [liveCount, setLiveCount] = useState(initialCount);
+  const [email, setEmail] = useState("");
   const initialState: WaitlistState = {
     success: false,
     message: "",
@@ -21,18 +23,20 @@ export function WaitlistSignup({ initialCount }: WaitlistSignupProps) {
   };
 
   const [state, formAction, isPending] = useActionState(
-    joinWaitlist,
+    async (previous: WaitlistState, formData: FormData) => {
+      try { return await joinWaitlist(previous, formData); }
+      catch { return { ...previous, success: false, message: "Could not join the waitlist. Please try again." }; }
+    },
     initialState,
   );
 
-  useEffect(() => {
-    const interval = setInterval(async () => {
+  const refreshCount = useCallback(async () => {
+    try {
       const count = await getWaitlistCount();
-      setLiveCount(count);
-    }, 10000);
-
-    return () => clearInterval(interval);
+      if (Number.isInteger(count) && count >= 0) setLiveCount(count);
+    } catch { /* Keep the last confirmed count during a connection failure. */ }
   }, []);
+  useVisiblePolling(refreshCount, 30000);
 
   return (
     <div className="w-full max-w-md rounded-xl border border-white/20 bg-white/95 p-5 shadow-2xl shadow-neutral-950/20 backdrop-blur-md dark:border-neutral-800 dark:bg-neutral-950/95">
@@ -66,6 +70,8 @@ export function WaitlistSignup({ initialCount }: WaitlistSignupProps) {
             <input
               id="waitlist-email"
               name="email"
+              value={email}
+              onChange={event => setEmail(event.target.value)}
               type="email"
               required
               placeholder="you@example.com"
@@ -75,14 +81,15 @@ export function WaitlistSignup({ initialCount }: WaitlistSignupProps) {
           <button
             type="submit"
             disabled={isPending}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-lg shadow-emerald-900/20 transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex h-11 shrink-0 items-center justify-center rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
             aria-label="Join waitlist"
-          ></button>
+          >{isPending ? "Joining…" : "Join"}</button>
         </div>
       </form>
 
       {state.message && (
         <div
+          role={state.success ? "status" : "alert"}
           className={`mt-4 flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${
             state.success
               ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"

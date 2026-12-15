@@ -59,13 +59,19 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
         setIsUploading(true)
         try {
             const supabase = createClient()
-            const fileExt = file.name.split('.').pop()
-            const fileName = `${Math.random().toString(36).substring(2)}.${fileExt}`
-            const filePath = `${fileName}`
+            const { data: { user }, error: authError } = await supabase.auth.getUser()
+            if (authError || !user) throw new Error('Sign in to upload an image.')
+            const extension = {
+                'image/jpeg': 'jpg',
+                'image/png': 'png',
+                'image/webp': 'webp',
+                'image/avif': 'avif',
+            }[file.type]
+            const filePath = `${user.id}/${crypto.randomUUID()}.${extension}`
 
             const { error: uploadError } = await supabase.storage
                 .from('avatars')
-                .upload(filePath, file)
+                .upload(filePath, file, { contentType: file.type, upsert: false })
 
             if (uploadError) {
                 throw uploadError

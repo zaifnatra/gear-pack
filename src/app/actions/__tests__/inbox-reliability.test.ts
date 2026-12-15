@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { cleanDatabase, createTestUser } from "@/test/db";
+import { cleanDatabase, createTestCategory, createTestUser } from "@/test/db";
 import * as chat from "@/lib/services/messages";
 import * as notifications from "@/lib/services/notifications";
 import * as social from "@/lib/services/social";
@@ -11,6 +11,7 @@ import {
   deleteTrip,
 } from "@/lib/services/trips";
 import { blockUser } from "@/lib/services/moderation";
+import { createListing, openListingConversation } from "@/lib/services/marketplace";
 
 describe("inbox reliability regressions", () => {
   let owner: Awaited<ReturnType<typeof createTestUser>>;
@@ -70,6 +71,34 @@ describe("inbox reliability regressions", () => {
     });
     expect(await dm()).toBe(legacy.id);
     expect((await chat.getMessages(legacy.id)).data[0].content).toBe("History");
+  });
+  it("keeps a friend DM separate from the pair's marketplace inquiry", async () => {
+    const category = await createTestCategory();
+    const gear = await prisma.gearItem.create({
+      data: { userId: owner.id, categoryId: category.id, name: "Trail tent" },
+    });
+    const listing = await createListing(owner.id, {
+      gearId: gear.id,
+      description: "Tent for local pickup",
+      priceCents: 10000,
+      currency: "CAD",
+      pickupArea: "Toronto",
+    });
+    expect(listing.success).toBe(true);
+    const inquiry = await openListingConversation(friend.id, listing.data!.id);
+    expect(inquiry.success).toBe(true);
+    if (!inquiry.success) throw new Error(inquiry.error);
+    const inquiryId = inquiry.conversationId;
+    expect((await chat.sendMessage(inquiryId, friend.id, "Can I inspect the tent?")).success).toBe(true);
+
+    const friendDmId = await dm();
+    expect(friendDmId).not.toBe(inquiryId);
+    expect((await chat.getMessages(friendDmId)).data).toHaveLength(0);
+    expect((await chat.getMessages(inquiryId)).data[0].content).toBe("Can I inspect the tent?");
+    expect((await prisma.conversation.findUniqueOrThrow({ where: { id: inquiryId } })).dmKey).toBeNull();
+    expect((await chat.createConversation(friend.id, [owner.id])).data?.id).toBe(friendDmId);
+    const reopened = await openListingConversation(friend.id, listing.data!.id);
+    expect(reopened.success && reopened.conversationId).toBe(inquiryId);
   });
   it("concurrent retries send one message and preserve rich reply data", async () => {
     const id = await dm();

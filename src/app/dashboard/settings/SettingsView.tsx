@@ -13,9 +13,11 @@ export function SettingsView() {
 
     const handleDelete = async () => {
         startTransition(async () => {
-            const res = await deleteAccount()
-            if (res?.error) {
-                toast.error(res.error)
+            try {
+                const res = await deleteAccount()
+                if (res?.error) toast.error(res.error)
+            } catch {
+                toast.error('Could not finish account deletion. Please try again.')
             }
         })
     }

@@ -38,6 +38,7 @@ interface ExpandableChatProps extends React.HTMLAttributes<HTMLDivElement> {
     isOpen?: boolean;
     onOpenChange?: (isOpen: boolean) => void;
     showToggle?: boolean;
+    contentRef?: React.RefObject<HTMLDivElement | null>;
 }
 
 const ExpandableChat: React.FC<ExpandableChatProps> = ({
@@ -49,6 +50,7 @@ const ExpandableChat: React.FC<ExpandableChatProps> = ({
     isOpen: controlledIsOpen,
     onOpenChange,
     showToggle = true,
+    contentRef,
     ...props
 }) => {
     const [internalIsOpen, setInternalIsOpen] = useState(false);
@@ -83,7 +85,7 @@ const ExpandableChat: React.FC<ExpandableChatProps> = ({
             )}
 
             <div
-                ref={chatRef}
+                ref={contentRef ?? chatRef}
                 className={cn(
                     "flex flex-col bg-white/95 dark:bg-neutral-900/95 backdrop-blur-xl border border-white/20 dark:border-neutral-800 shadow-2xl overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.25,0.1,0.25,1)] sm:absolute fixed inset-4 bottom-20 sm:inset-auto ring-1 ring-black/5 dark:ring-white/10 z-[100]",
                     chatConfig.chatPositions[position],

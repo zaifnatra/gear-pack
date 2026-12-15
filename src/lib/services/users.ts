@@ -159,7 +159,7 @@ export async function syncAuthUser(params: {
       };
     }
 
-    let username: string;
+    let username: string | undefined;
     if (params.username) {
       const taken = await prisma.user.findUnique({
         where: { username: params.username },
@@ -174,8 +174,19 @@ export async function syncAuthUser(params: {
         params.fullName?.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() ||
         params.email.split("@")[0]?.replace(/[^a-zA-Z0-9]/g, "") ||
         "user";
-      const random = Math.floor(Math.random() * 10000);
-      username = `${base}${random}`.substring(0, 25);
+      // Keep the suffix even for long provider names, and retry existing names.
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const suffix = Math.floor(Math.random() * 1_000_000)
+          .toString()
+          .padStart(6, "0");
+        const candidate = `${base.slice(0, 19)}${suffix}`;
+        if (!(await prisma.user.findUnique({ where: { username: candidate }, select: { id: true } }))) {
+          username = candidate;
+          break;
+        }
+      }
+      if (!username)
+        return { success: false, error: "Could not choose a username. Please try again." };
     }
 
     const created = await prisma.user.create({
@@ -264,12 +275,36 @@ export async function deleteAccount(userId: string) {
         error:
           "Account deletion is not configured. Your account has not been changed.",
       };
+    // Supabase will not delete an Auth user who still owns Storage objects.
+    // Read authoritative ownership instead of trusting user-supplied image URLs
+    // or folder names, including legacy uploads outside the current folder layout.
+    try {
+      for (let batch = 0; batch < 100; batch++) {
+        const objects = await prisma.$queryRaw<{ bucket_id: string; name: string }[]>`
+          SELECT bucket_id, name FROM storage.objects
+          WHERE owner_id = ${userId} AND bucket_id IN ('gear', 'avatars', 'trips')
+          ORDER BY bucket_id, name LIMIT 100
+        `;
+        if (!objects.length) break;
+        for (const bucket of new Set(objects.map((object) => object.bucket_id))) {
+          const names = objects.filter((object) => object.bucket_id === bucket).map((object) => object.name);
+          const { error: removalError } = await admin.storage.from(bucket).remove(names);
+          if (removalError) throw new Error("Storage removal failed");
+        }
+        if (batch === 99) throw new Error("Storage cleanup needs another attempt");
+      }
+    } catch {
+      return {
+        success: false,
+        error: "Could not finish removing your photos. Please retry account deletion. Your sign-in account and profile have not been deleted.",
+      };
+    }
     const { error } = await admin.auth.admin.deleteUser(userId);
     if (error)
       return {
         success: false,
         error:
-          "Could not remove your sign-in account. Your application data has not been changed.",
+          "Could not remove your sign-in account. Please retry or contact support. Your profile has not been deleted.",
       };
     await prisma.$transaction(async (tx) => {
       // Remove live listings before cascading gear deletion (live listings
