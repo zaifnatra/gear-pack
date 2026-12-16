@@ -10,18 +10,30 @@ import {
   withdrawListing,
 } from "@/app/actions/marketplace";
 import type { PublicListing } from "@/lib/services/marketplace";
-export function ListingControls({
-  listing,
-  viewerId,
-  reservation,
-}: {
+type ListingControlsProps = {
   listing: PublicListing;
   viewerId: string | null;
   reservation?: {
     conversationId: string | null;
     reservedUntil: Date | null;
   } | null;
-}) {
+};
+
+export function ListingControls(props: ListingControlsProps) {
+  // Refreshing the server page must also replace stale local reservation controls.
+  const snapshot = JSON.stringify([
+    props.listing.id, props.listing.seller.id, props.viewerId,
+    props.listing.status, props.listing.reservedUntil,
+    props.reservation?.conversationId, props.reservation?.reservedUntil,
+  ]);
+  return <ListingControlsSession key={snapshot} {...props} />;
+}
+
+function ListingControlsSession({
+  listing,
+  viewerId,
+  reservation,
+}: ListingControlsProps) {
   const router = useRouter();
   const busy = useRef(false);
   const [pending, setPending] = useState(false);

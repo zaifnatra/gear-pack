@@ -44,6 +44,41 @@ const listing: PublicListing = {
   updatedAt: new Date(),
 };
 describe("Marketplace controls", () => {
+  it("uses refreshed reservation status instead of retaining a stale reserve button", () => {
+    const view = render(<ListingControls listing={listing} viewerId="buyer" />);
+    view.rerender(<ListingControls listing={{ ...listing, status: "RESERVED", reservedUntil: new Date(Date.now() + 60000) }} viewerId="buyer" />);
+    expect(screen.queryByRole("button", { name: "Reserve for 24 hours" })).not.toBeInTheDocument();
+    expect(screen.getByText("Someone has reserved this item.")).toBeInTheDocument();
+  });
+  it("drops expired buyer chat controls when refreshed server data releases the reservation", () => {
+    const view = render(<ListingControls listing={{ ...listing, status: "RESERVED" }} viewerId="buyer" reservation={{ conversationId: "old-chat", reservedUntil: null }} />);
+    view.rerender(<ListingControls listing={listing} viewerId="buyer" reservation={null} />);
+    expect(screen.queryByRole("button", { name: "Message seller" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reserve for 24 hours" })).toBeInTheDocument();
+  });
+  it("clears a seller's stale confirmation when another session marks the listing sold", async () => {
+    const view = render(<ListingControls listing={{ ...listing, status: "RESERVED" }} viewerId="seller" />);
+    await userEvent.click(screen.getByRole("button", { name: "Mark as sold" }));
+    view.rerender(<ListingControls listing={{ ...listing, status: "SOLD" }} viewerId="seller" />);
+    expect(screen.queryByRole("button", { name: "Confirm sold" })).not.toBeInTheDocument();
+    expect(screen.getByText("This item is sold and cannot be reserved.")).toBeInTheDocument();
+  });
+  it("retains a successful local reservation through an unchanged server snapshot", async () => {
+    mocks.reserve.mockResolvedValue({ success: true, data: { listing: { ...listing, status: "RESERVED" }, conversationId: "chat" } });
+    const view = render(<ListingControls listing={listing} viewerId="buyer" />);
+    await userEvent.click(screen.getByRole("button", { name: "Reserve for 24 hours" }));
+    expect(await screen.findByRole("button", { name: "Message seller" })).toBeInTheDocument();
+    view.rerender(<ListingControls listing={{ ...listing }} viewerId="buyer" />);
+    expect(screen.getByRole("button", { name: "Message seller" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reserve for 24 hours" })).not.toBeInTheDocument();
+  });
+  it("removes private reservation controls when the signed-in viewer changes", () => {
+    const reserved = { ...listing, status: "RESERVED" as const };
+    const view = render(<ListingControls listing={reserved} viewerId="buyer" reservation={{ conversationId: "private-chat", reservedUntil: null }} />);
+    view.rerender(<ListingControls listing={reserved} viewerId="outsider" reservation={null} />);
+    expect(screen.queryByRole("button", { name: "Message seller" })).not.toBeInTheDocument();
+    expect(screen.getByText("Someone has reserved this item.")).toBeInTheDocument();
+  });
   it("expires an owned reservation without retaining message/cancel controls", async () => {
     vi.useFakeTimers();
     try {
