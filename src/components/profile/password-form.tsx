@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
 import { updatePassword } from '@/app/dashboard/profile/actions'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 const PasswordSchema = z.object({
     password: z.string().min(8, "Password must be at least 8 characters").max(128),
@@ -19,6 +19,7 @@ type PasswordFormValues = z.infer<typeof PasswordSchema>
 
 export function PasswordForm() {
     const [isPending, setIsPending] = useState(false)
+    const busy = useRef(false)
 
     const {
         register,
@@ -30,6 +31,8 @@ export function PasswordForm() {
     })
 
     async function onSubmit(data: PasswordFormValues) {
+        if (busy.current) return
+        busy.current = true
         setIsPending(true)
         try {
             const result = await updatePassword(data.password)
@@ -42,12 +45,16 @@ export function PasswordForm() {
         } catch {
             toast.error('Something went wrong')
         } finally {
+            busy.current = false
             setIsPending(false)
         }
     }
 
     return (
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 max-w-xl">
+        <form onSubmit={event => {
+            if (busy.current) { event.preventDefault(); return }
+            void handleSubmit(onSubmit)(event)
+        }} className="space-y-6 max-w-xl">
             <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">Change Password</h2>
 
             <div className="space-y-2">
@@ -56,6 +63,7 @@ export function PasswordForm() {
                 </label>
                 <input
                     id="new-password"
+                    disabled={isPending}
                     autoComplete="new-password"
                     type="password"
                     {...register('password')}
@@ -73,6 +81,7 @@ export function PasswordForm() {
                 </label>
                 <input
                     id="confirm-password"
+                    disabled={isPending}
                     autoComplete="new-password"
                     type="password"
                     {...register('confirmPassword')}

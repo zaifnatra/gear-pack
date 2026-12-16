@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { toast } from 'sonner'
 import { updateProfile } from '@/app/dashboard/profile/actions'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 
 const ProfileSchema = z.object({
@@ -31,6 +31,7 @@ interface ProfileFormProps {
 export function ProfileForm({ initialData }: ProfileFormProps) {
     const [isPending, setIsPending] = useState(false)
     const [isUploading, setIsUploading] = useState(false)
+    const operation = useRef<'save' | 'upload' | null>(null)
     const router = useRouter()
 
     const {
@@ -53,9 +54,10 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
 
     async function onImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
         const file = event.target.files?.[0]
-        if (!file || isUploading) return
+        if (!file || operation.current) return
         if (!['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(file.type) || file.size > 5 * 1024 * 1024) { toast.error('Choose a JPG, PNG, WebP, or AVIF image under 5 MB.'); event.target.value = ''; return }
 
+        operation.current = 'upload'
         setIsUploading(true)
         try {
             const supabase = createClient()
@@ -87,12 +89,15 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
             console.error(error)
             toast.error('Failed to upload image')
         } finally {
+            operation.current = null
             setIsUploading(false)
             event.target.value = ''
         }
     }
 
     async function onSubmit(data: ProfileFormValues) {
+        if (operation.current) return
+        operation.current = 'save'
         setIsPending(true)
         try {
             const result = await updateProfile(data)
@@ -105,12 +110,16 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
         } catch {
             toast.error('Something went wrong')
         } finally {
+            operation.current = null
             setIsPending(false)
         }
     }
 
     return (
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 max-w-xl">
+        <form onSubmit={event => {
+            if (operation.current) { event.preventDefault(); return }
+            void handleSubmit(onSubmit)(event)
+        }} className="space-y-6 max-w-xl">
             {/* Avatar Preview & Upload */}
             <div className="flex items-center gap-6">
                 <div className="relative h-20 w-20 overflow-hidden rounded-full border border-neutral-200 bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-800">
@@ -131,7 +140,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                 <div className="flex flex-col gap-2">
                     <label
                         htmlFor="avatar-upload"
-                        className={`inline-flex cursor-pointer items-center justify-center rounded-md border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 ${isUploading ? 'opacity-50 pointer-events-none' : ''}`}
+                        className={`inline-flex cursor-pointer items-center justify-center rounded-md border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 ${isUploading || isPending ? 'opacity-50 pointer-events-none' : ''}`}
                     >
                         {isUploading ? 'Uploading...' : 'Change Avatar'}
                         <input
@@ -140,7 +149,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                             accept="image/jpeg,image/png,image/webp,image/avif"
                             className="hidden"
                             onChange={onImageUpload}
-                            disabled={isUploading}
+                            disabled={isUploading || isPending}
                         />
                     </label>
                     <p className="text-xs text-neutral-500">JPG, PNG, WebP, or AVIF. Max 5 MB.</p>
@@ -166,6 +175,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                 </label>
                 <input
                     id="fullName"
+                    disabled={isPending}
                     {...register('fullName')}
                     className="flex h-10 w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"
                     placeholder="Your Name"
@@ -181,9 +191,10 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                 </label>
                 <input
                     id="location"
+                    disabled={isPending}
                     {...register('location')}
                     className="flex h-10 w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"
-                    placeholder="e.g. Seattle, WA"
+                    placeholder="e.g. Toronto, ON"
                 />
                 {errors.location && (
                     <p className="text-sm text-red-500">{errors.location.message}</p>
@@ -196,6 +207,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                 </label>
                 <textarea
                     id="bio"
+                    disabled={isPending}
                     {...register('bio')}
                     className="flex min-h-[80px] w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"
                     placeholder="Tell us about yourself..."

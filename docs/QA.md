@@ -2,6 +2,14 @@
 
 Release history; the latest reliability verification is recorded first below.
 
+## Account saves and marketplace refreshes — December 16, 2026
+
+Six new component regressions reproduced stale marketplace controls after refreshed reservation/sale data, editable account fields during saves, and profile submission during avatar upload. Marketplace controls now reset when the authoritative reservation or viewer changes, while preserving a successful local reservation across unchanged server data. Account saves use a synchronous guard, lock the submitted fields, and preserve input when a request fails.
+
+All 401 client/unit tests passed, including eight new regression cases for those failures, unchanged reservation snapshots, and viewer changes. No schema changes are required. Application CI and deployment verification are recorded in the linked release pull request. Fresh visual browser verification remains unavailable; custom SMTP and PackBot remain deferred.
+
+Two CI attempts failed before checkout because Docker Hub's authentication endpoint returned HTTP 429. The PostgreSQL 16 fixture now uses Docker's official public ECR mirror, pinned to the verified image digest. This changes only the disposable CI database image source.
+
 ## Blocked physical returns through the API — December 15, 2026
 
 The first live interaction-release pass exposed an API preflight mismatch: the locked service allowed an existing physical loan to be returned after blocking, but the API rejected the request before reaching it. The preflight now permits only the assigned carrier's return request and the owner's receipt confirmation after recorded pickup. Other mutations, wrong roles, and returns before pickup remain denied. A database-backed API regression covers those boundaries and repeat receipt confirmation.

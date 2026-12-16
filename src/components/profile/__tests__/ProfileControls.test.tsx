@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ProfileForm } from '@/components/profile/profile-form'
 import { PasswordForm } from '@/components/profile/password-form'
@@ -50,6 +50,52 @@ describe('profile and account controls', () => {
     avatarUrl: null,
     location: 'Toronto',
   }
+  it('locks profile fields and avatar upload while a save is pending, then preserves edits on failure', async () => {
+    let finish!: (value: { error: string }) => void
+    mocks.profile.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    const view = render(<ProfileForm initialData={initial} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Save Profile' }))
+    await waitFor(() => expect(mocks.profile).toHaveBeenCalledTimes(1))
+    expect(screen.getByLabelText('Display Name')).toBeDisabled()
+    expect(screen.getByLabelText('Bio')).toBeDisabled()
+    expect(screen.getByLabelText(/Change Avatar/)).toBeDisabled()
+    fireEvent.submit(view.container.querySelector('form')!)
+    await act(async () => {})
+    expect(mocks.profile).toHaveBeenCalledTimes(1)
+    await act(async () => finish({ error: 'Try again' }))
+    expect(screen.getByLabelText('Display Name')).toBeEnabled()
+    expect(screen.getByLabelText('Display Name')).toHaveValue('Trail Explorer')
+    expect(mocks.refresh).not.toHaveBeenCalled()
+  })
+  it('rejects profile submission while an avatar upload is still pending', async () => {
+    let finish!: (value: { error: null }) => void
+    mocks.upload.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    const view = render(<ProfileForm initialData={initial} />)
+    await userEvent.upload(screen.getByLabelText(/Change Avatar/), new File(['image'], 'avatar.png', { type: 'image/png' }))
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1))
+    fireEvent.submit(view.container.querySelector('form')!)
+    await act(async () => {})
+    expect(mocks.profile).not.toHaveBeenCalled()
+    await act(async () => finish({ error: null }))
+    expect(screen.getByRole('button', { name: 'Save Profile' })).toBeEnabled()
+  })
+  it('locks passwords during an update and allows a retry without losing input', async () => {
+    let finish!: (value: { error: string }) => void
+    mocks.password.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    const view = render(<PasswordForm />)
+    await userEvent.type(screen.getByLabelText('New Password'), 'password123')
+    await userEvent.type(screen.getByLabelText('Confirm Password'), 'password123')
+    await userEvent.click(screen.getByRole('button', { name: 'Update Password' }))
+    await waitFor(() => expect(mocks.password).toHaveBeenCalledTimes(1))
+    expect(screen.getByLabelText('New Password')).toBeDisabled()
+    expect(screen.getByLabelText('Confirm Password')).toBeDisabled()
+    fireEvent.submit(view.container.querySelector('form')!)
+    await act(async () => {})
+    expect(mocks.password).toHaveBeenCalledTimes(1)
+    await act(async () => finish({ error: 'Try again' }))
+    expect(screen.getByLabelText('New Password')).toBeEnabled()
+    expect(screen.getByLabelText('New Password')).toHaveValue('password123')
+  })
   it('saves profile changes and refreshes the page', async () => {
     render(<ProfileForm initialData={initial} />)
     const name = screen.getByLabelText('Display Name')
