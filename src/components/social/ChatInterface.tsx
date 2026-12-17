@@ -553,6 +553,11 @@ function ConversationPane({
   useEffect(() => {
     loadedMessages.current = messages;
   }, [messages]);
+  const [retryDelivery, setRetryDelivery] = useState(false);
+  const [deliveryRejected, setDeliveryRejected] = useState(false);
+  const deliveryBlocked = useRef(false);
+  const currentDraft = useRef(draft);
+  useEffect(() => { currentDraft.current = draft; }, [draft]);
   const pendingSend = useRef<{
     content: string;
     replyId?: string;
@@ -585,6 +590,9 @@ function ConversationPane({
     unavailableEdit.current = false;
     composeBeforeEdit.current = null;
     pendingSend.current = null;
+    setRetryDelivery(false);
+    deliveryBlocked.current = false;
+    setDeliveryRejected(false);
     originalDraftSetter.current("");
     setLoaded(true);
     setError(message);
@@ -662,6 +670,20 @@ function ConversationPane({
                 result.createdIds,
                 result.removedIds,
               );
+        const delivery = pendingSend.current;
+        if (delivery && result.data.some(message => message.senderId === currentUserId && message.clientMessageId === delivery.id)) {
+          pendingSend.current = null;
+          setRetryDelivery(false);
+          deliveryBlocked.current = false;
+          setDeliveryRejected(false);
+          if (!composer.current.editing && currentDraft.current.trim() === delivery.content) {
+            currentDraft.current = "";
+            originalDraftSetter.current("");
+            composer.current.reply = null;
+            setReply(null);
+          }
+          setComposerNotice("Your previous message was delivered.");
+        }
         // Composer targets may be older than the loaded window. Only an explicit
         // deletion invalidates them; an absent target in a reset is not proof.
         const changed = new Map(result.data.map(message => [message.id, message]));
@@ -710,7 +732,7 @@ function ConversationPane({
     } finally {
       syncBusy.current = false;
     }
-  }, [conversation.id, markVisibleRead, clearPrivateMessages]);
+  }, [conversation.id, currentUserId, markVisibleRead, clearPrivateMessages]);
   useVisiblePolling(refresh, 3000);
 
   const older = async () => {
@@ -749,49 +771,63 @@ function ConversationPane({
       if (mounted.current) setLoadingOlder(false);
     }
   };
-  const send = async () => {
-    if (denied.current || unavailableEdit.current || !draft.trim() || sendBusy.current) return;
+  const send = async (withoutReply = false) => {
+    if (denied.current || unavailableEdit.current || (!draft.trim() && !pendingSend.current) || sendBusy.current || (deliveryBlocked.current && !withoutReply)) return;
+    if (withoutReply) {
+      pendingSend.current = null;
+      setRetryDelivery(false);
+      deliveryBlocked.current = false;
+      setDeliveryRejected(false);
+      composer.current.reply = null;
+      setReply(null);
+    }
     const generation = operationGeneration.current;
     sendBusy.current = true;
     const content = draft.trim();
     setSending(true);
     try {
-      if (
-        !pendingSend.current ||
-        pendingSend.current.content !== content ||
-        pendingSend.current.replyId !== reply?.id
-      )
-        pendingSend.current = {
-          content,
-          replyId: reply?.id,
-          id: crypto.randomUUID(),
-        };
+      if (!editing && !pendingSend.current)
+        pendingSend.current = { content, replyId: withoutReply ? undefined : reply?.id, id: crypto.randomUUID() };
+      const delivery = editing ? null : pendingSend.current;
       const result = editing
         ? await editMessage(editing.id, currentUserId, content)
-        : await sendMessage(
-            conversation.id,
-            currentUserId,
-            content,
-            reply?.id,
-            pendingSend.current.id,
-          );
+        : await sendMessage(conversation.id, currentUserId, delivery!.content, delivery!.replyId, delivery!.id);
       if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
+        if (delivery && pendingSend.current !== delivery) return;
+        if (delivery?.replyId && "code" in result && result.code === "BAD_REQUEST") {
+          deliveryBlocked.current = true;
+          setDeliveryRejected(true);
+          setComposerNotice("Your reply was not delivered. You can send your draft without a reply.");
+        }
         if ("code" in result && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
           clearPrivateMessages(result.error || "This conversation is unavailable.");
-        else toast.error(
-          result.error || "Could not send your message. Your draft is saved.",
-        );
+        else {
+          if (delivery) setRetryDelivery(true);
+          if (delivery && "code" in result && ["BAD_REQUEST", "RATE_LIMITED"].includes(result.code || "") && !deliveryBlocked.current)
+          {
+            pendingSend.current = null;
+            setRetryDelivery(false);
+          }
+          toast.error(result.error || "Could not send your message. Your draft is saved.");
+        }
         return;
       }
+      if (delivery && pendingSend.current !== delivery) return;
       if (editing) cancelEditing();
-      else {
+      else if (currentDraft.current.trim() === delivery!.content) {
+        currentDraft.current = "";
         setDraft("");
         composer.current.reply = null;
         setReply(null);
         setComposerNotice("");
       }
-      pendingSend.current = null;
+      if (!editing) {
+        pendingSend.current = null;
+        setRetryDelivery(false);
+      }
+      deliveryBlocked.current = false;
+      setDeliveryRejected(false);
       setEditing(null);
       await refresh();
       if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
@@ -803,7 +839,11 @@ function ConversationPane({
         inputRef.current?.focus();
       });
     } catch {
-      if (mounted.current && !denied.current && generation === operationGeneration.current) toast.error("Could not send your message. Your draft is saved.");
+      if (mounted.current && !denied.current && generation === operationGeneration.current && (editing || pendingSend.current)) {
+        if (!editing) setRetryDelivery(true);
+        setComposerNotice("Delivery is unconfirmed. Retry sends the same message; your draft is kept.");
+        toast.error("Could not send your message. Your draft is saved.");
+      }
     } finally {
       sendBusy.current = false;
       if (mounted.current) setSending(false);
@@ -929,7 +969,7 @@ function ConversationPane({
               index === 0 || messages[index - 1].senderId !== message.senderId
             }
             onReply={(value) => {
-              if (sendBusy.current) return;
+              if (sendBusy.current || pendingSend.current) return;
               if (composeBeforeEdit.current) {
                 setDraft(composeBeforeEdit.current.draft);
                 composeBeforeEdit.current = null;
@@ -943,7 +983,7 @@ function ConversationPane({
               inputRef.current?.focus();
             }}
             onEdit={(value) => {
-              if (sendBusy.current) return;
+              if (sendBusy.current || pendingSend.current) return;
               if (!composeBeforeEdit.current)
                 composeBeforeEdit.current = { draft, reply };
               setComposerNotice("");
@@ -967,6 +1007,7 @@ function ConversationPane({
       </div>
       <div className="shrink-0 border-t border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
         {composerNotice && <p role="status" className="mb-2 text-sm text-neutral-500">{composerNotice}</p>}
+        {deliveryRejected && <button type="button" disabled={sending || accessDenied || !draft.trim()} className="secondary-button mb-2" onClick={() => void send(true)}>Send without reply</button>}
         {(reply || editing) && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-neutral-100 p-3 text-sm dark:bg-neutral-800">
             <span className="min-w-0 truncate">
@@ -1019,11 +1060,11 @@ function ConversationPane({
           />
           <button
             type="submit"
-            aria-label={editing ? "Save message" : "Send message"}
-            disabled={!draft.trim() || sending || accessDenied || editUnavailable}
+            aria-label={editing ? "Save message" : retryDelivery ? "Retry delivery" : "Send message"}
+            disabled={(!draft.trim() && !retryDelivery) || sending || accessDenied || editUnavailable || deliveryRejected}
             className="primary-button min-h-11 shrink-0 px-4 py-2.5"
           >
-            {sending ? "Sending…" : editing ? "Save" : "Send"}
+            {sending ? "Sending…" : editing ? "Save" : retryDelivery ? "Retry delivery" : "Send"}
           </button>
         </form>
         <p className="mt-1 text-xs text-neutral-500">
