@@ -12,7 +12,7 @@ export async function createConversation(
   participantIds: string[],
   name?: string,
 ) {
-  if (!(await getActionUserId(currentUserId))) return unauthorizedAction;
+  if (!(await getActionUserId(currentUserId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const result = await messagesService.createConversation(
     currentUserId,
     participantIds,
@@ -30,7 +30,7 @@ export async function sendMessage(
   replyToId?: string,
   clientMessageId?: string,
 ) {
-  if (!(await getActionUserId(senderId))) return unauthorizedAction;
+  if (!(await getActionUserId(senderId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const result = await messagesService.sendMessage(
     conversationId,
     senderId,
@@ -47,7 +47,7 @@ export async function archiveConversation(
   conversationId: string,
   userId: string,
 ) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const result = await messagesService.archiveConversation(
     conversationId,
     userId,
@@ -57,7 +57,7 @@ export async function archiveConversation(
 }
 
 export async function getConversations(userId: string, cursor?: string) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   return messagesService.getConversationPage(userId, cursor);
 }
 
@@ -66,7 +66,7 @@ export async function editMessage(
   userId: string,
   newContent: string,
 ) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const result = await messagesService.editMessage(
     messageId,
     userId,
@@ -77,7 +77,7 @@ export async function editMessage(
 }
 
 export async function deleteMessage(messageId: string, userId: string) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const result = await messagesService.deleteMessage(messageId, userId);
   if (result.success) revalidatePath("/dashboard/messages");
   return result;
@@ -88,7 +88,7 @@ export async function reactToMessage(
   userId: string,
   emoji: string,
 ) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const result = await messagesService.reactToMessage(messageId, userId, emoji);
   if (result.success) revalidatePath("/dashboard/messages");
   return result;
@@ -100,11 +100,8 @@ export async function getMessages(
   limit = 30,
 ) {
   const userId = await getActionUserId();
-  if (
-    !userId ||
-    !(await messagesService.isConversationParticipant(conversationId, userId))
-  )
-    return { ...unauthorizedAction, data: [], nextCursor: null };
+  if (!userId)
+    return { ...unauthorizedAction, data: [], nextCursor: null, code: "UNAUTHENTICATED" as const };
   return messagesService.getAuthorizedMessages(
     conversationId,
     userId,
@@ -118,7 +115,7 @@ export async function markAsRead(
   userId: string,
   throughMessageId?: string,
 ) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   return messagesService.markAsRead(conversationId, userId, throughMessageId);
 }
 
@@ -136,7 +133,7 @@ export async function getOrCreateTripConversation(
   tripId: string,
   currentUserId: string,
 ) {
-  if (!(await getActionUserId(currentUserId))) return unauthorizedAction;
+  if (!(await getActionUserId(currentUserId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const result = await messagesService.getOrCreateTripConversation(
     tripId,
     currentUserId,
@@ -147,13 +144,13 @@ export async function getOrCreateTripConversation(
 
 export async function getMessage(messageId: string) {
   const userId = await getActionUserId();
-  if (!userId) return unauthorizedAction;
+  if (!userId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   return messagesService.getMessage(messageId, userId);
 }
 
 export async function getConversation(conversationId: string) {
   const userId = await getActionUserId();
-  if (!userId) return unauthorizedAction;
+  if (!userId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   return messagesService.getConversation(userId, conversationId);
 }
 
