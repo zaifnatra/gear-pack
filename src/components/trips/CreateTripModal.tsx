@@ -7,6 +7,8 @@ import type { Friend } from "@/types/entities";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { TripType, Difficulty } from "@prisma/client";
+import { DestinationPicker } from "./DestinationPicker";
+import type { Destination } from "@/lib/destinations";
 
 const TRIP_TYPES = {
   DAY_HIKE: "Day hike",
@@ -56,6 +58,19 @@ export function CreateTripModal({
   const [elevation, setElevation] = useState("");
   const [description, setDescription] = useState("");
   const [externalUrl, setExternalUrl] = useState("");
+  const [destination, setDestination] = useState<Destination | null>(null);
+  const [destinationBusy, setDestinationBusy] = useState(false);
+  const destinationOperation = useRef(false);
+
+  const selectDestination = (next: Destination) => {
+    if (creating.current) return;
+    setName(previous => !previous.trim() || previous === destination?.name ? next.name.slice(0, 120) : previous);
+    setLocation(next.location.slice(0, 200));
+    setDistance(next.distanceKm !== undefined ? String(next.distanceKm) : "");
+    setElevation(next.elevationGainMeters !== undefined ? String(next.elevationGainMeters) : "");
+    setExternalUrl(previous => !previous || previous === destination?.sourceUrl ? next.sourceUrl || "" : previous);
+    setDestination(next);
+  };
 
   useEffect(() => {
     let active = true;
@@ -98,7 +113,7 @@ export function CreateTripModal({
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (creating.current || savedTripId) return;
+    if (creating.current || destinationOperation.current || savedTripId) return;
     creating.current = true;
     onBusyChange?.(true);
     setError("");
@@ -107,6 +122,8 @@ export function CreateTripModal({
         const result = await createTrip(userId, {
           name: name.trim(),
           location: location.trim() || undefined,
+          latitude: destination?.latitude,
+          longitude: destination?.longitude,
           startDate,
           endDate: endDate || undefined,
           type,
@@ -228,6 +245,7 @@ export function CreateTripModal({
           {error}
         </p>
       )}
+      <DestinationPicker selected={destination} onSelect={selectDestination} disabled={isPending} onBusyChange={busy => { destinationOperation.current = busy; setDestinationBusy(busy); }} />
       <div className="space-y-2">
         <label htmlFor="trip-name" className="text-sm font-medium">
           Trip Name
@@ -252,7 +270,15 @@ export function CreateTripModal({
           id="trip-location"
           maxLength={200}
           value={location}
-          onChange={(event) => setLocation(event.target.value)}
+          onChange={(event) => {
+            setLocation(event.target.value);
+            if (destination) {
+              if (externalUrl === destination.sourceUrl) setExternalUrl("");
+              if (destination.distanceKm !== undefined && distance === String(destination.distanceKm)) setDistance("");
+              if (destination.elevationGainMeters !== undefined && elevation === String(destination.elevationGainMeters)) setElevation("");
+              setDestination(null);
+            }
+          }}
           placeholder="Park, trail, or meeting place"
           className="field"
         />
@@ -386,7 +412,7 @@ export function CreateTripModal({
       </details>
       <button
         type="submit"
-        disabled={isPending || !name.trim()}
+        disabled={isPending || destinationBusy || !name.trim()}
         className="primary-button w-full"
       >
         {isPending ? "Creating trip…" : "Create Trip"}

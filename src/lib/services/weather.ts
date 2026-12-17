@@ -13,16 +13,20 @@ export async function getTripWeather(
   location: string,
   startDate: string,
   endDate?: string,
+  coordinates?: { latitude: number; longitude: number },
 ): Promise<TripWeather> {
   try {
-    if (!location) return { error: 'No location provided' }
+    if (!location && !coordinates) return { error: 'No location provided' }
+    if (coordinates && (!Number.isFinite(coordinates.latitude) || Math.abs(coordinates.latitude) > 90 ||
+      !Number.isFinite(coordinates.longitude) || Math.abs(coordinates.longitude) > 180))
+      return { error: 'Choose valid trip coordinates.' }
 
     const start = Date.parse(startDate)
     const end = Date.parse(endDate || startDate)
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
       return { error: 'Choose a valid date range.' }
     // 1. Geocode
-    const candidates = await geocodeLocationName(location, 1)
+    const candidates = coordinates ? [coordinates] : await geocodeLocationName(location, 1)
     if (!candidates || candidates.length === 0) {
       return { error: 'Location not found' }
     }

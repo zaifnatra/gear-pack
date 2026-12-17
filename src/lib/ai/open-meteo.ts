@@ -53,9 +53,10 @@ export interface GeocodeResult {
     country?: string
     admin1?: string
     timezone?: string
+    countryCode?: string
 }
 
-export async function geocodeLocationName(name: string, limit = 5): Promise<GeocodeResult[]> {
+export async function geocodeLocationName(name: string, limit = 5, countryCode?: string): Promise<GeocodeResult[]> {
     const trimmed = name.trim()
     if (!trimmed) return []
 
@@ -64,8 +65,9 @@ export async function geocodeLocationName(name: string, limit = 5): Promise<Geoc
     url.searchParams.set("count", String(Math.max(1, Math.min(10, limit))))
     url.searchParams.set("language", "en")
     url.searchParams.set("format", "json")
+    if (countryCode) url.searchParams.set("countryCode", countryCode)
 
-    const res = await fetch(url.toString(), { method: "GET", signal: AbortSignal.timeout(8_000) })
+    const res = await fetch(url.toString(), { method: "GET", signal: AbortSignal.timeout(8_000), next: { revalidate: 3600 } })
     if (!res.ok) {
         const text = await res.text()
         throw new Error(`Open-Meteo geocoding failed (${res.status}): ${text}`)
@@ -74,7 +76,7 @@ export async function geocodeLocationName(name: string, limit = 5): Promise<Geoc
     const data = await res.json()
     const results: unknown[] = Array.isArray(data?.results) ? data.results : []
     return results
-        .filter((r): r is { name: string; latitude: number; longitude: number; country?: unknown; admin1?: unknown; timezone?: unknown } => {
+        .filter((r): r is { name: string; latitude: number; longitude: number; country?: unknown; admin1?: unknown; timezone?: unknown; country_code?: unknown } => {
             if (!r || typeof r !== 'object') return false
             const record = r as Record<string, unknown>
             return isFiniteNumber(record.latitude) && isFiniteNumber(record.longitude) && typeof record.name === 'string'
@@ -86,6 +88,7 @@ export async function geocodeLocationName(name: string, limit = 5): Promise<Geoc
             country: typeof r.country === "string" ? r.country : undefined,
             admin1: typeof r.admin1 === "string" ? r.admin1 : undefined,
             timezone: typeof r.timezone === "string" ? r.timezone : undefined,
+            ...(typeof r.country_code === "string" ? { countryCode: r.country_code } : {}),
         }))
 }
 

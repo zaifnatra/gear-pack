@@ -17,6 +17,7 @@ GearPack lets hiking friends browse each other’s gear closets and build trips 
 | Validation     | Zod                                         | Validates form and API inputs before writing data.                                                                                                                    |
 | Assistant      | Backboard                                   | PackBot threads, conversation history, and tool calls for outdoor planning. Access is gated by the user's `isPaid` field.                                             |
 | Weather        | Open-Meteo                                  | Forecast data for trip coordinates and dates.                                                                                                                         |
+| Destinations   | GeoNames / Open-Meteo, GPX, Scrapling       | Canadian place search and local route measurements; Scrapling parses authorized GPX exports in the offline Python importer. |
 | Testing        | Vitest, Testing Library, Happy DOM          | Database-backed service/API tests, interactive component tests, and unit tests.                                                                                       |
 | Delivery       | Vercel, GitHub Actions, Docker               | Vercel hosts Next.js; GitHub Actions runs checks. Docker provides an optional application container.                                                                    |
 
@@ -67,6 +68,23 @@ sequenceDiagram
 ```
 
 Borrowing tracks consent and possession separately. Owners approve lending, carriers accept carrying, and the owner confirms pickup. The carrier requests return; the owner confirms receipt. Outstanding physical loans prevent overlapping use or deletion of the gear, trip, or affected account.
+
+## Hikes and places
+
+Choose friends first, then search for a Canadian place or import an authorized GPX route in the trip form. A selected place supplies coordinates; GPX supplies the route name, starting point, calculated distance, and elevation gain when every point has elevation. Manual entry remains available. Changing the location clears stale route coordinates and derived measurements. The trip forecast uses its saved coordinates.
+
+```mermaid
+flowchart LR
+    Friends[Choose friends] --> Details[Trip destination]
+    Places[Canadian place search] --> Details
+    GPX[Local GPX file] --> Parse[Browser parser · measured route details]
+    Parse --> Details
+    Details --> Save[Save trip metadata]
+    Save --> Closets[Choose gear from friends' closets]
+    Save --> Forecast[Forecast at saved coordinates]
+```
+
+GPX track points stay on the device; only trip details are saved. Separate track segments remain separate when measuring distance and gain. Place search uses GeoNames via Open-Meteo, not an AllTrails trail catalog. GPX measurements are estimates; difficulty, walking time, closures, and access conditions are not inferred. See [hike import setup](docs/HIKE_PLANNING.md) for the pinned Scrapling importer and data-source limits.
 
 ```mermaid
 stateDiagram-v2

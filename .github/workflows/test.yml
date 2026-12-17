@@ -14,6 +14,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gpx-importer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: scripts/trails/requirements.txt
+      - run: python -m pip install -r scripts/trails/requirements.txt
+      - run: python -m unittest discover -s scripts/trails -p 'test_*.py'
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
