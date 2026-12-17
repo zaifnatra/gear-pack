@@ -994,31 +994,31 @@ export async function getOrCreateTripConversation(
   currentUserId: string,
 ) {
   try {
-    if (!(await isTripParticipant(tripId, currentUserId)))
-      return {
-        success: false,
-        error: "Join this trip before opening its chat.",
-      };
-    // 1. Check if conversation already linked
-    const trip = await prisma.trip.findUnique({
-      where: { id: tripId },
-      include: {
-        conversation: true,
-        participants: {
-          where: { status: "ACCEPTED" },
-          select: { userId: true },
-        },
-      },
-    });
-
-    if (!trip) return { success: false, error: "Trip not found" };
-
-    const allUserIds = [
-      ...new Set([...trip.participants.map((p) => p.userId), currentUserId]),
-    ];
     const conversation = await prisma.$transaction(async (tx) => {
       await lockInboxKey(tx, `trip-chat:${tripId}`);
-      return tx.conversation.upsert({
+      // Invitations use trip -> account locks. Read the roster only after
+      // taking the same trip lock, so an accepted member cannot be removed by
+      // an opener that captured an older roster.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))`;
+      const trip = await tx.trip.findUnique({
+        where: { id: tripId },
+        select: {
+          name: true,
+          organizerId: true,
+          participants: { where: { status: "ACCEPTED" }, select: { userId: true } },
+        },
+      });
+      if (!trip || !trip.participants.some(person => person.userId === currentUserId)) return null;
+      const roster = [...new Set(trip.participants.map(person => person.userId))].sort();
+      const accounts = [...new Set([...roster, trip.organizerId])].sort();
+      for (const userId of accounts)
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+      const deleting = new Set((await tx.accountDeletionJob.findMany({
+        where: { userId: { in: accounts } }, select: { userId: true },
+      })).map(job => job.userId));
+      if (deleting.has(currentUserId) || deleting.has(trip.organizerId)) return null;
+      const allUserIds = roster.filter(userId => !deleting.has(userId));
+      const row = await tx.conversation.upsert({
         where: { tripId },
         create: {
           isGroup: true,
@@ -1037,11 +1037,16 @@ export async function getOrCreateTripConversation(
           },
         },
       });
+      await tx.conversationParticipant.updateMany({
+        where: { conversationId: row.id, userId: currentUserId },
+        data: { isArchived: false },
+      });
+      return row;
     });
-    await prisma.conversationParticipant.updateMany({
-      where: { conversationId: conversation.id, userId: currentUserId },
-      data: { isArchived: false },
-    });
+    if (!conversation) return {
+      success: false, code: "FORBIDDEN" as const,
+      error: "Join an available trip before opening its chat.",
+    };
     return { success: true, conversationId: conversation.id };
   } catch {
     console.error(JSON.stringify({ event: "failed_to_get_create_trip_chat" }));
