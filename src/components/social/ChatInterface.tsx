@@ -105,7 +105,7 @@ function ChatSession({
       const result = await getConversations(currentUserId);
       if (version !== sidebarVersion.current) return;
       if (!result.success || !result.data) {
-        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED"))
+        if ("code" in result && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
           clearPrivateInbox(result.error || "This inbox is unavailable.");
         else setError(result.error || "Could not load conversations.");
         return;
@@ -141,7 +141,7 @@ function ChatSession({
       const result = await getConversations(currentUserId, conversationCursor);
       if (version !== sidebarVersion.current) return;
       if (!result.success || !result.data) {
-        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED"))
+        if ("code" in result && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
           clearPrivateInbox(result.error || "This inbox is unavailable.");
         else toast.error(result.error || "Could not load conversations.");
         return;
@@ -631,7 +631,7 @@ function ConversationPane({
         if (!result.success) {
           if (
             "code" in result &&
-            (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED")
+            ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || "")
           ) {
             clearPrivateMessages(result.error || "This conversation is unavailable.");
           }
@@ -687,7 +687,7 @@ function ConversationPane({
       const result = await getMessages(conversation.id, cursor);
       if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
-        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED"))
+        if ("code" in result && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
           clearPrivateMessages(result.error || "This conversation is unavailable.");
         else toast.error(result.error || "Could not load older messages.");
         return;
@@ -740,7 +740,7 @@ function ConversationPane({
           );
       if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
-        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED"))
+        if ("code" in result && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
           clearPrivateMessages(result.error || "This conversation is unavailable.");
         else toast.error(
           result.error || "Could not send your message. Your draft is saved.",
@@ -779,7 +779,7 @@ function ConversationPane({
       const result = await operation();
       if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
-        if (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED")
+        if (["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
           clearPrivateMessages(result.error || "This conversation is unavailable.");
         else toast.error(result.error || "Could not update message.");
         return;

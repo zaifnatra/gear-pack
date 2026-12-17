@@ -60,6 +60,7 @@ function ProfileFormSession({ initialData }: ProfileFormProps) {
     })
 
     const avatarUrl = useWatch({ control, name: 'avatarUrl' })
+    const [failedAvatar, setFailedAvatar] = useState<string | null>(null)
 
     async function onImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
         const file = event.target.files?.[0]
@@ -139,13 +140,16 @@ function ProfileFormSession({ initialData }: ProfileFormProps) {
             {/* Avatar Preview & Upload */}
             <div className="flex items-center gap-6">
                 <div className="relative h-20 w-20 overflow-hidden rounded-full border border-neutral-200 bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-800">
-                    {avatarUrl ? (
+                    {avatarUrl && avatarUrl !== failedAvatar ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                             src={avatarUrl}
                             alt="Avatar preview"
                             className="h-full w-full object-cover"
+                            onError={() => setFailedAvatar(avatarUrl)}
                         />
+                    ) : avatarUrl ? (
+                        <p role="status" className="px-2 text-center text-[10px] text-neutral-500 dark:text-neutral-400">Avatar unavailable</p>
                     ) : (
                         <div className="flex h-full w-full items-center justify-center text-neutral-400">
                             <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>

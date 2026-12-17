@@ -36,6 +36,8 @@ export default async function TripDetailsPage({
     redirect(`/login?next=${encodeURIComponent(next.pathname + next.search)}`);
   }
   const result = await getTrip(id, user.id);
+  if (!result.success && result.code === "UNAVAILABLE")
+    throw new Error("Could not load this trip.");
   if (!result || !result.success || !result.trip) notFound();
   const trip = result.trip;
   const isJoined = trip.participants.some(

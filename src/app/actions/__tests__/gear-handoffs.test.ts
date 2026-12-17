@@ -570,9 +570,10 @@ describe("crew gear handoffs", () => {
       );
     },
   );
-  it.each(["organizer", "owner", "carrier"] as const)("allows the active actual party to settle a physical loan when the %s is deleting", async role => {
+  it.each((["organizer", "owner", "carrier"] as const).flatMap(role => (["PENDING", "RUNNING", "FAILED", "COMPLETE"] as const).map(status => ({ role, status }))))("allows active loan parties to settle while $role has $status intent without notifying them", async ({ role, status }) => {
     const row = await handedOver();
-    await prisma.accountDeletionJob.create({ data: { userId: { organizer, owner, carrier }[role].id, status: "FAILED" } });
+    await prisma.notification.deleteMany({ where: { sourceId: row.id } });
+    await prisma.accountDeletionJob.create({ data: { userId: { organizer, owner, carrier }[role].id, status } });
     if (role === "carrier") {
       expect((await setGearCommitment(row.id, carrier.id, "REQUEST_RETURN")).success).toBe(false);
       await prisma.tripGear.update({ where: { id: row.id }, data: { returnRequestedAt: new Date() } });
@@ -582,6 +583,8 @@ describe("crew gear handoffs", () => {
       if (role === "owner") expect((await setGearCommitment(row.id, owner.id, "CONFIRM_RETURN")).success).toBe(false);
       else expect((await setGearCommitment(row.id, owner.id, "CONFIRM_RETURN")).success).toBe(true);
     }
+    const deletingId = { organizer, owner, carrier }[role].id;
+    expect(await prisma.notification.count({ where: { userId: deletingId, sourceId: row.id } })).toBe(0);
     expect((await setGearCommitment(row.id, organizer.id, "CONFIRM_RETURN")).success).toBe(false);
     expect((await prisma.gearItem.findUniqueOrThrow({ where: { id: gear.id } })).userId).toBe(owner.id);
   });
@@ -592,13 +595,13 @@ describe("crew gear handoffs", () => {
     const requests = await Promise.all(Array.from({ length: 4 }, () => setGearCommitment(row.id, carrier.id, "REQUEST_RETURN")));
     expect(requests.every(result => result.success)).toBe(true);
     const requested = await prisma.tripGear.findUniqueOrThrow({ where: { id: row.id } });
-    expect(await prisma.notification.count({ where: { sourceId: row.id } })).toBe(before + 2);
+    expect(await prisma.notification.count({ where: { sourceId: row.id } })).toBe(before + 1);
     const confirms = await Promise.all(Array.from({ length: 4 }, () => setGearCommitment(row.id, owner.id, "CONFIRM_RETURN")));
     expect(confirms.every(result => result.success)).toBe(true);
     const returned = await prisma.tripGear.findUniqueOrThrow({ where: { id: row.id } });
     expect(returned.returnRequestedAt).toEqual(requested.returnRequestedAt);
     expect(returned.returnedAt).toBeInstanceOf(Date);
-    expect(await prisma.notification.count({ where: { sourceId: row.id } })).toBe(before + 4);
+    expect(await prisma.notification.count({ where: { sourceId: row.id } })).toBe(before + 2);
   });
   it("keeps listed gear out of new proposals and rejects accepting legacy proposals while listed", async () => {
     const row = await proposal();

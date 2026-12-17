@@ -174,9 +174,15 @@ async function notifyChange(
       ),
     ),
   ];
-  if (recipients.length)
+  // Physical returns may proceed with deleting counterparties. Their account
+  // locks are already held, but they must not receive new private notices.
+  const deleting = new Set((await tx.accountDeletionJob.findMany({
+    where: { userId: { in: recipients } }, select: { userId: true },
+  })).map(job => job.userId));
+  const activeRecipients = recipients.filter(userId => !deleting.has(userId));
+  if (activeRecipients.length)
     await tx.notification.createMany({
-      data: recipients.map((userId) => ({
+      data: activeRecipients.map((userId) => ({
         userId,
         type: "SYSTEM" as const,
         sourceId: row.id,

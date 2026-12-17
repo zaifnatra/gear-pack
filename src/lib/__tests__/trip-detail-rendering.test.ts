@@ -117,6 +117,19 @@ it("does not read packing gear when the authorized detail snapshot denies access
   expect(mocks.trip).toHaveBeenCalledExactlyOnceWith("trip", "viewer");
   expect(mocks.gear).not.toHaveBeenCalled();
 });
+it("offers error-boundary recovery for an unavailable trip read", async () => {
+  mocks.trip.mockResolvedValue({ success: false, trip: null, code: "UNAVAILABLE" });
+  await expect(render()).rejects.toThrow("Could not load this trip.");
+  expect(mocks.gear).not.toHaveBeenCalled();
+});
+it.each(["FORBIDDEN", "UNAUTHENTICATED"])(
+  "keeps an inaccessible trip hidden for %s",
+  async (code) => {
+    mocks.trip.mockResolvedValue({ success: false, trip: null, code });
+    await expect(render()).rejects.toThrow("not-found");
+    expect(mocks.gear).not.toHaveBeenCalled();
+  },
+);
 it.each(["INVITED", "DECLINED"])(
   "does not request the packing list for a %s observer",
   async (status) => {

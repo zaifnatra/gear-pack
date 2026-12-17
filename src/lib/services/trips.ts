@@ -616,7 +616,12 @@ export async function getTrip(tripId: string, viewerId?: string) {
     );
   } catch (error) {
     console.error("Failed to fetch trip:", error);
-    return { success: false, trip: null, error: "Could not load this trip." };
+    return {
+      success: false,
+      trip: null,
+      error: "Could not load this trip.",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 

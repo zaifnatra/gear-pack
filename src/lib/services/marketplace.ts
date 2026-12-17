@@ -478,24 +478,27 @@ async function transition(
   if (!idSchema.safeParse(id).success) return fail("Listing not found.");
   try {
     return await prisma.$transaction(async (tx) => {
-      if (operation === "sold") {
-        const reference = await tx.marketplaceListing.findUnique({
-          where: { id },
-          select: { sellerId: true },
-        });
-        if (!reference) return fail("Listing not found.");
-        if (
-          !(await accountsActive(tx, [
-            userId,
-            reference.sellerId,
-            confirmation!.buyerId,
-          ]))
-        )
-          return fail("An account in this sale is being removed.", "CONFLICT");
-      }
+      const reference = await tx.marketplaceListing.findUnique({
+        where: { id }, select: { sellerId: true, reservedById: true },
+      });
+      if (!reference) return fail("Listing not found.");
+      const accountIds = [...new Set([
+        userId, reference.sellerId, reference.reservedById,
+        operation === "sold" ? confirmation!.buyerId : null,
+      ].filter((id): id is string => !!id))].sort();
+      for (const accountId of accountIds)
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${accountId}`}, 0))`;
+      const deleting = new Set((await tx.accountDeletionJob.findMany({
+        where: { userId: { in: accountIds } }, select: { userId: true },
+      })).map(job => job.userId));
+      if (operation === "sold" && deleting.size)
+        return fail("An account in this sale is being removed.", "CONFLICT");
       const listing = await current(tx, id);
       if (!listing || (operation === "sold" && listing.currency !== "CAD"))
         return fail("Listing not found.");
+      if (listing.sellerId !== reference.sellerId ||
+          (listing.reservedById !== reference.reservedById && listing.reservedById !== null))
+        return fail("The reservation changed. Refresh and try again.", "CONFLICT");
       if (
         operation === "cancel"
           ? listing.reservedById !== userId
@@ -545,7 +548,7 @@ async function transition(
       });
       const recipient =
         operation === "cancel" ? listing.sellerId : listing.reservedById;
-      if (recipient)
+      if (recipient && !deleting.has(recipient))
         await notify(
           tx,
           recipient,

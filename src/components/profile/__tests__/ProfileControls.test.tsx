@@ -204,6 +204,18 @@ describe('profile and account controls', () => {
     expect(screen.getByLabelText(/Change Avatar/)).not.toBeDisabled()
     expect(mocks.publicUrl).not.toHaveBeenCalled()
   })
+  it('shows a failed avatar fallback and permits a new uploaded preview', async () => {
+    render(<ProfileForm initialData={{ ...initial, avatarUrl: 'https://example.com/missing.png' }} />)
+    fireEvent.error(screen.getByAltText('Avatar preview'))
+    expect(screen.getByRole('status')).toHaveTextContent('Avatar unavailable')
+    expect(screen.queryByAltText('Avatar preview')).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/Change Avatar/)).toBeEnabled()
+    await userEvent.upload(screen.getByLabelText(/Change Avatar/), new File(['image'], 'new.png', { type: 'image/png' }))
+    const preview = await screen.findByAltText('Avatar preview')
+    expect(preview).toHaveAttribute('src', `https://example.com/avatars/${mocks.upload.mock.calls[0][0]}`)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(mocks.profile).not.toHaveBeenCalled()
+  })
   it('rejects mismatched passwords before submitting', async () => {
     render(<PasswordForm />)
     await userEvent.type(screen.getByLabelText('New Password'), 'password123')

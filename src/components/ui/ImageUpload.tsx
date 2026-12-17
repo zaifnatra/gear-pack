@@ -36,6 +36,7 @@ export function ImageUpload({
     localPreview.source === (initialUrl || null)
       ? localPreview.url
       : initialUrl || null;
+  const [failedPreview, setFailedPreview] = useState<string | null>(null);
   const setPreviewUrl = (url: string | null) =>
     setLocalPreview({ source: initialUrl || null, url });
 
@@ -151,17 +152,22 @@ export function ImageUpload({
   return (
     <div className="flex flex-col items-center gap-4">
       <div
-        className={`relative flex h-32 w-32 items-center justify-center overflow-hidden rounded-xl border-2 border-dashed transition-all
+        className={`relative flex h-32 w-32 items-center justify-center overflow-hidden rounded-xl border-2 border-dashed transition-all focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-emerald-700
         ${previewUrl ? "border-emerald-500 bg-black" : "border-neutral-300 bg-neutral-50 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:hover:bg-neutral-800"}`}
       >
-        {previewUrl ? (
+        {previewUrl && previewUrl !== failedPreview ? (
           // Native images support temporary blob URLs before the upload finishes.
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={previewUrl}
             alt="Preview"
             className="h-full w-full object-cover"
+            onError={() => setFailedPreview(previewUrl)}
           />
+        ) : previewUrl ? (
+          <p role="status" className="px-3 text-center text-xs text-white">
+            Preview unavailable. Choose another image.
+          </p>
         ) : (
           <div className="flex flex-col items-center text-neutral-400">
             <svg

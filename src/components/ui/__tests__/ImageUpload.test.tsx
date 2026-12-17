@@ -1,4 +1,4 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { ImageUpload } from "@/components/ui/ImageUpload";
@@ -57,6 +57,30 @@ describe("ImageUpload", () => {
       data: { user: { id: "owner-id" } },
       error: null,
     });
+  });
+  it("gives the keyboard-accessible picker a visible focus treatment", async () => {
+    render(<ImageUpload onUploadComplete={vi.fn()} />);
+    await userEvent.tab();
+    const input = screen.getByLabelText("Upload gear image");
+    expect(input).toHaveFocus();
+    expect(input.parentElement).toHaveClass(
+      "focus-within:outline-2",
+      "focus-within:outline-offset-2",
+      "focus-within:outline-emerald-700",
+    );
+    expect(input).toBeEnabled();
+  });
+  it("offers replacement after a preview fails and shows a new saved URL", () => {
+    const save = vi.fn();
+    const view = render(<ImageUpload initialUrl="https://example.com/missing.png" onUploadComplete={save} />);
+    fireEvent.error(screen.getByRole("img", { name: "Preview" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Preview unavailable. Choose another image.");
+    expect(screen.getByLabelText("Upload gear image")).toBeEnabled();
+    expect(screen.queryByRole("img", { name: "Preview" })).not.toBeInTheDocument();
+    view.rerender(<ImageUpload initialUrl="https://example.com/new.png" onUploadComplete={save} />);
+    expect(screen.getByRole("img", { name: "Preview" })).toHaveAttribute("src", "https://example.com/new.png");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
   });
   it("uploads through the authenticated SSR client, not the unauthenticated legacy singleton", async () => {
     const user = userEvent.setup();

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   jobs: new Map<
@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   deleteUser: vi.fn(),
   expired: vi.fn(),
   leases: vi.fn(),
+  transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => {
   const jobs = {
@@ -36,6 +37,8 @@ vi.mock("@/lib/prisma", () => {
         .length,
   };
   const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [],
     accountDeletionJob: jobs,
     marketplaceListing: {
       deleteMany: async () => ({ count: 0 }),
@@ -56,8 +59,7 @@ vi.mock("@/lib/prisma", () => {
         }
         return [];
       },
-      $transaction: async (callback: (client: typeof tx) => Promise<unknown>) =>
-        callback(tx),
+      $transaction: async (callback: (client: typeof tx) => Promise<unknown>, options?: unknown) => { mocks.transaction(options); return callback(tx) },
     },
   };
 });
@@ -70,12 +72,43 @@ vi.mock("@/lib/services/gear-uploads", () => ({
   lockProjectImage: vi.fn(),
   projectImageUrl: vi.fn(),
 }));
-import { runMaintenance } from "@/lib/services/accountDeletion";
+import { processAccountDeletion, runMaintenance } from "@/lib/services/accountDeletion";
 
 describe("maintenance job budget", () => {
+  beforeEach(() => vi.clearAllMocks());
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+  it("does not start final database cleanup after the provider consumes the deadline", async () => {
+    vi.useFakeTimers();
+    const started = Date.parse("2026-12-17T12:00:00Z");
+    vi.setSystemTime(started);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.jobs.clear();
+    mocks.jobs.set("expired", { id: "expired", userId: "expired", status: "PENDING", lastError: null });
+    mocks.transaction.mockClear();
+    mocks.deleteUser.mockClear();
+    mocks.deleteAuth.mockImplementationOnce(async () => {
+      vi.spyOn(Date, "now").mockReturnValueOnce(started + 99).mockReturnValue(started + 100);
+      return { error: null };
+    });
+    expect(await processAccountDeletion("expired", true, started + 100)).toMatchObject({ success: false });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+    expect(mocks.jobs.get("expired")).toMatchObject({ status: "FAILED", lastError: "database" });
+  });
+  it("bounds final transaction wait and timeout by the remaining deadline", async () => {
+    vi.useFakeTimers();
+    const started = Date.parse("2026-12-17T12:00:00Z");
+    vi.setSystemTime(started);
+    mocks.jobs.clear();
+    mocks.jobs.set("bounded", { id: "bounded", userId: "bounded", status: "PENDING", lastError: null });
+    mocks.transaction.mockClear();
+    mocks.deleteAuth.mockImplementationOnce(async () => { vi.setSystemTime(started + 50); return { error: null }; });
+    mocks.deleteUser.mockResolvedValue({ count: 1 });
+    expect(await processAccountDeletion("bounded", true, started + 100)).toMatchObject({ success: true });
+    expect(mocks.transaction).toHaveBeenCalledWith({ maxWait: 50, timeout: 50 });
   });
   it("expires a stalled auth call before processing the next eligible job", async () => {
     vi.useFakeTimers();
