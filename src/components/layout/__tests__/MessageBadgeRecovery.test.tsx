@@ -52,7 +52,7 @@ it("resets account state and ignores the previous account response", async () =>
     screen.getByRole("link", { name: "Messages, 2 unread conversations" }),
   ).toBeInTheDocument();
 });
-it("clears counts on lost authentication and retains confirmed counts on network failure", async () => {
+it.each(["UNAUTHENTICATED", "FORBIDDEN"])("clears counts on %s, preserves them offline, and recovers", async code => {
   mocks.count.mockResolvedValue({ success: true, count: 3 });
   render(<UnreadMessageBadge userId="owner" />);
   await screen.findByRole("link", { name: "Messages, 3 unread conversations" });
@@ -64,9 +64,12 @@ it("clears counts on lost authentication and retains confirmed counts on network
   ).toBeInTheDocument();
   mocks.count.mockResolvedValue({
     success: false,
-    code: "UNAUTHENTICATED",
+    code,
     count: 0,
   });
   fireEvent(window, new Event("gearpack:inbox-changed"));
   await screen.findByRole("link", { name: "Messages" });
+  mocks.count.mockResolvedValue({ success: true, count: 2 });
+  fireEvent(window, new Event("gearpack:inbox-changed"));
+  await screen.findByRole("link", { name: "Messages, 2 unread conversations" });
 });

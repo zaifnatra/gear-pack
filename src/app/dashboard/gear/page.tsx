@@ -1,11 +1,10 @@
 import { getGearItems } from "@/app/actions/gear"
 import { GearClosetView } from "@/components/gear/GearClosetView"
-import { createClient } from "@/lib/supabase/server"
+import { getCurrentUser } from "@/lib/server-session"
 import { redirect } from "next/navigation"
 
 export default async function GearPage() {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getCurrentUser()
 
     if (!user) {
         redirect('/login')

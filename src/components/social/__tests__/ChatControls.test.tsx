@@ -460,7 +460,7 @@ describe("chat controls", () => {
     );
     expect(input).toHaveValue("Meet at the trailhead");
     expect(input).toBeEnabled();
-    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await userEvent.click(screen.getByRole("button", { name: "Retry delivery" }));
     await waitFor(() => expect(input).toHaveValue(""));
   });
 
@@ -773,19 +773,97 @@ describe("chat controls", () => {
       expect(mocks.read).toHaveBeenCalledWith("chat", "owner", "second"),
     );
   });
+  it("retries the exact pending reply after sync clears its deleted target", async () => {
+    const target = { id: "target", content: "Target", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
+    mocks.messages.mockResolvedValue({ success: true, data: [target] });
+    mocks.send.mockRejectedValueOnce(new Error("lost response"));
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const input = await screen.findByLabelText("Message");
+    await userEvent.type(input, "Original reply");
+    await userEvent.click(await screen.findByLabelText("Message options"));
+    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+    await userEvent.click(screen.getByRole("button", { name: /Send message|Retry delivery/ }));
+    await waitFor(() => expect(input).toBeEnabled());
+    mocks.sync.mockResolvedValue({ success: true, data: [{ ...target, deletedAt: new Date(), content: "This message was deleted" }], createdIds: [], cursor: "2" });
+    fireEvent(document, new Event("visibilitychange"));
+    await screen.findByText(/message you were replying to was deleted/);
+    expect(screen.getByRole("button", { name: "Retry delivery" })).toBeEnabled();
+    await userEvent.clear(input); await userEvent.type(input, "New draft");
+    await userEvent.click(screen.getByRole("button", { name: /Send message|Retry delivery/ }));
+    await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
+    expect(mocks.send.mock.calls[1]).toEqual(mocks.send.mock.calls[0]);
+    expect(input).toHaveValue("New draft");
+  });
+  it("ignores a late transport failure after sync acknowledges the pending reply", async () => {
+    const target = { id: "target", content: "Target", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
+    mocks.messages.mockResolvedValue({ success: true, data: [target] });
+    let reject!: (error: Error) => void;
+    mocks.send.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const input = await screen.findByLabelText("Message");
+    await userEvent.type(input, "Original reply");
+    await userEvent.click(await screen.findByLabelText("Message options"));
+    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+    await userEvent.click(screen.getByRole("button", { name: /Send message|Retry delivery/ }));
+    const delivered = { ...target, id: "delivered", content: "Original reply", clientMessageId: mocks.send.mock.calls[0][4] };
+    mocks.sync.mockResolvedValue({ success: true, data: [{ ...target, deletedAt: new Date(), content: "This message was deleted" }, delivered], createdIds: [delivered.id], cursor: "2" });
+    fireEvent(document, new Event("visibilitychange"));
+    await screen.findByText("Your previous message was delivered.");
+    await act(async () => reject(new Error("late")));
+    expect(input).toHaveValue("");
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+  it.each([false, true])("acknowledges a synced pending delivery and preserves edited draft=%s", async edited => {
+    mocks.send.mockRejectedValueOnce(new Error("lost response"));
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const input = await screen.findByLabelText("Message");
+    await userEvent.type(input, "Original draft");
+    await userEvent.click(screen.getByRole("button", { name: /Send message|Retry delivery/ }));
+    await waitFor(() => expect(input).toBeEnabled());
+    if (edited) { await userEvent.clear(input); await userEvent.type(input, "New draft"); }
+    const delivered = { id: "delivery", clientMessageId: mocks.send.mock.calls[0][4], content: "Original draft", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
+    mocks.sync.mockResolvedValue({ success: true, data: [delivered], createdIds: [delivered.id], cursor: "2" });
+    fireEvent(document, new Event("visibilitychange"));
+    await screen.findByText("Your previous message was delivered.");
+    expect(input).toHaveValue(edited ? "New draft" : "");
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+  it("offers a deliberate nonreply send only after the exact retry is definitely rejected", async () => {
+    const target = { id: "target", content: "Target", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
+    mocks.messages.mockResolvedValue({ success: true, data: [target] });
+    mocks.send.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ success: false, code: "BAD_REQUEST", error: "Reply unavailable" });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const input = await screen.findByLabelText("Message");
+    await userEvent.type(input, "Keep draft");
+    await userEvent.click(await screen.findByLabelText("Message options"));
+    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+    await userEvent.click(screen.getByRole("button", { name: /Send message|Retry delivery/ }));
+    await waitFor(() => expect(input).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /Send message|Retry delivery/ }));
+    const explicit = await screen.findByRole("button", { name: "Send without reply" });
+    expect(mocks.send.mock.calls[1]).toEqual(mocks.send.mock.calls[0]);
+    expect(screen.getByRole("button", { name: /Send message|Retry delivery/ })).toBeDisabled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    await userEvent.click(explicit);
+    await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(3));
+    expect(mocks.send.mock.calls[2][3]).toBeUndefined();
+    expect(mocks.send.mock.calls[2][4]).not.toBe(mocks.send.mock.calls[0][4]);
+  });
   it("reuses a retry identifier if delivery fails after sending", async () => {
     mocks.send.mockRejectedValueOnce(new Error("connection lost"));
     render(
       <ChatInterface currentUserId="owner" initialConversationId="chat" />,
     );
     await userEvent.type(await screen.findByLabelText("Message"), "Retry this");
-    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await userEvent.click(screen.getByRole("button", { name: /Send message|Retry delivery/ }));
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Send message" }),
+        screen.getByRole("button", { name: /Send message|Retry delivery/ }),
       ).toBeEnabled(),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await userEvent.click(screen.getByRole("button", { name: /Send message|Retry delivery/ }));
     await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
     expect(mocks.send.mock.calls[0][4]).toBeTruthy();
     expect(mocks.send.mock.calls[0][4]).toBe(mocks.send.mock.calls[1][4]);

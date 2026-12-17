@@ -27,7 +27,8 @@ vi.mock("@/app/actions/marketplace", () => ({
   withdrawListing: vi.fn(),
   openListingConversation: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({
+vi.mock("next/navigation", async () => ({
+  ...await vi.importActual<typeof import("next/navigation")>("next/navigation"),
   useRouter: () => ({ push: mocks.push, refresh: vi.fn() }),
   redirect: (path: string) => {
     throw new Error(path);
@@ -173,4 +174,29 @@ describe("Marketplace routes", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByText("Closet item removed")).toBeInTheDocument();
   });
+});
+
+it('keeps public browsing and offers account retry during authentication outage', async () => {
+  mocks.viewer.mockRejectedValue(new Error('private provider failure'));
+  mocks.browse.mockResolvedValue({ success: true, data: [listing], nextCursor: null });
+  render(await MarketplacePage({ searchParams: Promise.resolve({}) }));
+  expect(screen.getByRole('link', { name: /Trail tent/ })).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Account options couldn’t load');
+  expect(screen.queryByRole('link', { name: 'Sell an item' })).not.toBeInTheDocument();
+});
+it('keeps a public listing and disables actions while authentication is uncertain', async () => {
+  mocks.viewer.mockRejectedValue(new Error('private provider failure'));
+  mocks.listing.mockResolvedValue({ success: true, data: listing });
+  render(await ListingPage({ params: Promise.resolve({ id: 'listing' }) }));
+  expect(screen.getByRole('heading', { name: 'Trail tent' })).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Account options couldn’t load');
+  expect(screen.getByRole('link', { name: 'Try again' })).toHaveAttribute('href', '/marketplace/listing');
+});
+it('keeps a public listing when a verified buyer reservation check throws', async () => {
+  mocks.viewer.mockResolvedValue('buyer');
+  mocks.listing.mockResolvedValue({ success: true, data: listing });
+  mocks.ownReservation.mockRejectedValue(new Error('private provider failure'));
+  render(await ListingPage({ params: Promise.resolve({ id: 'listing' }) }));
+  expect(screen.getByRole('heading', { name: 'Trail tent' })).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('couldn’t check your reservation');
 });

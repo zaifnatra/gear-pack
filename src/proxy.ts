@@ -26,23 +26,34 @@ export async function proxy(request: NextRequest) {
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   const isDashboard = request.nextUrl.pathname.startsWith('/dashboard')
   if (!url || !key) {
-    return isDashboard ? NextResponse.redirect(signInDestination(request)) : NextResponse.next()
+    return NextResponse.next()
   }
 
   let response = NextResponse.next({ request })
-  const supabase = createServerClient(url, key, {
-    cookies: {
-      getAll: () => request.cookies.getAll(),
-      setAll(cookies) {
-        cookies.forEach(({ name, value }) => request.cookies.set(name, value))
-        response = NextResponse.next({ request })
-        cookies.forEach(({ name, value, options }) => response.cookies.set(name, value, options))
+  let user
+  try {
+    const supabase = createServerClient(url, key, {
+      global: { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, {
+        ...init,
+        signal: AbortSignal.any([AbortSignal.timeout(8_000), ...(init?.signal ? [init.signal] : [])]),
+      }) },
+      cookies: {
+        getAll: () => request.cookies.getAll(),
+        setAll(cookies) {
+          cookies.forEach(({ name, value }) => request.cookies.set(name, value))
+          response = NextResponse.next({ request })
+          cookies.forEach(({ name, value, options }) => response.cookies.set(name, value, options))
+        },
       },
-    },
-  })
-  const { data: { user: authenticatedUser }, error: authError } = await supabase.auth.getUser()
-    .catch(() => ({ data: { user: null }, error: true }))
-  const user = authError ? null : authenticatedUser
+    })
+    const { data, error } = await supabase.auth.getUser()
+    if (error && !(error.name === 'AuthSessionMissingError' ||
+      (error.name === 'AuthApiError' && [400, 401, 403].includes(error.status ?? 0)))) return response
+    user = error ? null : data.user
+  } catch {
+    // The protected layout verifies again and provides retry for uncertain auth.
+    return response
+  }
   if ((isDashboard && !user) || (request.nextUrl.pathname === '/login' && user)) {
     const destination = user ? signedInDestination(request) : signInDestination(request)
     const redirect = NextResponse.redirect(destination)

@@ -13,6 +13,7 @@ interface Reaction {
 export interface Message {
   id: string;
   sequence?: number;
+  clientMessageId?: string | null;
   content: string;
   senderId: string;
   createdAt: Date;
