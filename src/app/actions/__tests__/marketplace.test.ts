@@ -1,4 +1,5 @@
 import { beforeEach, afterAll, describe, it, expect, vi } from "vitest";
+import type { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { prisma } from "@/lib/prisma";
@@ -204,6 +205,57 @@ describe("marketplace security and lifecycle", () => {
     });
     expect(notification?.link).toBe("/marketplace");
     expect((await service.getListing(row.id)).data).toBeNull();
+  });
+  it.each(["PENDING", "RUNNING", "FAILED", "COMPLETE"] as const)("suppresses cleanup notices to %s counterparties while preserving the transition", async status => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    await prisma.notification.deleteMany();
+    await prisma.accountDeletionJob.create({ data: { userId: buyer.id, status } });
+    expect(await service.withdrawListing(seller.id, row.id)).toMatchObject({ success: true });
+    expect(await prisma.notification.count()).toBe(0);
+    expect(await prisma.marketplaceListing.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: "WITHDRAWN", reservedById: null });
+    await prisma.accountDeletionJob.deleteMany();
+    const next = await listing();
+    await service.reserveListing(buyer.id, next.id);
+    await prisma.notification.deleteMany();
+    await prisma.accountDeletionJob.create({ data: { userId: seller.id, status } });
+    expect(await service.cancelReservation(buyer.id, next.id)).toMatchObject({ success: true });
+    expect(await prisma.notification.count()).toBe(0);
+    expect(await prisma.marketplaceListing.findUniqueOrThrow({ where: { id: next.id } })).toMatchObject({ status: "ACTIVE", reservedById: null });
+  });
+  it.each(["cancel", "withdraw"] as const)("preserves %s cleanup for deleting callers and notifies only the active counterparty", async operation => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    await prisma.notification.deleteMany();
+    const caller = operation === "cancel" ? buyer : seller;
+    const recipient = operation === "cancel" ? seller : buyer;
+    await prisma.accountDeletionJob.create({ data: { userId: caller.id, status: "FAILED" } });
+    expect(await (operation === "cancel" ? service.cancelReservation(caller.id, row.id) : service.withdrawListing(caller.id, row.id))).toMatchObject({ success: true });
+    expect(await prisma.notification.findMany()).toMatchObject([{ userId: recipient.id, sourceId: row.id }]);
+  });
+  it("rejects a changed cleanup buyer snapshot without locking a new account after the gear lock", async () => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    await prisma.notification.deleteMany();
+    const locks: string[] = [];
+    const original = prisma.$transaction.bind(prisma);
+    vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => original(async tx => callback(new Proxy(tx, {
+      get(target, property) {
+        if (property !== "$executeRaw") return Reflect.get(target, property);
+        return async (sql: TemplateStringsArray, key: string) => {
+          locks.push(key);
+          if (key === `marketplace:gear:${gear.id}`)
+            await prisma.marketplaceListing.update({ where: { id: row.id }, data: { reservedById: stranger.id } });
+          return target.$executeRaw(sql, key);
+        };
+      },
+    })))) as never);
+    expect(await service.withdrawListing(seller.id, row.id)).toMatchObject({ success: false, code: "CONFLICT" });
+    expect(locks.slice(0, 2)).toEqual([buyer.id, seller.id].sort().map(id => `account-delete:${id}`));
+    expect(locks).not.toContain(`account-delete:${stranger.id}`);
+    expect(await prisma.notification.count()).toBe(0);
+    expect(await prisma.marketplaceListing.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: "RESERVED", reservedById: stranger.id });
+    vi.restoreAllMocks();
   });
   it("completes a sale without removing or transferring closet gear", async () => {
     const row = await listing();
