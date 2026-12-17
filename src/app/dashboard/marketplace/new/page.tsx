@@ -26,7 +26,11 @@ export default async function NewListingPage({
         </p>
       </div>
       {result.success ? (
-        <ListingForm items={result.data || []} initialGearId={gear} />
+        <ListingForm
+          actorId={userId}
+          items={result.data || []}
+          initialGearId={gear}
+        />
       ) : (
         <p role="alert">
           Your gear closet could not be loaded. Please refresh and try again.

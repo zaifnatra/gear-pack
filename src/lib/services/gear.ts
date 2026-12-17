@@ -2,7 +2,29 @@ import { GearSchema } from "@/lib/api/schemas";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 import { validateGearUpload } from "@/lib/services/gear-uploads";
-import type { Condition } from "@prisma/client";
+import type { Condition, Prisma } from "@prisma/client";
+
+const lifecycleDenied = {
+  success: false as const,
+  data: undefined,
+  error: "This account is being deleted.",
+  code: "FORBIDDEN" as const,
+};
+
+async function lockActiveOwner(tx: Prisma.TransactionClient, userId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+  if (
+    await tx.accountDeletionJob.findUnique({
+      where: { userId },
+      select: { id: true },
+    })
+  )
+    return false;
+  return !!(await tx.user.findUnique({
+    where: { id: userId },
+    select: { id: true },
+  }));
+}
 
 export type GearItemInput = {
   name: string;
@@ -15,6 +37,13 @@ export type GearItemInput = {
 
 export async function getGearItems(userId: string, includePrivateNotes = true) {
   try {
+    if (
+      await prisma.accountDeletionJob.findUnique({
+        where: { userId },
+        select: { id: true },
+      })
+    )
+      return lifecycleDenied;
     const gear = await prisma.gearItem.findMany({
       where: {
         userId: userId,
@@ -70,6 +99,7 @@ export async function createGearItem(userId: string, data: GearItemInput) {
     }
 
     return await prisma.$transaction(async (tx) => {
+      if (!(await lockActiveOwner(tx, userId))) return lifecycleDenied;
       const imageError = await validateGearUpload(tx, userId, data.imageUrl);
       if (imageError)
         return {
@@ -126,6 +156,8 @@ export async function updateGearItem(
         error: "You are changing gear too quickly. Please try again later.",
       };
     return await prisma.$transaction(async (tx) => {
+      // Account deletion takes the owner lock before closet gear and images.
+      if (!(await lockActiveOwner(tx, userId))) return lifecycleDenied;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
       // Verify ownership
       const existing = await tx.gearItem.findUnique({
@@ -200,6 +232,8 @@ export async function updateGearItem(
 }
 
 export async function deleteGearItem(gearId: string, userId: string) {
+  // Removing unused gear remains safe while a failed deletion awaits retry.
+  // Existing listing and outstanding-loan checks still protect commitments.
   try {
     if (
       !(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000))

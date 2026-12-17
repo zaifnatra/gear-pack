@@ -9,11 +9,15 @@ import {
   reserveListing,
   withdrawListing,
 } from "@/app/actions/marketplace";
-import type { PublicListing } from "@/lib/services/marketplace";
+import type {
+  PublicListing,
+  SaleConfirmation,
+} from "@/lib/services/marketplace";
 import { ReservationDeadline } from "./ReservationDeadline";
 type ListingControlsProps = {
   listing: PublicListing;
   viewerId: string | null;
+  saleConfirmation?: SaleConfirmation | null;
   reservation?: {
     conversationId: string | null;
     reservedUntil: Date | null;
@@ -23,9 +27,14 @@ type ListingControlsProps = {
 export function ListingControls(props: ListingControlsProps) {
   // Refreshing the server page must also replace stale local reservation controls.
   const snapshot = JSON.stringify([
-    props.listing.id, props.listing.seller.id, props.viewerId,
-    props.listing.status, props.listing.reservedUntil,
-    props.reservation?.conversationId, props.reservation?.reservedUntil,
+    props.listing.id,
+    props.listing.seller.id,
+    props.viewerId,
+    props.listing.status,
+    props.listing.reservedUntil,
+    props.reservation?.conversationId,
+    props.reservation?.reservedUntil,
+    props.saleConfirmation,
   ]);
   return <ListingControlsSession key={snapshot} {...props} />;
 }
@@ -34,13 +43,16 @@ function ListingControlsSession({
   listing,
   viewerId,
   reservation,
+  saleConfirmation,
 }: ListingControlsProps) {
   const router = useRouter();
   const busy = useRef(false);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
+    return () => {
+      active.current = false;
+    };
   }, []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -49,30 +61,35 @@ function ListingControlsSession({
   );
   const [ownsReservation, setOwnsReservation] = useState(!!reservation);
   const [currentStatus, setCurrentStatus] = useState(listing.status);
-  const [reservedUntil, setReservedUntil] = useState(reservation?.reservedUntil || listing.reservedUntil);
+  const [reservedUntil, setReservedUntil] = useState(
+    reservation?.reservedUntil || listing.reservedUntil,
+  );
   useEffect(() => {
     if (currentStatus !== "RESERVED" || !reservedUntil) return;
     const expiresIn = new Date(reservedUntil).getTime() - Date.now();
-    const timer = window.setTimeout(() => {
-      setCurrentStatus("ACTIVE");
-      setOwnsReservation(false);
-      setReservedUntil(null);
-      setConfirmation(null);
-      router.refresh();
-    }, Math.max(0, Math.min(expiresIn, 2_147_483_647)));
+    const timer = window.setTimeout(
+      () => {
+        setCurrentStatus("ACTIVE");
+        setOwnsReservation(false);
+        setReservedUntil(null);
+        setConfirmation(null);
+        router.refresh();
+      },
+      Math.max(0, Math.min(expiresIn, 2_147_483_647)),
+    );
     return () => window.clearTimeout(timer);
   }, [currentStatus, reservedUntil, router]);
   const isSeller = viewerId === listing.seller.id;
   async function run(
     action: "reserve" | "cancel" | "sold" | "withdraw" | "chat",
   ) {
-    if (busy.current) return;
+    if (busy.current || !viewerId) return;
     busy.current = true;
     setPending(true);
     setError("");
     try {
       if (action === "reserve") {
-        const result = await reserveListing(listing.id);
+        const result = await reserveListing(listing.id, viewerId);
         if (!active.current) return;
         if (!result.success || !result.data) {
           setError(
@@ -85,7 +102,7 @@ function ListingControlsSession({
         setCurrentStatus(result.data.listing.status);
         setReservedUntil(result.data.listing.reservedUntil);
       } else if (action === "chat") {
-        const result = await openListingConversation(listing.id);
+        const result = await openListingConversation(listing.id, viewerId);
         if (!active.current) return;
         if (
           !result.success ||
@@ -102,11 +119,12 @@ function ListingControlsSession({
           `/dashboard/messages?id=${encodeURIComponent(result.conversationId)}`,
         );
       } else {
-        const result = await {
-          cancel: cancelReservation,
-          sold: markSold,
-          withdraw: withdrawListing,
-        }[action](listing.id);
+        const result =
+          action === "sold"
+            ? await markSold(listing.id, saleConfirmation, viewerId)
+            : await { cancel: cancelReservation, withdraw: withdrawListing }[
+                action
+              ](listing.id, viewerId);
         if (!active.current) return;
         if (!result.success) {
           setError(
@@ -145,19 +163,28 @@ function ListingControlsSession({
   }[currentStatus];
   return (
     <div className="space-y-3">
-      <section aria-label="Pickup status" className="space-y-2 rounded-lg bg-neutral-50 p-4 dark:bg-neutral-900">
+      <section
+        aria-label="Pickup status"
+        className="space-y-2 rounded-lg bg-neutral-50 p-4 dark:bg-neutral-900"
+      >
         <h2 className="text-sm font-semibold">{statusTitle}</h2>
         {available && (
           <p className="text-sm text-neutral-500">
-            {isSeller ? "We’ll notify you when someone reserves it." : `Local pickup in ${listing.pickupArea}.`}
+            {isSeller
+              ? "We’ll notify you when someone reserves it."
+              : `Local pickup in ${listing.pickupArea}.`}
           </p>
         )}
         {reserved && (isSeller || ownsReservation) && (
           <p className="text-sm text-neutral-500">
-            {isSeller ? "Confirm a time and place in chat. Mark sold after the handoff." : "Confirm a time and place with the seller. Payment is arranged directly."}
+            {isSeller
+              ? "Confirm a time and place in chat. Mark sold after the handoff."
+              : "Confirm a time and place with the seller. Payment is arranged directly."}
           </p>
         )}
-        {reserved && reservedUntil && <ReservationDeadline until={reservedUntil} refreshOnExpire={false} />}
+        {reserved && reservedUntil && (
+          <ReservationDeadline until={reservedUntil} refreshOnExpire={false} />
+        )}
       </section>
       {error && (
         <p
@@ -193,9 +220,7 @@ function ListingControlsSession({
       )}
       {!isSeller && reserved && ownsReservation && (
         <>
-          <p className="text-sm text-emerald-700">
-            Reserved for you.
-          </p>
+          <p className="text-sm text-emerald-700">Reserved for you.</p>
           <button
             disabled={pending}
             onClick={() => run("chat")}
@@ -229,7 +254,7 @@ function ListingControlsSession({
                 Message buyer
               </button>
               <button
-                disabled={pending}
+                disabled={pending || !saleConfirmation}
                 onClick={() => setConfirmation("sold")}
                 className="min-h-10 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
               >
@@ -284,7 +309,13 @@ function ListingControlsSession({
           This item is {currentStatus.toLowerCase()} and cannot be reserved.
         </p>
       )}
-      <details className="pt-2 text-xs text-neutral-500"><summary className="cursor-pointer py-2">Pickup tips</summary><p className="max-w-sm py-2 leading-5">Meet in public, inspect the item, and share an exact pickup location only in private chat.</p></details>
+      <details className="pt-2 text-xs text-neutral-500">
+        <summary className="cursor-pointer py-2">Pickup tips</summary>
+        <p className="max-w-sm py-2 leading-5">
+          Meet in public, inspect the item, and share an exact pickup location
+          only in private chat.
+        </p>
+      </details>
     </div>
   );
 }

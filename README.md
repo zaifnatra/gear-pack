@@ -172,7 +172,7 @@ stateDiagram-v2
     Withdrawn --> Available: Republish
 ```
 
-Transactions serialize changes per item, and database constraints protect price, ownership references, and reservation state. Public responses exclude private closet notes and buyer identity. Selling and packing use shared locks to avoid conflicting assignments. See [database security](docs/DATABASE_SECURITY.md) for RLS, Storage setup, connection limits, and deployment checks.
+Transactions serialize changes per item, and database constraints protect price, ownership references, and reservation state. Completing a reserved sale checks the seller’s reviewed buyer, deadline, and listing revision; changed reservations require a fresh confirmation. Public responses exclude private closet notes and buyer identity. Selling and packing use shared locks to avoid conflicting assignments. See [database security](docs/DATABASE_SECURITY.md) for RLS, Storage setup, connection limits, and deployment checks.
 
 Pickup screens show the next action and reservation deadline in the viewer's time zone. Open pickup lists refresh when a hold expires, and seller lists put active pickups first. New listings, reservations, and buyer–seller chats coordinate with account deletion and blocking under database locks. Expired reservations no longer expose the former buyer's conversation in the seller's active listing data.
 

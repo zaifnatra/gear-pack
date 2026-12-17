@@ -20,6 +20,16 @@ interface GearClosetViewProps {
 }
 
 export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
+  return (
+    <GearClosetSession
+      key={userId}
+      initialItems={initialItems}
+      userId={userId}
+    />
+  );
+}
+
+function GearClosetSession({ initialItems, userId }: GearClosetViewProps) {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ClosetItem | null>(null);
   const [query, setQuery] = useState("");
@@ -77,14 +87,20 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
     <div className="space-y-7">
       <header className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="font-heading text-3xl font-semibold tracking-tight">Gear Closet</h1>
+          <h1 className="font-heading text-3xl font-semibold tracking-tight">
+            Gear Closet
+          </h1>
           {initialItems.length > 0 && (
             <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-              {initialItems.length} items · {formatWeight(totalWeight)} known weight
+              {initialItems.length} items · {formatWeight(totalWeight)} known
+              weight
             </p>
           )}
         </div>
-        <button onClick={() => handleEdit(null)} className="primary-button shrink-0">
+        <button
+          onClick={() => handleEdit(null)}
+          className="primary-button shrink-0"
+        >
           <Plus size={17} />
           Add Item
         </button>
@@ -92,7 +108,10 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
       {initialItems.some((item) => item.weightGrams === null) && (
         <p className="text-xs text-neutral-500 dark:text-neutral-400">
           {initialItems.filter((item) => item.weightGrams === null).length}{" "}
-          {initialItems.filter((item) => item.weightGrams === null).length === 1 ? "item has" : "items have"} no weight yet. Totals include known weights only.
+          {initialItems.filter((item) => item.weightGrams === null).length === 1
+            ? "item has"
+            : "items have"}{" "}
+          no weight yet. Totals include known weights only.
         </p>
       )}
       {initialItems.length > 0 && (
@@ -175,9 +194,7 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
             strokeWidth={1.3}
             className="mb-5 text-emerald-700"
           />
-          <h2 className="font-heading text-2xl font-semibold">
-            No gear yet
-          </h2>
+          <h2 className="font-heading text-2xl font-semibold">No gear yet</h2>
           <p className="mt-2 max-w-sm text-sm leading-6 text-neutral-500">
             Add gear to use in your trip packing lists.
           </p>
@@ -199,7 +216,9 @@ export function GearClosetView({ initialItems, userId }: GearClosetViewProps) {
         title={editingItem ? "Edit gear" : "Add new gear"}
       >
         <GearForm
-          onBusyChange={busy => { formBusy.current = busy; }}
+          onBusyChange={(busy) => {
+            formBusy.current = busy;
+          }}
           userId={userId}
           onSuccess={handleSuccess}
           initialData={
