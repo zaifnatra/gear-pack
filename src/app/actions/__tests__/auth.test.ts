@@ -528,6 +528,41 @@ describe("auth workflows with provider responses isolated", () => {
       await prisma.user.findUnique({ where: { id: "collision-oauth" } }),
     ).toBeNull();
   });
+  it("completes concurrent deletions when each account reserved the other's listing", async () => {
+    const a = await createTestUser(), b = await createTestUser();
+    const category = await createTestCategory();
+    for (const [seller, buyer] of [[a, b], [b, a]]) {
+      const gear = await prisma.gearItem.create({ data: { name: "Reciprocal tent", userId: seller.id, categoryId: category.id } });
+      const listing = await createListing(seller.id, { gearId: gear.id, description: "Tent", priceCents: 1000, currency: "CAD", pickupArea: "Toronto" });
+      expect((await reserveListing(buyer.id, listing.data!.id)).success).toBe(true);
+    }
+    const jobs = await Promise.all([a, b].map(user => prisma.accountDeletionJob.create({ data: { userId: user.id } })));
+    let arrivals = 0, release!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    const original = prisma.$transaction.bind(prisma);
+    vi.spyOn(prisma, "$transaction").mockImplementation((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => original(async tx => {
+      return callback(new Proxy(tx, {
+        get(target, property) {
+          if (property !== "$executeRaw") return Reflect.get(target, property);
+          return async (sql: TemplateStringsArray, ...values: unknown[]) => {
+            if (sql.join("").includes("account-delete:completion")) {
+              arrivals++;
+              if (arrivals === 2) release();
+              await barrier;
+            }
+            return target.$executeRaw(sql, ...values);
+          };
+        },
+      }));
+    })) as never);
+    expect(await Promise.all(jobs.map(job => processAccountDeletion(job.id, true)))).toEqual([{ success: true }, { success: true }]);
+    expect(arrivals).toBe(2);
+    expect(await prisma.accountDeletionJob.findMany({ where: { id: { in: jobs.map(job => job.id) } }, select: { status: true, attempts: true, lastError: true } })).toEqual([
+      { status: "COMPLETE", attempts: 1, lastError: null }, { status: "COMPLETE", attempts: 1, lastError: null },
+    ]);
+    expect(await prisma.marketplaceListing.count()).toBe(0);
+    expect(await prisma.user.count({ where: { id: { in: [a.id, b.id] } } })).toBe(0);
+  });
   it("releases buyer reservations and removes seller listings during account deletion", async () => {
     const seller = await createTestUser();
     const buyer = await createTestUser();

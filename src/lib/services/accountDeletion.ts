@@ -230,6 +230,9 @@ export async function processAccountDeletion(
       throw new Error("auth");
     phase = "database";
     const completed = await prisma.$transaction(async (tx) => {
+      // Final user cascades can overlap across sellers, buyers and shared chats.
+      // Serialize only this short database phase, after provider cleanup ends.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('account-delete:completion', 0))`;
       // Claim completion first to lock the row; any cleanup failure rolls it back.
       const owned = await tx.accountDeletionJob.updateMany({
         where: {
@@ -241,6 +244,14 @@ export async function processAccountDeletion(
         data: { status: "COMPLETE", lockedUntil: null, lastError: null },
       });
       if (!owned.count) return false;
+      // A pair of deleting sellers may also be each other's reserved buyers.
+      // Lock the union in one order before deleting or releasing any listing.
+      await tx.$queryRaw`
+        SELECT "id" FROM "MarketplaceListing"
+        WHERE "sellerId" = ${job.userId}
+          OR ("reservedById" = ${job.userId} AND "status" = 'RESERVED')
+        ORDER BY "id" FOR UPDATE
+      `;
       await tx.marketplaceListing.deleteMany({
         where: { sellerId: job.userId },
       });
