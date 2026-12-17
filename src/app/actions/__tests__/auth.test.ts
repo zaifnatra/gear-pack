@@ -564,6 +564,55 @@ describe("auth workflows with provider responses isolated", () => {
     expect(await prisma.marketplaceListing.count()).toBe(0);
     expect(await prisma.user.count({ where: { id: { in: [a.id, b.id] } } })).toBe(0);
   });
+  it("serializes foreign photo preparation with final user and listing cleanup", async () => {
+    const photoOwner = await createTestUser(), seller = await createTestUser();
+    const category = await createTestCategory();
+    const gear = await prisma.gearItem.create({ data: { userId: seller.id, categoryId: category.id, name: "Tent" } });
+    const listing = await createListing(seller.id, { gearId: gear.id, description: "Tent", priceCents: 1000, currency: "CAD", pickupArea: "Toronto" });
+    const url = `https://gear-test.supabase.co/storage/v1/object/public/avatars/${photoOwner.id}/avatar.png`;
+    await prisma.user.update({ where: { id: seller.id }, data: { avatarUrl: url } });
+    await prisma.marketplaceListing.update({ where: { id: listing.data!.id }, data: { imageUrl: url } });
+    mocks.storageObjects = [{ owner_id: photoOwner.id, bucket_id: "avatars", name: `${photoOwner.id}/avatar.png` }];
+    const photoJob = await prisma.accountDeletionJob.create({ data: { userId: photoOwner.id } });
+    const sellerJob = await prisma.accountDeletionJob.create({ data: { userId: seller.id } });
+    let photoLocked!: () => void, releasePhoto!: () => void, sellerArrived!: () => void;
+    const locked = new Promise<void>(resolve => { photoLocked = resolve; });
+    const released = new Promise<void>(resolve => { releasePhoto = resolve; });
+    const arrived = new Promise<void>(resolve => { sellerArrived = resolve; });
+    let interceptPhoto = true, photoRunning: ReturnType<typeof processAccountDeletion> | undefined, sellerRunning: typeof photoRunning;
+    const original = prisma.$transaction.bind(prisma);
+    vi.spyOn(prisma, "$transaction").mockImplementation((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) => original(async tx => callback(new Proxy(tx, {
+      get(target, property) {
+        if (property !== "$executeRaw") return Reflect.get(target, property);
+        return async (sql: TemplateStringsArray, ...values: unknown[]) => {
+          if (sql.join("").includes("account-delete:completion")) {
+            if (interceptPhoto) {
+              interceptPhoto = false;
+              await target.$executeRaw(sql, ...values);
+              photoLocked();
+              await released;
+              return 1;
+            }
+            sellerArrived();
+          }
+          return target.$executeRaw(sql, ...values);
+        };
+      },
+    })), options)) as never);
+    try {
+      photoRunning = processAccountDeletion(photoJob.id, true);
+      await locked;
+      sellerRunning = processAccountDeletion(sellerJob.id, true);
+      await arrived;
+      // Seller completion has reached the shared lock without locking its job,
+      // listing or user rows. Photo cleanup can safely update all references.
+      releasePhoto();
+      expect(await Promise.all([photoRunning, sellerRunning])).toEqual([{ success: true }, { success: true }]);
+      expect(await prisma.user.count({ where: { id: { in: [photoOwner.id, seller.id] } } })).toBe(0);
+      expect(await prisma.marketplaceListing.count()).toBe(0);
+      expect(mocks.removeFiles).toHaveBeenCalledWith("avatars", [`${photoOwner.id}/avatar.png`]);
+    } finally { releasePhoto(); await Promise.allSettled([photoRunning, sellerRunning]); }
+  });
   it("releases buyer reservations and removes seller listings during account deletion", async () => {
     const seller = await createTestUser();
     const buyer = await createTestUser();
