@@ -47,11 +47,13 @@ function normalizeDateInput(value: string) {
 }
 
 export interface GeocodeResult {
+    id?: number
     name: string
     latitude: number
     longitude: number
     country?: string
     admin1?: string
+    admin2?: string
     timezone?: string
     countryCode?: string
 }
@@ -76,17 +78,19 @@ export async function geocodeLocationName(name: string, limit = 5, countryCode?:
     const data = await res.json()
     const results: unknown[] = Array.isArray(data?.results) ? data.results : []
     return results
-        .filter((r): r is { name: string; latitude: number; longitude: number; country?: unknown; admin1?: unknown; timezone?: unknown; country_code?: unknown } => {
+        .filter((r): r is { id?: unknown; name: string; latitude: number; longitude: number; country?: unknown; admin1?: unknown; admin2?: unknown; timezone?: unknown; country_code?: unknown } => {
             if (!r || typeof r !== 'object') return false
             const record = r as Record<string, unknown>
             return isFiniteNumber(record.latitude) && isFiniteNumber(record.longitude) && typeof record.name === 'string'
         })
         .map((r) => ({
+            ...(isFiniteNumber(r.id) ? { id: r.id } : {}),
             name: r.name,
             latitude: r.latitude,
             longitude: r.longitude,
             country: typeof r.country === "string" ? r.country : undefined,
             admin1: typeof r.admin1 === "string" ? r.admin1 : undefined,
+            admin2: typeof r.admin2 === "string" ? r.admin2 : undefined,
             timezone: typeof r.timezone === "string" ? r.timezone : undefined,
             ...(typeof r.country_code === "string" ? { countryCode: r.country_code } : {}),
         }))

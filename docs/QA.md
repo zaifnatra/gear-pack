@@ -1,3 +1,11 @@
+## Live image lifecycle verification
+
+December 17: 184 production integration checks and 14 public paths passed after the scoped Storage write guard was installed. A separate 16-check disposable-account test covered every deletion state, late signed-upload denial, unchanged denied-write metadata, and service cleanup. All 60 original core records remained and zero temporary accounts were left.
+
+## Marketplace inventory and place search
+
+Private listings and reservations use independent 30-row cursor pages instead of a fixed 100-row cutoff. Retries retain rows and cursor; account changes or lost access clear private results. Reservation queries exclude deleting sellers before the page limit, and seller conversation lookup is bounded to current buyers. Destination search retains distinct GeoNames identities and adds district details or coordinates only when names collide.
+
 ## Shared photo references and provider avatar finalization
 
 New project image references acquire sorted actor/source account locks, reject deletion intent, and recheck metadata and discard tombstones under upload locks. Account cleanup clears matching foreign avatar, trip and listing photo references before removing the source owner's bytes; replacements and unrelated files remain intact. Cleanup attempt leases fence reference writes, with Storage calls outside transactions.

@@ -4,6 +4,7 @@ import * as service from "@/lib/services/marketplace";
 import type {
   BrowseListingsInput,
   CreateListingInput,
+  PrivateListingsPageInput,
 } from "@/lib/services/marketplace";
 export async function browseListings(input: BrowseListingsInput = {}) {
   return service.browseListings(input);
@@ -51,13 +52,43 @@ export async function openListingConversation(
   const user = await getActionUserId(expectedActorId);
   return user ? service.openListingConversation(user, id) : unauthorizedAction;
 }
-export async function getMyListings() {
-  const user = await getActionUserId();
-  return user ? service.getMyListings(user) : unauthorizedAction;
+export async function getMyListings(
+  input: PrivateListingsPageInput = {},
+  expectedActorId?: string,
+) {
+  if (!expectedActorId)
+    return {
+      ...unauthorizedAction,
+      code: "UNAUTHENTICATED" as const,
+      nextCursor: null,
+    };
+  const user = await getActionUserId(expectedActorId);
+  return user
+    ? service.getMyListings(user, input)
+    : {
+        ...unauthorizedAction,
+        code: "UNAUTHENTICATED" as const,
+        nextCursor: null,
+      };
 }
-export async function getMyReservations() {
-  const user = await getActionUserId();
-  return user ? service.getMyReservations(user) : unauthorizedAction;
+export async function getMyReservations(
+  input: PrivateListingsPageInput = {},
+  expectedActorId?: string,
+) {
+  if (!expectedActorId)
+    return {
+      ...unauthorizedAction,
+      code: "UNAUTHENTICATED" as const,
+      nextCursor: null,
+    };
+  const user = await getActionUserId(expectedActorId);
+  return user
+    ? service.getMyReservations(user, input)
+    : {
+        ...unauthorizedAction,
+        code: "UNAUTHENTICATED" as const,
+        nextCursor: null,
+      };
 }
 export async function getMyReservation(id: string) {
   const user = await getActionUserId();

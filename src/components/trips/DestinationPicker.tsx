@@ -276,6 +276,7 @@ export function DestinationPicker({
           className="rounded-md bg-emerald-50 p-3 text-sm dark:bg-emerald-950"
         >
           <p className="font-medium">{selected.name}</p>
+          <p className="text-xs text-neutral-500">{selected.location}</p>
           <p className="text-xs text-neutral-500">
             {selected.source}
             {selected.distanceKm !== undefined
