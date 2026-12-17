@@ -173,6 +173,7 @@ function TripDashboardSession({
   const generation = useRef(0);
   const busy = useRef({ trips: false, invites: false });
   const [searchFocused, setSearchFocused] = useState(false);
+  const [requestedQueries, setRequestedQueries] = useState<string[]>([]);
   const [revision, setRevision] = useState(0);
   const [source, setSource] = useState({ initialTrips, initialInvites, initialFilter, initialQuery });
   if (source.initialTrips !== initialTrips || source.initialInvites !== initialInvites || source.initialFilter !== initialFilter || source.initialQuery !== initialQuery) {
@@ -182,7 +183,9 @@ function TripDashboardSession({
     setCursor(nextCursor); setInvitationCursor(inviteCursor);
     setPageError(""); setInviteError(""); setLoading({ trips: false, invites: false });
     setFilter(initialFilter);
-    if (!searchFocused) setQuery(initialQuery);
+    const requested = requestedQueries.includes(initialQuery);
+    if (!searchFocused || !requested) setQuery(initialQuery);
+    if (initialQuery === query.trim() || !requested) setRequestedQueries([]);
   }
   useEffect(() => {
     generation.current++;
@@ -195,6 +198,7 @@ function TripDashboardSession({
   }, []);
   const navigate = useCallback((nextFilter: TripFilter, nextQuery: string) => {
     generation.current++;
+    setRequestedQueries(previous => [...new Set([...previous, nextQuery.trim()])]);
     const params = new URLSearchParams(window.location.search);
     params.set("filter", nextFilter);
     if (nextQuery.trim()) params.set("q", nextQuery.trim().slice(0, 120)); else params.delete("q");
@@ -216,6 +220,17 @@ function TripDashboardSession({
       const accept = (result: { success: boolean; code?: string }) => {
         if (!active.current || version !== generation.current) return false;
         if (result.success) return true;
+        if (result.code === "CONFLICT") {
+          if (kind === "trips") {
+            setCursor(null);
+            setPageError("Trip results changed. Refreshing the first page.");
+          } else {
+            setInvitationCursor(null);
+            setInviteError("Invitations changed. Refreshing the first page.");
+          }
+          router.refresh();
+          return false;
+        }
         if (["FORBIDDEN", "UNAUTHENTICATED"].includes(String(result.code))) {
           generation.current++;
           busy.current = { trips: false, invites: false };

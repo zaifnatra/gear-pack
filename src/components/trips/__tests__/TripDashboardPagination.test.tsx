@@ -61,3 +61,32 @@ it("loads invitations separately and clears both feeds on account denial", async
   expect(screen.queryByText("first")).not.toBeInTheDocument();
   expect(screen.queryByText("Invite trip")).not.toBeInTheDocument();
 });
+it("honors browser history query changes while the search input stays focused", async () => {
+  const view = render(<TripDashboardView {...props} initialQuery="lake" />);
+  const input = screen.getByLabelText("Search trips");
+  await userEvent.click(input);
+  view.rerender(<TripDashboardView {...props} initialQuery="forest" initialTrips={[trip("Forest trip")]} />);
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("forest");
+  await act(async () => new Promise(resolve => setTimeout(resolve, 350)));
+  expect(mocks.push).not.toHaveBeenCalled();
+});
+it("preserves newer typing while a requested server search finishes", async () => {
+  const view = render(<TripDashboardView {...props} />);
+  const input = screen.getByLabelText("Search trips");
+  await userEvent.type(input, "lake");
+  await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+  await userEvent.type(input, " trail");
+  view.rerender(<TripDashboardView {...props} initialQuery="lake" initialTrips={[trip("Lake trip")]} />);
+  expect(input).toHaveValue("lake trail");
+  expect(input).toHaveFocus();
+});
+it("refreshes an expired cursor without offering the same cursor for retry", async () => {
+  mocks.page.mockResolvedValue({ success: false, code: "CONFLICT" });
+  render(<TripDashboardView {...props} />);
+  await userEvent.click(screen.getByRole("button", { name: "Load more trips" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Refreshing the first page");
+  expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button", { name: "Retry loading trips" })).not.toBeInTheDocument();
+  expect(screen.getByText("first")).toBeInTheDocument();
+});
