@@ -6,7 +6,8 @@ import { z } from 'zod'
 type Params = { params: Promise<{ id: string }> }
 
 const ImageSchema = z.object({
-    imageUrl: z.string().url(),
+    imageUrl: z.string().url().max(2048),
+    expectedImageUrl: z.string().url().max(2048).nullable().optional(),
 })
 
 export async function PATCH(request: Request, { params }: Params) {
@@ -18,5 +19,5 @@ export async function PATCH(request: Request, { params }: Params) {
     const parsed = await parseBody(request, ImageSchema)
     if (parsed.response) return parsed.response
 
-    return respond(await updateTripImage(id, parsed.data.imageUrl, auth.user.id))
+    return respond(await updateTripImage(id, parsed.data.imageUrl, auth.user.id, parsed.data.expectedImageUrl))
 }

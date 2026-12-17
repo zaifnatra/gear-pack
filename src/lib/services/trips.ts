@@ -764,7 +764,14 @@ export async function updateTripImage(
   tripId: string,
   imageUrl: string,
   userId: string,
+  expectedImageUrl?: string | null,
 ) {
+  const validUrl = (value: unknown) => {
+    if (typeof value !== "string" || value.length > 2048) return false;
+    try { return ["http:", "https:"].includes(new URL(value).protocol); } catch { return false; }
+  };
+  if (!validUrl(imageUrl) || (expectedImageUrl !== undefined && expectedImageUrl !== null && !validUrl(expectedImageUrl)))
+    return { success: false, error: "Choose a valid image URL.", code: "BAD_REQUEST" as const };
   try {
     return await prisma.$transaction(async (tx) => {
       if (!(await lockImageAccounts(tx, userId, imageUrl)))
@@ -779,7 +786,7 @@ export async function updateTripImage(
       });
 
       if (!trip || trip.organizerId !== userId) {
-        return { success: false, error: "Unauthorized" };
+        return { success: false, error: "Unauthorized", code: "FORBIDDEN" as const };
       }
 
       const imageError = await validateGearUpload(
@@ -795,10 +802,20 @@ export async function updateTripImage(
           error: imageError,
           code: "BAD_REQUEST" as const,
         };
-      await tx.trip.update({
-        where: { id: tripId },
+      if (trip.imageUrl === imageUrl) return { success: true };
+      if (expectedImageUrl !== undefined && trip.imageUrl !== expectedImageUrl)
+        return { success: false, error: "The trip cover changed. Refresh before choosing another image.", code: "CONFLICT" as const };
+      const changed = await tx.trip.updateMany({
+        where: { id: tripId, organizerId: userId, ...(expectedImageUrl !== undefined ? { imageUrl: expectedImageUrl } : {}) },
         data: { imageUrl },
       });
+      if (!changed.count) {
+        const current = await tx.trip.findUnique({ where: { id: tripId }, select: { organizerId: true, imageUrl: true } });
+        if (!current || current.organizerId !== userId)
+          return { success: false, error: "Unauthorized", code: "FORBIDDEN" as const };
+        if (current.imageUrl === imageUrl) return { success: true };
+        return { success: false, error: "The trip cover changed. Refresh before choosing another image.", code: "CONFLICT" as const };
+      }
 
       return { success: true };
     });

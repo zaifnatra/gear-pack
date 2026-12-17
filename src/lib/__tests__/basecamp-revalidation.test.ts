@@ -54,7 +54,7 @@ const mutations = [
   [
     "replace trip cover",
     mocks.image,
-    () => updateTripImage("trip", "https://example.com/photo.jpg", "owner"),
+    () => updateTripImage("trip", "https://example.com/photo.jpg", "owner", null),
   ],
   ["add gear", mocks.add, () => addGearToTrip("trip", "gear", "owner")],
   [
