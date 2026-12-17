@@ -48,6 +48,39 @@ vi.mock("@/components/ui/ImageUpload", () => ({
 }));
 
 describe("GearForm", () => {
+  it.each(["create", "update", "delete"] as const)("clears private gear fields after explicit %s denial", async operation => {
+    const actions = await import("@/app/actions/gear");
+    const action = operation === "create" ? actions.createGearItem : operation === "update" ? actions.updateGearItem : actions.deleteGearItem;
+    vi.mocked(action).mockResolvedValueOnce({ success: false, error: "Access lost", code: "UNAUTHENTICATED" } as never);
+    const deny = vi.fn();
+    render(<GearForm userId="user-1" onSuccess={onSuccess} onDenied={deny} initialData={operation === "create" ? undefined : { id: "tent", name: "Private tent", brand: "", categoryId: "child-1", condition: "GOOD", imageUrl: null, weightGrams: 500 }} />);
+    await screen.findByText("Tent", { selector: "option" });
+    if (operation === "delete") {
+      await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+      await userEvent.click(screen.getByRole("button", { name: "Yes, Delete" }));
+    } else fireEvent.submit(screen.getByLabelText("Item Name").closest("form")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign in again");
+    expect(screen.queryByLabelText("Item Name")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login?next=%2Fdashboard%2Fgear");
+    expect(deny).toHaveBeenCalledOnce();
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+  it("clears a lifecycle-forbidden draft but preserves a thrown provider outage draft", async () => {
+    const { createGearItem } = await import("@/app/actions/gear");
+    vi.mocked(createGearItem).mockRejectedValueOnce(new Error("Authentication temporarily unavailable")).mockResolvedValueOnce({ success: false, code: "FORBIDDEN", error: "Deleting account" } as never);
+    const deny = vi.fn();
+    render(<GearForm userId="user-1" onSuccess={onSuccess} onDenied={deny} />);
+    await screen.findByText("Tent", { selector: "option" });
+    await userEvent.type(screen.getByLabelText("Item Name"), "Private draft");
+    fireEvent.submit(screen.getByLabelText("Item Name").closest("form")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Please try again");
+    expect(screen.getByLabelText("Item Name")).toHaveValue("Private draft");
+    expect(deny).not.toHaveBeenCalled();
+    fireEvent.submit(screen.getByLabelText("Item Name").closest("form")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign in again");
+    expect(screen.queryByLabelText("Item Name")).not.toBeInTheDocument();
+    expect(deny).toHaveBeenCalledOnce();
+  });
   it("focuses safe cancellation and restores the delete trigger without losing the gear draft", async () => {
     render(<GearForm userId="user-1" onSuccess={onSuccess} initialData={{ id: "tent", name: "Tent", brand: "", categoryId: "child-1", condition: "GOOD", imageUrl: null, weightGrams: 500 }} />);
     await screen.findByText("Tent", { selector: "option" });

@@ -6,6 +6,7 @@ import { Backpack, Download, Plus, Search } from "lucide-react";
 import { GearGrid } from "@/components/gear/GearGrid";
 import { Modal } from "@/components/ui/Modal";
 import { GearForm } from "@/components/gear/GearForm";
+import Link from "next/link";
 import {
   ClosetItem,
   GearSort,
@@ -35,6 +36,7 @@ function GearClosetSession({ initialItems, userId }: GearClosetViewProps) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [sort, setSort] = useState<GearSort>("name");
+  const [denied, setDenied] = useState(false);
   const router = useRouter();
   const formBusy = useRef(false);
   const categories = Array.from(
@@ -65,6 +67,15 @@ function GearClosetSession({ initialItems, userId }: GearClosetViewProps) {
     handleClose();
     router.refresh();
   };
+  const handleDenied = () => {
+    formBusy.current = false;
+    setIsAddModalOpen(false);
+    setEditingItem(null);
+    setQuery("");
+    setCategory("");
+    setDenied(true);
+    router.refresh();
+  };
   const clearFilters = () => {
     setQuery("");
     setCategory("");
@@ -82,6 +93,12 @@ function GearClosetSession({ initialItems, userId }: GearClosetViewProps) {
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+
+  if (denied) return <div role="alert" className="space-y-4">
+    <h1 className="font-heading text-3xl font-semibold">Gear Closet</h1>
+    <p>This gear closet is unavailable. Sign in again to continue.</p>
+    <Link href="/login?next=%2Fdashboard%2Fgear" className="secondary-button">Sign in</Link>
+  </div>;
 
   return (
     <div className="space-y-7">
@@ -216,6 +233,7 @@ function GearClosetSession({ initialItems, userId }: GearClosetViewProps) {
         title={editingItem ? "Edit gear" : "Add new gear"}
       >
         <GearForm
+          onDenied={handleDenied}
           onBusyChange={(busy) => {
             formBusy.current = busy;
           }}

@@ -35,7 +35,7 @@ export async function getGearItems(userId: string) {
 }
 
 export async function createGearItem(userId: string, data: GearItemInput) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   return gearService.createGearItem(userId, data);
 }
 
@@ -44,12 +44,12 @@ export async function updateGearItem(
   userId: string,
   data: GearItemInput,
 ) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   return gearService.updateGearItem(gearId, userId, data);
 }
 
 export async function deleteGearItem(gearId: string, userId: string) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   return gearService.deleteGearItem(gearId, userId);
 }
 
