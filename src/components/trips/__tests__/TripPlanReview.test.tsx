@@ -12,6 +12,32 @@ const friendId = 'a8e9ae3c-d714-4240-a4fd-6d82e38a15d7'
 const base = { success: true as const, mode: 'demo' as const, source: null, friends: [{ id: friendId, username: 'maya', fullName: 'Maya', avatarUrl: null }], items: [{ gearId, name: 'My real tent', ownerId, ownerName: 'You', quantity: 1, isShared: true, joined: true }] }
 beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); saveDemoTrip(null); mocks.create.mockResolvedValue({ success: true, tripId: 'created-trip' }); mocks.apply.mockResolvedValue({ success: true, tripId: 'kit-trip' }) })
 describe('trip plan review', () => {
+  const route = { id: 'route', kind: 'hike', name: 'Ravine loop', location: '43, -79', latitude: 43, longitude: -79, distanceKm: 2.5, elevationGainMeters: 30, source: 'GPX file' }
+  it('includes the reviewed demo destination and route measurements in the real trip', async () => {
+    saveDemoTrip({ friends: ['Alex'], items: [{ id: 'tent', carrier: 'Alex', packed: true }], destination: route })
+    render(<TripPlanReview context={base} />)
+    expect(screen.getByLabelText('Trip name')).toHaveValue('Ravine loop')
+    expect(screen.getByText('Your destination will be included in this trip.')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('New trip date'), { target: { value: '2027-04-01' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Create reviewed trip' }))
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ trip: expect.objectContaining({ name: 'Ravine loop', location: '43, -79', latitude: 43, longitude: -79, distance: 2.5, elevationGain: 30 }) }))
+    expect(getDemoTripSnapshot()).toBeNull()
+  })
+  it('does not clear a replacement demo or navigate when an older demo save finishes', async () => {
+    let finish!: (value: { success: true; tripId: string }) => void
+    mocks.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const trip = { friends: ['Alex'], items: [{ id: 'tent', carrier: 'Alex', packed: false }], destination: route }
+    saveDemoTrip(trip)
+    render(<TripPlanReview context={base} />)
+    fireEvent.change(screen.getByLabelText('New trip date'), { target: { value: '2027-04-01' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Create reviewed trip' }))
+    act(() => saveDemoTrip({ ...trip, destination: { ...route, name: 'Mountain day' } }))
+    await act(async () => finish({ success: true, tripId: 'old-demo-trip' }))
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(getDemoTripSnapshot()).toContain('Mountain day')
+    expect(screen.getByLabelText('Trip name')).toHaveValue('Mountain day')
+    expect(screen.getByLabelText('Trip name')).toBeEnabled()
+  })
   it('ignores a previous source review completion after opening a different source trip', async () => {
     let finish!: (value: { success: true; tripId: string }) => void
     mocks.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))

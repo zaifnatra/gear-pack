@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createListing } from "@/app/actions/marketplace";
 import type { ClosetItem } from "@/lib/gear";
@@ -28,6 +28,11 @@ export function ListingForm({
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const router = useRouter();
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -58,6 +63,7 @@ export function ListingForm({
         currency: "CAD",
         pickupArea: pickupArea.trim(),
       });
+      if (!active.current) return;
       if (!result.success || !result.data) {
         setError(
           ("error" in result && result.error) ||
@@ -68,12 +74,12 @@ export function ListingForm({
       router.push(`/marketplace/${result.data.id}`);
       router.refresh();
     } catch {
-      setError(
+      if (active.current) setError(
         "Connection interrupted. Your listing could not be confirmed. Check My listings before trying again.",
       );
     } finally {
       busy.current = false;
-      setPending(false);
+      if (active.current) setPending(false);
     }
   }
   if (!items.length)
@@ -170,7 +176,7 @@ export function ListingForm({
         <button disabled={pending} className="primary-button">
           {pending ? "Publishing…" : "Publish listing"}
         </button>
-        <Link href="/dashboard/marketplace" className="text-sm text-neutral-500 hover:text-neutral-900">
+        <Link href="/dashboard/marketplace" aria-disabled={pending || undefined} tabIndex={pending ? -1 : undefined} onClick={event => { if (busy.current) event.preventDefault(); }} className="text-sm text-neutral-500 hover:text-neutral-900 aria-disabled:opacity-50">
           Cancel
         </Link>
       </div>

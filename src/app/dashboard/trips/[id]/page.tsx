@@ -12,13 +12,17 @@ import { CrewCheck } from "@/components/trips/CrewCheck";
 import { canOptimizeImage } from "@/lib/images";
 import { TripDetailsHeader } from "./TripDetailsHeader";
 import { ReportButton } from "@/components/safety/ReportDialog";
+import { isPastTrip } from "@/lib/trips";
 
 export default async function TripDetailsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ gear?: string | string[] }>;
 }) {
   const { id } = await params;
+  const query = await searchParams;
   const result = await getTrip(id);
   if (!result || !result.success || !result.trip) notFound();
   const trip = result.trip;
@@ -48,7 +52,7 @@ export default async function TripDetailsPage({
       >
         Trips
       </Link>
-      <TripDetailsHeader trip={trip} currentUserId={user.id} />
+      <TripDetailsHeader key={trip.id} trip={trip} currentUserId={user.id} />
       {trip.organizerId !== user.id && <ReportButton targetType="TRIP" targetId={trip.id} targetLabel="this trip" label="Report trip" />}
       {Array.isArray(trip.plannedKit) && trip.plannedKit.length > 0 && trip.organizerId === user.id && <Link href={`/dashboard/trips/import?kit=${encodeURIComponent(trip.id)}`} className="inline-block min-h-10 text-sm font-medium text-emerald-700 dark:text-emerald-400">Review previous kit</Link>}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
@@ -60,6 +64,10 @@ export default async function TripDetailsPage({
           ) && <TripInviteResponse tripId={trip.id} userId={user.id} />}
           {isJoined && (
             <CrewCheck
+              tripId={trip.id}
+              currentUserId={user.id}
+              organizerId={trip.organizerId}
+              tripEnded={isPastTrip(trip)}
               members={joined.map((participant) => ({
                 id: participant.userId,
                 name: participant.user.fullName || participant.user.username,
@@ -82,13 +90,16 @@ export default async function TripDetailsPage({
             />
           )}
           {isJoined ? (
+            <div id="trip-packing-list" className="scroll-mt-6">
             <TripGearList
               tripId={id}
               currentUserId={user.id}
               gearList={gearList}
               organizerId={trip.organizerId}
               members={joined.map(participant => ({ id: participant.userId, name: participant.user.fullName || participant.user.username }))}
+              focusedGearId={typeof query.gear === "string" ? query.gear : undefined}
             />
+            </div>
           ) : (
             <p className="surface p-6 text-sm text-neutral-500">
               Join this trip to view its packing list.

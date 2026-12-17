@@ -10,12 +10,13 @@ import { clearTripReviewKey, ensureTripReviewKey, getTripReviewChoicesSnapshot, 
 type Context = Extract<Awaited<ReturnType<typeof getTripPlanContext>>, { success: true }>
 const sampleNames: Record<string, string> = { tent: 'Two-person tent', headlamp: 'Headlamp', mug: 'Camp mug', stove: 'Camp stove', filter: 'Water filter', pack: 'Trail backpack' }
 export function TripPlanReview({ context }: { context: Context }) {
-  return <TripPlanReviewSession key={JSON.stringify([context.mode, context.source?.id])} context={context} />
-}
-function TripPlanReviewSession({ context }: { context: Context }) {
-  const router = useRouter()
   const demoRaw = useSyncExternalStore(subscribeDemoTrip, getDemoTripSnapshot, getServerDemoTripSnapshot)
+  return <TripPlanReviewSession key={JSON.stringify([context.mode, context.source?.id, context.mode === 'demo' ? demoRaw : null])} context={context} demoRaw={demoRaw} />
+}
+function TripPlanReviewSession({ context, demoRaw }: { context: Context; demoRaw: string | null }) {
+  const router = useRouter()
   const demo = useMemo(() => readDemoTrip(demoRaw), [demoRaw])
+  const destination = context.mode === 'demo' ? demo?.destination : undefined
   const keyContext = `${context.mode}:${context.source?.id || demoRaw || 'demo'}`
   const importKey = useSyncExternalStore(subscribeTripReviewKey, () => readTripReviewKey(keyContext), () => '')
   const savedRaw = useSyncExternalStore(subscribeTripReviewKey, () => getTripReviewChoicesSnapshot(keyContext), () => null)
@@ -36,8 +37,8 @@ function TripPlanReviewSession({ context }: { context: Context }) {
         mapping[sample as keyof typeof mapping] = value; used.add(value)
       }
     }
-    return { name: saved?.name ?? (context.mode === 'reuse' ? context.source.name : 'My next trip'), date: saved?.date ?? '', friends, selected, mapping }
-  }, [savedRaw, context, demo])
+    return { name: saved?.name ?? (context.mode === 'reuse' ? context.source.name : destination?.name || 'My next trip'), date: saved?.date ?? '', friends, selected, mapping }
+  }, [savedRaw, context, demo, destination])
   const { name, date, friends, selected, mapping } = choices
   const updateChoices = (patch: Partial<TripReviewChoices>) => saveTripReviewChoices(keyContext, { ...choices, ...patch })
   useEffect(() => {
@@ -63,7 +64,11 @@ function TripPlanReviewSession({ context }: { context: Context }) {
       const result = context.mode === 'kit'
         ? await applyPlannedKit(context.source.id, selected)
         : await createReviewedTrip({
-          importKey, trip: { name: name.trim(), startDate: date, type: 'OVERNIGHT', difficulty: 'MODERATE', visibility: 'FRIENDS_ONLY' },
+          importKey, trip: {
+            name: name.trim(), startDate: date, type: 'OVERNIGHT', difficulty: 'MODERATE', visibility: 'FRIENDS_ONLY',
+            ...(destination ? { location: destination.location, latitude: destination.latitude, longitude: destination.longitude,
+              distance: destination.distanceKm, elevationGain: destination.elevationGainMeters, externalUrl: destination.sourceUrl } : {}),
+          },
           friendIds: friends, gearIds: context.mode === 'demo' ? Object.values(mapping).filter(Boolean) : selected,
           ...(context.mode === 'reuse' ? { sourceTripId: context.source.id } : {}),
         })
@@ -88,6 +93,7 @@ function TripPlanReviewSession({ context }: { context: Context }) {
       {context.mode !== 'kit' && <>
         <section><h2 className="mb-3 font-medium">Who’s coming?</h2>{context.friends.length ? <div className="space-y-2">{context.friends.map(friend => <label key={friend.id} className="flex min-h-11 items-center gap-3 rounded-md border border-neutral-200 px-3"><input type="checkbox" checked={friends.includes(friend.id)} onChange={event => updateChoices({ friends: event.target.checked ? [...friends, friend.id] : friends.filter(id => id !== friend.id) })} /><span className="text-sm">{friend.fullName || friend.username}</span></label>)}</div> : <p className="text-sm text-neutral-500">No accepted friends yet. <Link className="text-emerald-700 underline" href="/dashboard/social">Add friends</Link> or create a solo trip.</p>}</section>
         <div className="grid gap-4 sm:grid-cols-2"><label className="space-y-2 text-sm"><span>Trip name</span><input className="field" value={name} maxLength={120} required onChange={event => updateChoices({ name: event.target.value })} /></label><label className="space-y-2 text-sm"><span>New trip date</span><input className="field" type="date" value={date} min={new Date().toISOString().slice(0, 10)} required onChange={event => updateChoices({ date: event.target.value })} /></label></div>
+        {destination && <div className="rounded-md border border-neutral-200 p-4 text-sm dark:border-neutral-800"><p className="font-medium">{destination.name}</p><p className="mt-1 text-neutral-500">{destination.location}</p><p className="mt-1 text-xs text-neutral-500">{destination.source}{destination.distanceKm !== undefined ? ` · ${destination.distanceKm} km` : ''}{destination.elevationGainMeters !== undefined ? ` · ${destination.elevationGainMeters} m gain` : ''}</p><p className="mt-2 text-xs text-neutral-500">Your destination will be included in this trip.</p></div>}
       </>}
       <section><h2 className="mb-3 font-medium">{context.mode === 'demo' ? 'Match your own gear' : 'Choose kit items'}</h2>
         {context.mode !== 'kit' && <p className="mb-4 text-sm text-neutral-500">Your selected gear starts assigned to you. Friends’ gear waits for their new invitation and approval.</p>}

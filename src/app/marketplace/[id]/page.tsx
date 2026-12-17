@@ -6,7 +6,6 @@ import { getActionUserId } from "@/lib/action-auth";
 import { ListingControls } from "@/components/marketplace/ListingControls";
 import {
   listingPrice,
-  listingStatus,
 } from "@/components/marketplace/ListingCard";
 import { canOptimizeImage } from "@/lib/images";
 import { ReportButton } from "@/components/safety/ReportDialog";
@@ -69,9 +68,6 @@ export default async function ListingPage({
             </div>
           </div>
           <div>
-            <p className="text-sm text-emerald-700">
-              {listingStatus(listing.status)}
-            </p>
             <h1 className="mt-2 font-heading text-3xl font-semibold">
               {listing.title}
             </h1>
@@ -103,15 +99,6 @@ export default async function ListingPage({
                 </dd>
               </div>
             </dl>
-            {listing.status === "RESERVED" && listing.reservedUntil && (
-              <p className="mb-4 text-xs text-neutral-500">
-                Reservation ends{" "}
-                {new Date(listing.reservedUntil).toLocaleString("en-CA", {
-                  timeZone: "UTC",
-                })}{" "}
-                UTC
-              </p>
-            )}
             {ownReservation && !ownReservation.success ? (
               <p role="alert" className="mb-4 text-sm text-red-700">
                 We couldn’t check your reservation. Refresh before reserving

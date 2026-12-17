@@ -2,6 +2,8 @@ import { z } from 'zod'
 const prefix = 'gearpack-plan-review-v1:'
 const memory = new Map<string, string>()
 const choicesMemory = new Map<string, string>()
+const keyMemoryOnly = new Set<string>()
+const choicesMemoryOnly = new Set<string>()
 const listeners = new Set<() => void>()
 const validKey = (value: string | null) => !!value && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
 const mappedId = z.union([z.string().uuid(), z.literal('')]).optional()
@@ -14,16 +16,18 @@ const choicesSchema = z.object({
 }).strict()
 export type TripReviewChoices = z.infer<typeof choicesSchema>
 export function readTripReviewKey(context: string) {
+  if (keyMemoryOnly.has(context)) return memory.get(context) || ''
   try { const value = sessionStorage.getItem(prefix + context); return validKey(value) ? value! : '' } catch { return memory.get(context) || '' }
 }
 export function ensureTripReviewKey(context: string) {
   if (readTripReviewKey(context)) return
   const key = crypto.randomUUID()
   memory.set(context, key)
-  try { sessionStorage.setItem(prefix + context, key) } catch { /* Keep the in-memory key until this page closes. */ }
+  try { sessionStorage.setItem(prefix + context, key); keyMemoryOnly.delete(context) } catch { keyMemoryOnly.add(context) }
   listeners.forEach(listener => listener())
 }
 export function getTripReviewChoicesSnapshot(context: string) {
+  if (choicesMemoryOnly.has(context)) return choicesMemory.get(context) ?? null
   try { return sessionStorage.getItem(prefix + context + ':choices') } catch { return choicesMemory.get(context) ?? null }
 }
 export function parseTripReviewChoices(raw: string | null): TripReviewChoices | null {
@@ -32,12 +36,13 @@ export function parseTripReviewChoices(raw: string | null): TripReviewChoices | 
 export function saveTripReviewChoices(context: string, choices: TripReviewChoices) {
   const raw = JSON.stringify(choicesSchema.parse(choices))
   choicesMemory.set(context, raw)
-  try { sessionStorage.setItem(prefix + context + ':choices', raw) } catch { /* Preserve this tab's choices when browser storage is unavailable. */ }
+  try { sessionStorage.setItem(prefix + context + ':choices', raw); choicesMemoryOnly.delete(context) } catch { choicesMemoryOnly.add(context) }
   listeners.forEach(listener => listener())
 }
 export function clearTripReviewKey(context: string) {
   memory.delete(context); choicesMemory.delete(context)
-  try { sessionStorage.removeItem(prefix + context); sessionStorage.removeItem(prefix + context + ':choices') } catch { /* Both memory entries were cleared. */ }
+  try { sessionStorage.removeItem(prefix + context); keyMemoryOnly.delete(context) } catch { keyMemoryOnly.add(context) }
+  try { sessionStorage.removeItem(prefix + context + ':choices'); choicesMemoryOnly.delete(context) } catch { choicesMemoryOnly.add(context) }
   listeners.forEach(listener => listener())
 }
 export function subscribeTripReviewKey(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } }

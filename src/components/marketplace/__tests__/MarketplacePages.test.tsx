@@ -41,4 +41,18 @@ describe('Marketplace routes', () => {
     expect(screen.getByRole('link', { name: /Trail tent.*Republish item/ })).toHaveAttribute('href', '/dashboard/marketplace/new?gear=gear');
     expect(screen.getAllByRole('link', { name: /Trail tent/ })).toHaveLength(1);
   });
+  it('prioritizes pickups and never offers to republish gear that was removed', async () => {
+    mocks.viewer.mockResolvedValue('seller');
+    mocks.reservations.mockResolvedValue({ success: true, data: [] });
+    mocks.ownListings.mockResolvedValue({ success: true, data: [
+      { ...listing, id: 'withdrawn', title: 'Removed tent', status: 'WITHDRAWN', gearId: null, reservedBy: null },
+      { ...listing, id: 'available', title: 'Available tent', gearId: 'gear', reservedBy: null },
+      { ...listing, id: 'reserved', title: 'Reserved tent', status: 'RESERVED', reservedUntil: new Date(Date.now() + 60000), gearId: 'gear-2', reservedBy: { fullName: 'Buyer' } },
+    ] });
+    render(await MyMarketplacePage());
+    expect(screen.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)).toEqual(['Reserved tent', 'Available tent', 'Removed tent']);
+    expect(screen.getByRole('link', { name: /Reserved tent.*Arrange pickup/ })).toHaveAttribute('href', '/marketplace/reserved');
+    expect(screen.queryByRole('link', { name: /Removed tent/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Closet item removed')).toBeInTheDocument();
+  });
 });

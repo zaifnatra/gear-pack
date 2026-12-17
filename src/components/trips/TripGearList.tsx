@@ -1,7 +1,7 @@
 "use client";
 
 import type { TripGearDetails } from "@/types/entities";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { AddTripGearModal } from "./AddTripGearModal";
 import { togglePacked, removeGearFromTrip } from "@/app/actions/tripGear";
@@ -9,6 +9,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useRouter } from "next/navigation";
 import { TripGearControls, packingBlocker, type GearCommitment } from "./TripGearControls";
 import type { CrewMember } from "@/lib/crew-check";
+import { TRIP_GEAR_FOCUS_EVENT } from "@/lib/trip-next-step";
 
 export function TripGearList({
   tripId,
@@ -16,20 +17,44 @@ export function TripGearList({
   gearList,
   members = [],
   organizerId,
+  focusedGearId,
 }: {
   tripId: string;
   currentUserId: string;
   gearList: (TripGearDetails & GearCommitment)[];
   members?: CrewMember[];
   organizerId?: string;
+  focusedGearId?: string;
 }) {
-  const [mode, setMode] = useState<"shared" | "mine">("shared");
+  const targetItem = gearList.find(item => item.id === focusedGearId &&
+    (item.isShared || item.gear.userId === currentUserId || item.carriedById === currentUserId));
+  const targetMode = targetItem && !targetItem.isShared ? "mine" : "shared";
+  const [selection, setSelection] = useState<{ target?: string; mode: "shared" | "mine"; hidePacked: boolean; focusId?: string; request: number }>({ target: focusedGearId, mode: targetMode, hidePacked: false, focusId: targetItem?.id, request: 0 });
+  const mode = selection.target === focusedGearId ? selection.mode : targetMode;
+  const hidePacked = selection.target === focusedGearId ? selection.hidePacked : false;
+  const focusId = selection.target === focusedGearId ? selection.focusId : targetItem?.id;
+  const focusRow = useRef<HTMLDivElement>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [hidePacked, setHidePacked] = useState(false);
   const router = useRouter();
+  useEffect(() => {
+    const focus = (event: Event) => {
+      const detail = (event as CustomEvent<{ tripId?: string; gearId?: string }>).detail;
+      if (detail?.tripId !== tripId || typeof detail.gearId !== "string") return;
+      const item = gearList.find(item => item.id === detail.gearId && (item.isShared || item.gear.userId === currentUserId || item.carriedById === currentUserId));
+      if (item) setSelection(previous => ({ target: focusedGearId, mode: item.isShared ? "shared" : "mine", hidePacked: false, focusId: item.id, request: previous.request + 1 }));
+    };
+    window.addEventListener(TRIP_GEAR_FOCUS_EVENT, focus);
+    return () => window.removeEventListener(TRIP_GEAR_FOCUS_EVENT, focus);
+  }, [tripId, gearList, currentUserId, focusedGearId]);
+  useEffect(() => {
+    if (focusId && focusRow.current) {
+      focusRow.current.scrollIntoView?.({ block: "nearest" });
+      focusRow.current.focus({ preventScroll: true });
+    }
+  }, [focusId, selection.request]);
   const shared = gearList.filter((item) => item.isShared);
   const mine = gearList.filter(
     (item) =>
@@ -102,7 +127,7 @@ export function TripGearList({
           <button
             key={tab.value}
             aria-pressed={mode === tab.value}
-            onClick={() => setMode(tab.value)}
+            onClick={() => setSelection(previous => ({ ...previous, target: focusedGearId, mode: tab.value, hidePacked }))}
             className={`rounded-lg px-3 py-2 text-sm font-medium ${mode === tab.value ? "bg-emerald-900 text-white dark:bg-emerald-800" : "text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"}`}
           >
             {tab.label}{" "}
@@ -118,7 +143,7 @@ export function TripGearList({
           <input
             type="checkbox"
             checked={hidePacked}
-            onChange={(event) => setHidePacked(event.target.checked)}
+            onChange={(event) => setSelection(previous => ({ ...previous, target: focusedGearId, mode, hidePacked: event.target.checked }))}
             className="h-4 w-4 rounded accent-emerald-700"
           />
           Hide packed
@@ -129,7 +154,11 @@ export function TripGearList({
           filteredList.map((item) => (
             <div
               key={item.id}
-              className={`flex items-start gap-3 rounded-lg border p-3 ${item.isPacked ? "border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900" : "border-neutral-200 dark:border-neutral-800"}`}
+              id={`trip-gear-${item.id}`}
+              ref={item.id === focusId ? focusRow : undefined}
+              tabIndex={-1}
+              aria-label={`${item.gear.name} packing entry`}
+              className={`scroll-mt-6 flex items-start gap-3 rounded-lg border p-3 focus:outline-2 focus:outline-offset-2 focus:outline-emerald-700 ${item.isPacked ? "border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900" : "border-neutral-200 dark:border-neutral-800"}`}
             >
               <input
                 aria-label={`Mark ${item.gear.name} as packed`}

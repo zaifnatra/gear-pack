@@ -5,12 +5,13 @@ import Image from "next/image";
 import { canOptimizeImage } from "@/lib/images";
 
 import type { TripDetails } from "@/types/entities";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/Modal";
 import { ImageUpload } from "@/components/ui/ImageUpload";
 import { ImageSaveRejectedError } from "@/lib/image-upload";
 import { updateTripImage } from "@/app/actions/trips";
+import { tripDayCount } from "@/lib/trips";
 
 export function TripDetailsHeader({
   trip,
@@ -21,6 +22,7 @@ export function TripDetailsHeader({
 }) {
   const router = useRouter();
   const [isEditImageOpen, setIsEditImageOpen] = useState(false);
+  const uploading = useRef(false);
 
   // Parse dates ensuring timezone safety
   const startDate = new Date(trip.startDate);
@@ -39,10 +41,7 @@ export function TripDetailsHeader({
       }) // Use UTC to avoid shift
     : `${startDate.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" })} - ${endDate!.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}`;
 
-  const durationMs = endDate ? endDate.getTime() - startDate.getTime() : 0;
-  // Add logic to fix the "1 days" issue
-  let days = Math.floor(durationMs / (1000 * 60 * 60 * 24)) + 1;
-  if (isSingleDay) days = 1;
+  const days = tripDayCount(trip.startDate, trip.endDate);
 
   const isOrganizer = trip.organizerId === currentUserId;
 
@@ -54,6 +53,7 @@ export function TripDetailsHeader({
           onClick={() => setIsEditImageOpen(true)}
           className="absolute top-4 right-4 z-30 rounded-full bg-black/40 p-2 text-white hover:bg-black/60 opacity-0 group-hover:opacity-100 focus:opacity-100 max-md:opacity-100 transition-opacity backdrop-blur-md"
           title="Change Cover Image"
+          aria-label="Change trip cover"
         >
           <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -136,12 +136,13 @@ export function TripDetailsHeader({
 
       <Modal
         isOpen={isEditImageOpen}
-        onClose={() => setIsEditImageOpen(false)}
+        onClose={() => { if (!uploading.current) setIsEditImageOpen(false); }}
         title="Change trip cover"
       >
         <div className="flex justify-center">
           <ImageUpload
             initialUrl={trip.imageUrl}
+            onUploadingChange={busy => { uploading.current = busy; }}
             onUploadComplete={async (url) => {
               const result = await updateTripImage(trip.id, url, currentUserId);
               if (!result.success)
