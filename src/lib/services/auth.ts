@@ -10,8 +10,19 @@ function createStatelessClient() {
   return createSupabaseClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } },
+    {
+      auth: { autoRefreshToken: false, persistSession: false },
+      global: { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, {
+        ...init,
+        signal: AbortSignal.any([AbortSignal.timeout(8_000), ...(init?.signal ? [init.signal] : [])]),
+      }) },
+    },
   )
+}
+
+const unavailable = () => ({ success: false as const, error: 'Authentication is temporarily unavailable. Please try again.', code: 'UNAVAILABLE' as const })
+function isProviderFailure(error: { name: string; status?: number }) {
+  return error.name !== 'AuthApiError' || ![400, 401, 403, 422].includes(error.status ?? 0)
 }
 
 function toSessionPayload(session: Session) {
@@ -53,13 +64,14 @@ export async function loginWithPassword(login: string, password: string) {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password })
 
     if (error || !data.session) {
+      if (error && isProviderFailure(error)) return unavailable()
       return { success: false, error: error?.message ?? 'Invalid login credentials' }
     }
 
     return { success: true, data: { session: toSessionPayload(data.session) } }
   } catch {
     console.error(JSON.stringify({ event: 'native_login_failed' }))
-    return { success: false, error: 'Login failed' }
+    return unavailable()
   }
 }
 
@@ -109,6 +121,7 @@ export async function register(input: {
     })
 
     if (error) {
+      if (isProviderFailure(error)) return unavailable()
       return { success: false, error: error.message }
     }
 
@@ -128,7 +141,7 @@ export async function register(input: {
     }
   } catch {
     console.error(JSON.stringify({ event: 'native_registration_failed' }))
-    return { success: false, error: 'Registration failed' }
+    return unavailable()
   }
 }
 
@@ -143,13 +156,14 @@ export async function requestPasswordReset(email: string) {
     })
 
     if (error) {
+      if (isProviderFailure(error)) return unavailable()
       return { success: false, error: error.message }
     }
 
     return { success: true }
   } catch {
     console.error(JSON.stringify({ event: 'native_password_reset_failed' }))
-    return { success: false, error: 'Password reset failed' }
+    return unavailable()
   }
 }
 
