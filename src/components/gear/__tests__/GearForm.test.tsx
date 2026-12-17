@@ -48,6 +48,27 @@ vi.mock("@/components/ui/ImageUpload", () => ({
 }));
 
 describe("GearForm", () => {
+  it("focuses safe cancellation and restores the delete trigger without losing the gear draft", async () => {
+    render(<GearForm userId="user-1" onSuccess={onSuccess} initialData={{ id: "tent", name: "Tent", brand: "", categoryId: "child-1", condition: "GOOD", imageUrl: null, weightGrams: 500 }} />);
+    await screen.findByText("Tent", { selector: "option" });
+    await userEvent.clear(screen.getByLabelText("Item Name"));
+    await userEvent.type(screen.getByLabelText("Item Name"), "Edited tent");
+    await userEvent.clear(screen.getByLabelText("Weight (g)"));
+    await userEvent.type(screen.getByLabelText("Weight (g)"), "600");
+    screen.getByRole("button", { name: "Delete" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Yes, Delete" })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Delete" })).toHaveFocus();
+    expect(screen.getByLabelText("Item Name")).toHaveValue("Edited tent");
+    expect(screen.getByLabelText("Weight (g)")).toHaveValue(600);
+    const { deleteGearItem } = await import("@/app/actions/gear");
+    expect(deleteGearItem).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
   it("ignores an old save completion after switching accounts and keeps the new draft", async () => {
     const { createGearItem } = await import("@/app/actions/gear");
     let finish!: (value: Awaited<ReturnType<typeof createGearItem>>) => void;

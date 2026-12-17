@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Client } from "pg";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cleanDatabase, createTestUser } from "@/test/db";
@@ -22,14 +23,36 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 afterAll(cleanDatabase);
+async function queuedSend(conversationId: string, senderId: string, content: string, mutate: (blocker: Client) => Promise<void>, replyToId?: string) {
+  const blocker = new Client({ connectionString: process.env.DATABASE_URL });
+  await blocker.connect();
+  let pending: ReturnType<typeof chat.sendMessage> | undefined;
+  try {
+    await blocker.query("BEGIN");
+    await blocker.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`messages:${conversationId}`]);
+    pending = chat.sendMessage(conversationId, senderId, content, replyToId);
+    const deadline = Date.now() + 3000;
+    let waiting = false;
+    while (Date.now() < deadline) {
+      await blocker.query("SELECT pg_stat_clear_snapshot()");
+      const result = await blocker.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event = 'advisory' AND query LIKE '%pg_advisory_xact_lock%' AND pid <> pg_backend_pid()) AS waiting");
+      if (result.rows[0].waiting) { waiting = true; break; }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    expect(waiting).toBe(true);
+    await mutate(blocker);
+    await blocker.query("COMMIT");
+    return await pending;
+  } finally {
+    await blocker.query("ROLLBACK").catch(() => {});
+    await blocker.end();
+    if (pending) await pending;
+  }
+}
 it("does not deliver a request whose direct peer blocks it after the preliminary access check", async () => {
-  gate.mockImplementationOnce(async () => {
+  expect((await queuedSend(id, owner.id, "Queued private text", async () => {
     expect((await blockUser(friend.id, owner.id)).success).toBe(true);
-    return { allowed: true };
-  });
-  expect(
-    (await chat.sendMessage(id, owner.id, "Queued private text")).success,
-  ).toBe(false);
+  })).success).toBe(false);
   expect(await prisma.message.count()).toBe(0);
 });
 it("does not deliver after the sender leaves a trip while waiting to send", async () => {
@@ -50,21 +73,9 @@ it("does not deliver after the sender leaves a trip while waiting to send", asyn
     trip.id,
     owner.id,
   );
-  gate.mockImplementationOnce(async () => {
-    await prisma.participant.delete({
-      where: { userId_tripId: { userId: friend.id, tripId: trip.id } },
-    });
-    return { allowed: true };
-  });
-  expect(
-    (
-      await chat.sendMessage(
-        conversation.conversationId!,
-        friend.id,
-        "After departure",
-      )
-    ).success,
-  ).toBe(false);
+  expect((await queuedSend(conversation.conversationId!, friend.id, "After departure", async () => {
+    await prisma.participant.delete({ where: { userId_tripId: { userId: friend.id, tripId: trip.id } } });
+  })).success).toBe(false);
   expect(await prisma.message.count()).toBe(0);
 });
 it("does not create a group after a friendship changes between precheck and transaction", async () => {
@@ -134,23 +145,15 @@ it("does not recover a delivered reply after access is revoked even if its paren
 });
 it("rejects a reply deleted after its initial validation", async () => {
   const parent = (await chat.sendMessage(id, friend.id, "Meet here")).data!;
-  gate.mockImplementationOnce(async () => {
-    await chat.deleteMessage(parent.id, friend.id);
-    return { allowed: true };
-  });
-  expect(
-    (await chat.sendMessage(id, owner.id, "On my way", parent.id)).success,
-  ).toBe(false);
+  expect((await queuedSend(id, owner.id, "On my way", async blocker => {
+    await blocker.query('UPDATE "Message" SET content = $1, "deletedAt" = now() WHERE id = $2', ["This message was deleted", parent.id]);
+  }, parent.id)).success).toBe(false);
   expect(await prisma.message.count()).toBe(1);
 });
 it("does not add messages or conversations to accounts pending deletion", async () => {
-  gate.mockImplementationOnce(async () => {
+  expect((await queuedSend(id, owner.id, "After deletion intent", async () => {
     await prisma.accountDeletionJob.create({ data: { userId: friend.id } });
-    return { allowed: true };
-  });
-  expect(
-    (await chat.sendMessage(id, owner.id, "After deletion intent")).success,
-  ).toBe(false);
+  })).success).toBe(false);
   expect((await chat.createConversation(owner.id, [friend.id])).success).toBe(
     false,
   );

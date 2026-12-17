@@ -55,6 +55,14 @@ function GearFormSession({
   const [error, setError] = useState("");
   const [isImageUploading, setIsImageUploading] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
+  const cancelDelete = useRef<HTMLButtonElement>(null);
+  const previousDeleteConfirm = useRef(showDeleteConfirm);
+  useEffect(() => {
+    if (previousDeleteConfirm.current === showDeleteConfirm) return;
+    previousDeleteConfirm.current = showDeleteConfirm;
+    (showDeleteConfirm ? cancelDelete : deleteTrigger).current?.focus();
+  }, [showDeleteConfirm]);
   const sessionUploads = useRef(new Map<string, string>());
   const retainedUploads = useRef(new Set<string>());
   // A lost save response may still have committed. Never discard that image.
@@ -250,6 +258,7 @@ function GearFormSession({
 
         <div className="flex gap-3">
           <button
+            ref={cancelDelete}
             type="button"
             disabled={isPending}
             onClick={() => setShowDeleteConfirm(false)}
@@ -411,6 +420,7 @@ function GearFormSession({
         <div className="flex gap-3 pt-2">
           {initialData && (
             <button
+              ref={deleteTrigger}
               type="button"
               onClick={handleDeleteClick}
               disabled={isPending || isImageUploading}

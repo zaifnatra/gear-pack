@@ -282,19 +282,6 @@ export async function sendMessage(
       };
     if (!(await isConversationParticipant(conversationId, senderId)))
       return { success: false, error: "Unauthorized" };
-    // A retry hint avoids charging a successful retry again. Only the locked
-    // transaction below may return message data or validate this identifier.
-    const retry = clientMessageId ? await prisma.message.findUnique({
-      where: { senderId_clientMessageId: { senderId, clientMessageId } },
-      select: { id: true },
-    }) : null;
-    if (!retry) {
-      const { allowed } = await checkRateLimit(`msg:${senderId}`, 60, 60 * 1000);
-      if (!allowed) return {
-        success: false,
-        error: "You are sending messages too quickly. Please slow down.",
-      };
-    }
     const message = await prisma.$transaction(async (tx) => {
       // Serialize deliveries per conversation; retries are checked inside this lock.
       if (!(await lockMessageAccess(tx, conversationId, senderId)))
@@ -322,6 +309,8 @@ export async function sendMessage(
         }))
       )
         return { invalidReply: true as const };
+      if (!(await checkRateLimit(`msg:${senderId}`, 60, 60 * 1000, tx)).allowed)
+        return { rateLimited: true as const };
       const createdAt = new Date();
       const created = await tx.message.create({
         data: {
@@ -371,6 +360,8 @@ export async function sendMessage(
         error: "The message you are replying to is unavailable.",
         code: "BAD_REQUEST" as const,
       };
+    if ("rateLimited" in message)
+      return { success: false, error: "You are sending messages too quickly. Please slow down.", code: "RATE_LIMITED" as const };
     return { success: true, data: message };
   } catch {
     console.error(JSON.stringify({ event: "failed_to_send_message" }));
@@ -655,13 +646,8 @@ export async function editMessage(
     const message = await prisma.message.findUnique({
       where: { id: messageId },
     });
-    if (
-      !message ||
-      message.deletedAt ||
-      message.senderId !== userId ||
-      !(await isConversationParticipant(message.conversationId, userId))
-    )
-      return { success: false, error: "Unauthorized" };
+    if (!message || message.senderId !== userId)
+      return { success: false, error: "Unauthorized", code: "FORBIDDEN" as const };
 
     return await prisma.$transaction(async (tx) => {
       if (!(await lockMessageAccess(tx, message.conversationId, userId)))
@@ -670,6 +656,11 @@ export async function editMessage(
           error: "Unauthorized",
           code: "FORBIDDEN" as const,
         };
+      const current = await tx.message.findUnique({ where: { id: messageId } });
+      if (!current || current.senderId !== userId)
+        return { success: false, error: "Unauthorized", code: "FORBIDDEN" as const };
+      if (current.deletedAt)
+        return { success: false, error: "This message was deleted.", code: "CONFLICT" as const };
       const changed = await tx.message.updateMany({
         where: { id: messageId, senderId: userId, deletedAt: null },
         data: { content: newContent },

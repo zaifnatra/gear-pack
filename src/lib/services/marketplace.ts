@@ -65,7 +65,7 @@ export type BrowseListingsInput = z.infer<typeof BrowseListingsSchema>;
 const idSchema = z.string().uuid();
 const fail = (
   error: string,
-  code?: "UNAVAILABLE" | "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN",
+  code?: "UNAVAILABLE" | "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "RATE_LIMITED",
 ) => ({
   success: false as const,
   data: undefined,
@@ -355,11 +355,6 @@ export async function createListing(userId: string, input: CreateListingInput) {
   }
 }
 export async function reserveListing(userId: string, id: string) {
-  if (
-    !(await checkRateLimit(`listing-reserve:${userId}`, 30, 60 * 60 * 1000))
-      .allowed
-  )
-    return fail("You are reserving gear too quickly. Please try again later.");
   if (!idSchema.safeParse(id).success) return fail("Listing not found.");
   try {
     return await prisma.$transaction(async (tx) => {
@@ -383,6 +378,9 @@ export async function reserveListing(userId: string, id: string) {
         return fail("This item is already reserved.");
       if (!["ACTIVE", "RESERVED"].includes(listing.status))
         return fail("This listing is no longer available.");
+      if (listing.status === "ACTIVE" &&
+        !(await checkRateLimit(`listing-reserve:${userId}`, 30, 60 * 60 * 1000, tx)).allowed)
+        return fail("You are reserving gear too quickly. Please try again later.", "RATE_LIMITED");
       const conversationId = await chat(tx, listing, userId);
       const updated =
         listing.status === "RESERVED"
