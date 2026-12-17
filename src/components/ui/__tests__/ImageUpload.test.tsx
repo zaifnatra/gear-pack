@@ -137,6 +137,33 @@ describe("ImageUpload", () => {
     await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(input).toBeEnabled();
   });
+  it("never discards a newer uncertain image when an expired save later succeeds", async () => {
+    vi.useFakeTimers();
+    let finishOld!: () => void;
+    let finishNew!: () => void;
+    const save = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { finishOld = resolve; }))
+      .mockImplementationOnce(() => new Promise<void>(resolve => { finishNew = resolve; }))
+      .mockResolvedValueOnce(undefined);
+    render(<ImageUpload onUploadComplete={save} />);
+    const input = screen.getByLabelText("Upload gear image");
+    const upload = () => fireEvent.change(input, { target: { files: [new File(["img"], "photo.jpg", { type: "image/jpeg" })] } });
+    upload();
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    const oldPath = authedUpload.mock.calls[0][0];
+    upload();
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    const newPath = authedUpload.mock.calls[1][0];
+    await act(async () => finishOld());
+    await act(async () => finishNew());
+    expect(cleanup.discard).not.toHaveBeenCalled();
+    expect(input).toBeEnabled();
+    upload();
+    await act(async () => {});
+    expect(cleanup.discard).toHaveBeenCalledExactlyOnceWith([oldPath, newPath]);
+    expect(input).toBeEnabled();
+  });
   it("gives the keyboard-accessible picker a visible focus treatment", async () => {
     render(<ImageUpload onUploadComplete={vi.fn()} />);
     await userEvent.tab();

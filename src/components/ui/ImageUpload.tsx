@@ -122,7 +122,8 @@ export function ImageUpload({
         if (!active.current)
           throw new ImageSaveRejectedError("The image form was closed before saving.");
         await onUploadComplete(data.publicUrl);
-        if (current()) setPreviewUrl(data.publicUrl);
+        if (!current()) return;
+        setPreviewUrl(data.publicUrl);
         // A confirmed replacement lets the server discard older uncertain uploads
         // only after checking that no saved image references still use them.
         if (uncertainObjects.current.size) {
