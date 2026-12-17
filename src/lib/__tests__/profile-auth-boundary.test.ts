@@ -46,3 +46,16 @@ it('keeps profile authentication outages retryable before reading profile data',
   await expect(ProfilePage()).rejects.toThrow('Authentication is temporarily unavailable. Please try again.');
   expect(mocks.profile).not.toHaveBeenCalled();
 });
+
+it.each([429, 503])('keeps profile and password actions retryable during provider %s outages', async (status) => {
+  mocks.auth.mockResolvedValue({ data: { user: { id: "viewer" } }, error: { name: "AuthApiError", status } });
+  expect(await updateProfile({ fullName: "My name" }, "viewer")).toEqual({ error: 'Authentication is temporarily unavailable. Please try again.' });
+  expect(await updatePassword("password123", "viewer")).toEqual({ error: 'Authentication is temporarily unavailable. Please try again.' });
+  expect(mocks.saveProfile).not.toHaveBeenCalled(); expect(mocks.update).not.toHaveBeenCalled();
+});
+it('keeps profile and password actions retryable during transport failures', async () => {
+  mocks.auth.mockRejectedValue(new Error('private provider details'));
+  expect(await updateProfile({ fullName: "My name" }, "viewer")).toEqual({ error: 'Authentication is temporarily unavailable. Please try again.' });
+  expect(await updatePassword("password123", "viewer")).toEqual({ error: 'Authentication is temporarily unavailable. Please try again.' });
+  expect(mocks.saveProfile).not.toHaveBeenCalled(); expect(mocks.update).not.toHaveBeenCalled();
+});
