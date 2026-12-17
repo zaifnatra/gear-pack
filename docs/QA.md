@@ -1,3 +1,7 @@
+## Trip access and session recovery
+
+Trip details authorize and read in one repeatable database snapshot. Deleting viewers/organizers are denied and deleting crew identities are omitted; crew closet proposals exclude deleting owners. Chat sidebar responses cannot overwrite a newer request or another account. Notification mutation failures after access loss clear private bodies immediately; old-account failures do not toast into a new session. Demo destination choices preserve location and keyboard focus, and GPX routes require a connected segment.
+
 ## Live image lifecycle verification
 
 December 17: 184 production integration checks and 14 public paths passed after the scoped Storage write guard was installed. A separate 16-check disposable-account test covered every deletion state, late signed-upload denial, unchanged denied-write metadata, and service cleanup. All 60 original core records remained and zero temporary accounts were left.

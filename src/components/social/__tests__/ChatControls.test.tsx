@@ -81,6 +81,36 @@ const conversation = {
   messages: [],
 };
 describe("chat controls", () => {
+  it("does not let an old sidebar failure overwrite a newer conversation refresh", async () => {
+    const chats = [conversation, { ...conversation, id: "chat-b", name: "Second crew" }];
+    mocks.conversations.mockResolvedValue({ success: true, data: chats });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await screen.findByLabelText("Message");
+    let reject!: (error: Error) => void;
+    mocks.conversations.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(reject).toBeTruthy());
+    await userEvent.click(screen.getByRole("button", { name: "Open Second crew" }));
+    await waitFor(() => expect(mocks.conversations.mock.calls.length).toBeGreaterThanOrEqual(3));
+    await act(async () => reject(new Error("offline")));
+    expect(screen.queryByText("Could not load conversations. Try again.")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Chat with Second crew" })).toBeInTheDocument();
+  });
+  it("clears account drafts and ignores a rejected old sidebar request", async () => {
+    const view = render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await userEvent.type(await screen.findByLabelText("Message"), "Private account draft");
+    let reject!: (error: Error) => void;
+    mocks.conversations.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(reject).toBeTruthy());
+    mocks.conversations.mockResolvedValue({ success: true, data: [{ ...conversation, id: "other-chat", name: "Other account crew" }] });
+    view.rerender(<ChatInterface currentUserId="other" initialConversationId="other-chat" />);
+    await screen.findByLabelText("Message");
+    await act(async () => reject(new Error("offline")));
+    expect(screen.getByLabelText("Message")).toHaveValue("");
+    expect(screen.queryByText("Could not load conversations. Try again.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Weekend crew" })).not.toBeInTheDocument();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.sync.mockReset();

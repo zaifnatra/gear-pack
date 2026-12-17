@@ -63,6 +63,12 @@ describe("accepted friend crew closet packing", () => {
     tripId: trip.id,
     gearItems: [{ gearId: gear.id, isShared: true }],
   });
+  it.each(["PENDING", "RUNNING", "FAILED", "COMPLETE"] as const)("excludes crew closet owners with %s deletion intent", async (status) => {
+    await prisma.accountDeletionJob.create({ data: { userId: friend.id, status } });
+    const result = await getTripClosetGear(trip.id, caller.id);
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual([]);
+  });
   it("projects eligible friend gear without private notes or identity data", async () => {
     const result = await getTripClosetGear(trip.id, caller.id);
     expect(result.success).toBe(true);

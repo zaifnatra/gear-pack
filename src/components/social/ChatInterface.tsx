@@ -43,7 +43,10 @@ function conversationMeta(conversation: ChatConversation, userId: string) {
   };
 }
 
-export function ChatInterface({
+export function ChatInterface(props: { currentUserId: string; initialConversationId?: string }) {
+  return <ChatSession key={props.currentUserId} {...props} />;
+}
+function ChatSession({
   currentUserId,
   initialConversationId,
 }: {
@@ -94,9 +97,9 @@ export function ChatInterface({
       setConversationCursor(result.nextCursor);
       setError("");
     } catch {
-      setError("Could not load conversations. Try again.");
+      if (version === sidebarVersion.current) setError("Could not load conversations. Try again.");
     } finally {
-      setLoaded(true);
+      if (version === sidebarVersion.current) setLoaded(true);
     }
   }, [currentUserId, activeId]);
   useVisiblePolling(loadConversations, 15000, INBOX_CHANGED);
@@ -147,8 +150,10 @@ export function ChatInterface({
   }, [currentUserId]);
   useEffect(() => {
     const requests = friendRequestVersion;
+    const sidebar = sidebarVersion;
     return () => {
       requests.current++;
+      sidebar.current++;
     };
   }, []);
 

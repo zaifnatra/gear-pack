@@ -1,4 +1,4 @@
-import { deleteTrip, getTrip, canViewTrip } from '@/lib/services/trips'
+import { deleteTrip, getTrip } from '@/lib/services/trips'
 import { getApiUser } from '@/lib/supabase/api'
 import { notFound, respond, unauthorized } from '@/lib/api/respond'
 
@@ -9,7 +9,6 @@ export async function GET(request: Request, { params }: Params) {
     if (!auth) return unauthorized()
 
     const { id } = await params
-    if (!await canViewTrip(id, auth.user.id)) return notFound('Trip not found')
     const result = await getTrip(id, auth.user.id)
 
     if (!result?.success || !result.trip) return notFound('Trip not found')

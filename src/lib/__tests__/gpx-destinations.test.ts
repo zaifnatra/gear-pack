@@ -26,6 +26,9 @@ it("keeps missing elevation unknown and accepts zero coordinates and route point
   expect(value.elevationGainMeters).toBeUndefined();
   expect(value.distanceKm).toBeCloseTo(0.111, 3);
 });
+it("rejects isolated points that provide no connected route segment", () => {
+  expect(() => parseGpxRoute('<gpx><trk><trkseg><trkpt lat="43" lon="-79"/></trkseg><trkseg><trkpt lat="44" lon="-80"/></trkseg></trk></gpx>')).toThrow('connected');
+});
 it.each([
   "<!DOCTYPE gpx><gpx/>",
   '<gpx><rte><rtept lat="NaN" lon="0"/><rtept lat="0" lon="0"/></rte></gpx>',
