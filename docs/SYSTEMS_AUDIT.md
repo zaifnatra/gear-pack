@@ -1,3 +1,9 @@
+## Current status
+
+This document preserves the earlier systems audit. Its browser backup/download UI, legacy guest planner descriptions, test counts, and provider limits are historical. GearPack now centers friends' closets, a populated demo, reviewed trip import, owner/carrier commitments, and Canadian local-pickup marketplace reservations. Packing downloads and browser backup/restore menus were removed.
+
+See [QA](QA.md) for current release evidence and unresolved browser/provider checks, [feature audit](FEATURE_AUDIT.md) for coverage, and the [README](../README.md) for the current architecture. Historical performance measurements below remain local benchmarks, not production speed claims.
+
 # Usability and system reliability audit
 
 Updated December 14, 2026. This audit builds on [product research](PRODUCT_RESEARCH.md) for small hiking crews and organizers.
