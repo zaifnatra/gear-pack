@@ -55,10 +55,8 @@ describe("trip packing and closet authorization snapshots", () => {
           const result = Reflect.apply(original, this, args);
           if (
             !intercepted &&
-            text?.includes(
-              kind === "packing" ? '"Friendship"' : '"Participant"',
-            ) &&
-            text.startsWith("SELECT")
+            text?.includes('"Participant"') &&
+            text.trimStart().startsWith("SELECT")
           ) {
             intercepted = true;
             return Promise.resolve(result).then(async (value) => {
