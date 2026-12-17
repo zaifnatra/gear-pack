@@ -1,7 +1,7 @@
 'use client'
 
 import type { Friend } from '@/types/entities'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Modal } from '@/components/ui/Modal'
 import { inviteUserToTrip } from '@/app/actions/trips'
 import { getFriends } from '@/app/actions/social'
@@ -16,7 +16,11 @@ interface InviteFriendModalProps {
     currentUserId: string
 }
 
-export function InviteFriendModal({ isOpen, onClose, tripId, currentUserId }: InviteFriendModalProps) {
+export function InviteFriendModal(props: InviteFriendModalProps) {
+    return <InviteFriendSession key={JSON.stringify([props.tripId, props.currentUserId])} {...props} />
+}
+
+function InviteFriendSession({ isOpen, onClose, tripId, currentUserId }: InviteFriendModalProps) {
     const [friends, setFriends] = useState<Friend[]>([])
     const [loading, setLoading] = useState(true)
     const [inviting, setInviting] = useState<string | null>(null)
@@ -25,6 +29,14 @@ export function InviteFriendModal({ isOpen, onClose, tripId, currentUserId }: In
     const [sentInvitations, setSentInvitations] = useState<string[]>([])
     const [inviteErrors, setInviteErrors] = useState<Record<string, string>>({})
     const router = useRouter()
+    const busy = useRef(false)
+    const mounted = useRef(true)
+    useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+    const [previousOpen, setPreviousOpen] = useState(isOpen)
+    if (previousOpen !== isOpen) {
+        setPreviousOpen(isOpen)
+        if (isOpen) { setLoading(true); setLoadError('') }
+    }
     const invitationKey = (friendId: string) => `${tripId}:${friendId}`
 
     useEffect(() => {
@@ -40,11 +52,13 @@ export function InviteFriendModal({ isOpen, onClose, tripId, currentUserId }: In
     }, [isOpen, currentUserId, retry])
 
     async function handleInvite(friendId: string) {
-        if (inviting || sentInvitations.includes(invitationKey(friendId))) return
+        if (busy.current || sentInvitations.includes(invitationKey(friendId))) return
+        busy.current = true
         setInviting(friendId)
         setInviteErrors(errors => ({ ...errors, [invitationKey(friendId)]: '' }))
         try {
             const res = await inviteUserToTrip(tripId, friendId, currentUserId)
+            if (!mounted.current) return
             if (res.success) {
                 setSentInvitations(ids => [...ids, invitationKey(friendId)])
                 toast.success('Invitation sent')
@@ -53,14 +67,15 @@ export function InviteFriendModal({ isOpen, onClose, tripId, currentUserId }: In
                 setInviteErrors(errors => ({ ...errors, [invitationKey(friendId)]: res.error || 'Could not send this invitation.' }))
             }
         } catch {
-            setInviteErrors(errors => ({ ...errors, [invitationKey(friendId)]: 'Could not send this invitation. Please try again.' }))
+            if (mounted.current) setInviteErrors(errors => ({ ...errors, [invitationKey(friendId)]: 'Could not send this invitation. Please try again.' }))
         } finally {
-            setInviting(null)
+            busy.current = false
+            if (mounted.current) setInviting(null)
         }
     }
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} title="Invite friends">
+        <Modal isOpen={isOpen} onClose={() => { if (!busy.current) onClose() }} title="Invite friends">
             <div className="space-y-4">
                 <p className="text-sm leading-6 text-neutral-500">Invite friends to plan the trip together. They can accept from their trips or notifications.</p>
                 {loading ? (

@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { applyPlannedKit, createReviewedTrip } from '@/app/actions/tripPlans'
@@ -10,6 +10,9 @@ import { clearTripReviewKey, ensureTripReviewKey, getTripReviewChoicesSnapshot, 
 type Context = Extract<Awaited<ReturnType<typeof getTripPlanContext>>, { success: true }>
 const sampleNames: Record<string, string> = { tent: 'Two-person tent', headlamp: 'Headlamp', mug: 'Camp mug', stove: 'Camp stove', filter: 'Water filter', pack: 'Trail backpack' }
 export function TripPlanReview({ context }: { context: Context }) {
+  return <TripPlanReviewSession key={JSON.stringify([context.mode, context.source?.id])} context={context} />
+}
+function TripPlanReviewSession({ context }: { context: Context }) {
   const router = useRouter()
   const demoRaw = useSyncExternalStore(subscribeDemoTrip, getDemoTripSnapshot, getServerDemoTripSnapshot)
   const demo = useMemo(() => readDemoTrip(demoRaw), [demoRaw])
@@ -43,13 +46,18 @@ export function TripPlanReview({ context }: { context: Context }) {
   const [pending, setPending] = useState(false)
   const [completed, setCompleted] = useState(false)
   const [error, setError] = useState('')
+  const busy = useRef(false)
+  const saved = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => {
     ensureTripReviewKey(keyContext)
   }, [keyContext])
   const eligible = context.items.filter(item => context.mode !== 'kit' || item.joined)
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (pending || completed) return
+    if (busy.current || saved.current) return
+    busy.current = true
     setPending(true); setError('')
     try {
       const result = context.mode === 'kit'
@@ -59,13 +67,15 @@ export function TripPlanReview({ context }: { context: Context }) {
           friendIds: friends, gearIds: context.mode === 'demo' ? Object.values(mapping).filter(Boolean) : selected,
           ...(context.mode === 'reuse' ? { sourceTripId: context.source.id } : {}),
         })
+      if (!mounted.current) return
       if (!result.success || !('tripId' in result)) { setError(result.error || 'Could not save your review. Please try again.'); return }
+      saved.current = true
       setCompleted(true)
       clearTripReviewKey(keyContext)
       if (context.mode === 'demo') saveDemoTrip(null)
       router.push(`/dashboard/trips/${result.tripId}`); router.refresh()
-    } catch { setError('Connection interrupted. Your choices are still here. Please try again.') }
-    finally { setPending(false) }
+    } catch { if (mounted.current) setError('Connection interrupted. Your choices are still here. Please try again.') }
+    finally { busy.current = false; if (mounted.current) setPending(false) }
   }
   return <div className="mx-auto max-w-2xl space-y-7">
     <Link href="/dashboard/trips" className="text-sm text-neutral-500">Trips</Link>
@@ -74,6 +84,7 @@ export function TripPlanReview({ context }: { context: Context }) {
     </header>
     <form onSubmit={submit} className="space-y-7">
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      <fieldset disabled={pending || completed} className="space-y-7">
       {context.mode !== 'kit' && <>
         <section><h2 className="mb-3 font-medium">Who’s coming?</h2>{context.friends.length ? <div className="space-y-2">{context.friends.map(friend => <label key={friend.id} className="flex min-h-11 items-center gap-3 rounded-md border border-neutral-200 px-3"><input type="checkbox" checked={friends.includes(friend.id)} onChange={event => updateChoices({ friends: event.target.checked ? [...friends, friend.id] : friends.filter(id => id !== friend.id) })} /><span className="text-sm">{friend.fullName || friend.username}</span></label>)}</div> : <p className="text-sm text-neutral-500">No accepted friends yet. <Link className="text-emerald-700 underline" href="/dashboard/social">Add friends</Link> or create a solo trip.</p>}</section>
         <div className="grid gap-4 sm:grid-cols-2"><label className="space-y-2 text-sm"><span>Trip name</span><input className="field" value={name} maxLength={120} required onChange={event => updateChoices({ name: event.target.value })} /></label><label className="space-y-2 text-sm"><span>New trip date</span><input className="field" type="date" value={date} min={new Date().toISOString().slice(0, 10)} required onChange={event => updateChoices({ date: event.target.value })} /></label></div>
@@ -88,6 +99,7 @@ export function TripPlanReview({ context }: { context: Context }) {
       {context.mode === 'kit' && !eligible.length && <p className="text-sm text-neutral-500">Nothing is ready to propose yet. Return after your friends join.</p>}
       <button className="primary-button" disabled={pending || completed || (context.mode === 'kit' ? !selected.length : !importKey || !date || !name.trim())}>{pending ? 'Saving…' : completed ? 'Saved' : context.mode === 'kit' ? 'Propose selected gear' : 'Create reviewed trip'}</button>
       {context.mode === 'demo' && <Link href="/try?view=trips&trip=custom" className="ml-4 text-sm text-neutral-500">Back to your demo trip</Link>}
+      </fieldset>
     </form>
   </div>
 }

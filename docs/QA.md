@@ -2,6 +2,12 @@
 
 Release history; the latest reliability verification is recorded first below.
 
+## Trip picker and review recovery — December 16, 2026
+
+Eight failing component regressions reproduced premature dialog dismissal, closet-load failure without retry, stale selections across trips or refreshed gear, late request completion affecting another trip, cached friends exposed during reload, and editable review choices during saving. The gear picker and invitation dialog now guard pending requests and scope state to their trip/account. Failed closet loads offer retry without claiming that the closet is empty. Gear already present in refreshed trip data is removed from the selected count. Reviews lock submitted choices and ignore late completions from another source trip.
+
+All 410 client/unit tests passed with two local workers; all 21 focused picker/invitation/review tests passed, including nine new regression cases. The initial unrestricted local run encountered worker-start and unrelated timeout failures, so it is not counted as a pass. Clean non-incremental TypeScript and ESLint passed with zero errors and six existing image warnings. No schema changes are required. CI and deployment evidence are recorded in the release pull request. Fresh visual browser verification remains unavailable; custom SMTP and PackBot remain deferred.
+
 ## Account saves and marketplace refreshes — December 16, 2026
 
 Six new component regressions reproduced stale marketplace controls after refreshed reservation/sale data, editable account fields during saves, and profile submission during avatar upload. Marketplace controls now reset when the authoritative reservation or viewer changes, while preserving a successful local reservation across unchanged server data. Account saves use a synchronous guard, lock the submitted fields, and preserve input when a request fails.
