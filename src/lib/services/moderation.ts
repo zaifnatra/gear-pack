@@ -126,20 +126,44 @@ async function reportedPreview(tx: ModerationDb, targetType: ReportTargetType, t
   }
 }
 
+const moderationCursorSchema = z.object({
+  v: z.literal(1), actor: z.string().min(1), status: ReportStatusSchema,
+  id: z.string().uuid(), createdAt: z.iso.datetime(),
+}).strict()
+
 export type ModerationReport = Prisma.ReportGetPayload<{include:{reporter:{select:typeof publicIdentity}}}> & {preview:string|null;targetUrl:string|null;canWithdrawListing?:boolean}
-export async function getModerationReports(actorId: string, status: ReportStatus = 'OPEN', cursor?: string): Promise<{success:boolean;authorized:boolean;code?:"UNAVAILABLE"|"FORBIDDEN";error?:string;data?:ModerationReport[];nextCursor?:string|null;operationalCounts?:{failedAccountDeletions:number;pendingAccountDeletions:number}}> {
+export async function getModerationReports(actorId: string, status: ReportStatus = 'OPEN', cursor?: string): Promise<{success:boolean;authorized:boolean;code?:"UNAVAILABLE"|"FORBIDDEN"|"BAD_REQUEST"|"CONFLICT";error?:string;data?:ModerationReport[];nextCursor?:string|null;operationalCounts?:{failedAccountDeletions:number;pendingAccountDeletions:number}}> {
   try {
     return await prisma.$transaction(async tx => {
       await lockAccounts(tx, [actorId])
       if (!(await moderatorActive(tx, actorId))) return { success: false, authorized: false, error: 'Moderator access required.', code: 'FORBIDDEN' as const }
-      if (!ReportStatusSchema.safeParse(status).success || (cursor !== undefined && !z.string().min(1).max(100).safeParse(cursor).success))
-        return { success: false, authorized: true, error: 'Choose a valid queue filter.' }
-      const reports = await tx.report.findMany({ where: { status }, include: { reporter: { select: publicIdentity } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 26, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) })
+      if (!ReportStatusSchema.safeParse(status).success || (cursor !== undefined && !z.string().min(1).max(500).safeParse(cursor).success))
+        return { success: false, authorized: true, error: 'Choose a valid queue filter or cursor.', code: 'BAD_REQUEST' as const }
+      let after: { id: string; createdAt: Date } | undefined
+      if (cursor) {
+        if (z.string().uuid().safeParse(cursor).success) {
+          // Existing native clients used report IDs. Preserve their anchor date,
+          // including when the report has since moved to another queue.
+          const anchor = await tx.report.findUnique({ where: { id: cursor }, select: { id: true, createdAt: true } })
+          if (!anchor) return { success: false, authorized: true, error: 'The review queue changed. Refresh to continue.', code: 'CONFLICT' as const }
+          after = anchor
+        } else {
+          try {
+            if (!/^[\w-]+$/.test(cursor)) throw new Error('Invalid cursor')
+            const parsed = moderationCursorSchema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')))
+            if (parsed.actor !== actorId || parsed.status !== status || new Date(parsed.createdAt).toISOString() !== parsed.createdAt) throw new Error('Invalid cursor')
+            after = { id: parsed.id, createdAt: new Date(parsed.createdAt) }
+          } catch { return { success: false, authorized: true, error: 'Choose a valid review cursor.', code: 'BAD_REQUEST' as const } }
+        }
+      }
+      const reports = await tx.report.findMany({ where: { status, ...(after ? { OR: [
+        { createdAt: { lt: after.createdAt } }, { createdAt: after.createdAt, id: { lt: after.id } },
+      ] } : {}) }, include: { reporter: { select: publicIdentity } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 26 })
       const data = await Promise.all(reports.slice(0, 25).map(async report => ({ ...report, ...await reportedPreview(tx, report.targetType, report.targetId) })))
       const jobs = await tx.accountDeletionJob.groupBy({ by: ['status'], where: { status: { in: ['FAILED', 'PENDING', 'RUNNING'] } }, _count: { _all: true } })
       const operationalCounts = { failedAccountDeletions: jobs.find(job => job.status === 'FAILED')?._count._all ?? 0,
         pendingAccountDeletions: jobs.filter(job => job.status !== 'FAILED').reduce((sum, job) => sum + job._count._all, 0) }
-      return { success: true, authorized: true, data, nextCursor: reports.length > 25 ? data.at(-1)?.id ?? null : null, operationalCounts }
+      return { success: true, authorized: true, data, nextCursor: reports.length > 25 ? Buffer.from(JSON.stringify({ v: 1, actor: actorId, status, id: data.at(-1)!.id, createdAt: data.at(-1)!.createdAt.toISOString() })).toString('base64url') : null, operationalCounts }
     })
   } catch (error) {
     console.error('Failed to load reports:', error)
