@@ -305,6 +305,18 @@ export async function deleteTrip(tripId: string, userId: string) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
       if (await tx.tripGear.findFirst({ where: { tripId, handedOverAt: { not: null }, returnedAt: null }, select: { id: true } }))
         return { success: false, error: "Confirm the return of borrowed gear before deleting this trip." };
+      // Keep the notice as history without unread badges or expired trip links.
+      const destination = `/dashboard/trips/${tripId}`;
+      await tx.notification.updateMany({
+        where: { OR: [
+          { sourceId: tripId, type: NotificationType.TRIP_INVITE },
+          { link: destination },
+          { link: { startsWith: `${destination}?` } },
+          { link: { startsWith: `${destination}#` } },
+          { link: { startsWith: `${destination}/` } },
+        ] },
+        data: { isRead: true, link: null },
+      });
       await tx.trip.delete({ where: { id: tripId } });
       return { success: true };
     });

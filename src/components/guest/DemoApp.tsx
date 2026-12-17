@@ -24,6 +24,14 @@ import {
   saveDemoTrip,
   subscribeDemoTrip,
 } from "@/lib/demo-trip";
+import {
+  clearSampleGear,
+  restoreSampleGear,
+  saveSampleGear,
+  getSampleGearSnapshot,
+  getServerSampleGearSnapshot,
+  subscribeSampleGear,
+} from "@/lib/demo-sample-state";
 import { DemoBasecamp } from "./DemoBasecamp";
 import { DemoDestination } from "./DemoDestination";
 
@@ -181,27 +189,43 @@ export function DemoApp({
   const [selectedTrip, setSelected] = useState<string | null>(
     resumeTrip ? "custom" : initialTrip || null,
   );
-  const [gear, setGear] = useState(sampleGear);
-  const [dayGear, setDayGear] = useState<Item[]>([
-    {
-      id: "filter",
-      name: "Water filter",
-      owner: "Sam",
-      carrier: "Sam",
-      packed: false,
-      weight: 65,
-      image: "/categories/filter.jfif",
-    },
-    {
-      id: "headlamp",
-      name: "Headlamp",
-      owner: "You",
-      carrier: "You",
-      packed: false,
-      weight: 85,
-      image: "/categories/headlamp.jfif",
-    },
-  ]);
+  const sampleSnapshot = useSyncExternalStore(
+    subscribeSampleGear,
+    getSampleGearSnapshot,
+    getServerSampleGearSnapshot,
+  );
+  const gear = restoreSampleGear("algonquin", sampleGear, sampleSnapshot);
+  const dayGear = restoreSampleGear<Item>(
+    "bruce",
+    [
+      {
+        id: "filter",
+        name: "Water filter",
+        owner: "Sam",
+        carrier: "Sam",
+        packed: false,
+        weight: 65,
+        image: "/categories/filter.jfif",
+      },
+      {
+        id: "headlamp",
+        name: "Headlamp",
+        owner: "You",
+        carrier: "You",
+        packed: false,
+        weight: 85,
+        image: "/categories/headlamp.jfif",
+      },
+    ],
+    sampleSnapshot,
+  );
+  const updateSampleGear = (
+    trip: "algonquin" | "bruce",
+    update: (items: Item[]) => Item[],
+  ) => {
+    const next = update(trip === "bruce" ? dayGear : gear);
+    saveSampleGear(trip, next);
+  };
   const routeTo = (name: View, trip?: string) => {
     const slug = {
       Basecamp: "",
@@ -294,8 +318,10 @@ export function DemoApp({
     (selected === "custom"
       ? setCustomGear
       : selected === "bruce"
-        ? setDayGear
-        : setGear)((previous) =>
+        ? (update: (items: Item[]) => Item[]) =>
+            updateSampleGear("bruce", update)
+        : (update: (items: Item[]) => Item[]) =>
+            updateSampleGear("algonquin", update))((previous) =>
       previous.map((entry) =>
         entry.id === item.id ? { ...entry, carrier, packed: false } : entry,
       ),
@@ -308,8 +334,10 @@ export function DemoApp({
     (selected === "custom"
       ? setCustomGear
       : selected === "bruce"
-        ? setDayGear
-        : setGear)((previous) =>
+        ? (update: (items: Item[]) => Item[]) =>
+            updateSampleGear("bruce", update)
+        : (update: (items: Item[]) => Item[]) =>
+            updateSampleGear("algonquin", update))((previous) =>
       previous.map((entry) =>
         entry.id === item.id ? { ...entry, packed: !entry.packed } : entry,
       ),
@@ -369,14 +397,7 @@ export function DemoApp({
   const reset = () => {
     setBuilding(false);
     setCustomGear([]);
-    setGear(sampleGear);
-    setDayGear((previous) =>
-      previous.map((item) => ({
-        ...item,
-        carrier: item.owner || "You",
-        packed: false,
-      })),
-    );
+    clearSampleGear();
     setDemoVersion((previous) => previous + 1);
     setSellerChats({});
     setActivity(initialActivity);
@@ -596,7 +617,11 @@ export function DemoApp({
                             </span>
                             <span className="mt-1 block text-xs text-neutral-400">
                               {item.weight} g
-                              {item.owner ? ` · ${item.owner}’s closet` : ""}
+                              {item.owner
+                                ? item.owner === "You"
+                                  ? " · Your closet"
+                                  : ` · ${item.owner}’s closet`
+                                : ""}
                             </span>
                           </span>
                           {item.carrier === "You" || !item.carrier ? (
@@ -720,7 +745,11 @@ export function DemoApp({
                       <h2 className="mt-4 text-sm font-medium">{item.name}</h2>
                       <p className="mt-1 text-xs text-neutral-500">
                         {item.weight} g
-                        {item.owner ? ` · ${item.owner}’s closet` : ""}
+                        {item.owner
+                          ? item.owner === "You"
+                            ? " · Your closet"
+                            : ` · ${item.owner}’s closet`
+                          : ""}
                       </p>
                       <button
                         onClick={() => openTrip()}

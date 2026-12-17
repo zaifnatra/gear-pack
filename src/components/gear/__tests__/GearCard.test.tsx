@@ -1,5 +1,7 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { GEAR_CARD_IMAGE_SIZES } from "@/lib/card-image-sizes";
 import { GearCard } from "@/components/gear/GearCard";
 
 vi.mock("next/link", () => ({
@@ -29,6 +31,45 @@ const mockItem = {
 };
 
 describe("GearCard", () => {
+  it("lets keyboard users edit and sell through separate controls", async () => {
+    const onEdit = vi.fn();
+    const onSell = vi.fn();
+    render(<GearCard item={mockItem} onEdit={onEdit} onSell={onSell} />);
+    const edit = screen.getByRole("button", { name: `Edit ${mockItem.name}` });
+    edit.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(onEdit).toHaveBeenCalledWith(mockItem);
+    await userEvent.tab();
+    expect(
+      screen.getByRole("button", { name: "Sell this item" }),
+    ).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onSell).toHaveBeenCalledWith(mockItem);
+    expect(onEdit).toHaveBeenCalledOnce();
+  });
+  it("labels category photos honestly and stops rendering a failed fallback", () => {
+    const view = render(
+      <GearCard item={{ ...mockItem, imageUrl: "/tent.jpg" }} />,
+    );
+    const photo = screen.getByRole("img", { name: mockItem.name });
+    expect(photo).toHaveAttribute("sizes", GEAR_CARD_IMAGE_SIZES);
+    expect(photo.getAttribute("srcset")).toContain("384w");
+    fireEvent.error(photo);
+    const example = screen.getByRole("img", { name: "Shelter example image" });
+    expect(example).toHaveClass("object-contain");
+    expect(screen.getByText("Category image")).toBeInTheDocument();
+    fireEvent.error(example);
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.getByText("Photo unavailable")).toBeInTheDocument();
+    view.rerender(
+      <GearCard item={{ ...mockItem, imageUrl: "/new-tent.jpg" }} />,
+    );
+    expect(
+      screen.getByRole("img", { name: mockItem.name }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Category image")).not.toBeInTheDocument();
+  });
+
   it("renders name, brand, and category", () => {
     render(<GearCard item={mockItem} />);
     expect(

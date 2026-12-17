@@ -14,6 +14,7 @@ flowchart LR
 ## Implemented safeguards
 
 - `20261214040000_database_security` enables RLS and revokes direct `PUBLIC`, `anon`, and `authenticated` privileges on named application tables and the message sequence. It does not change unrelated tables. Supabase roles are conditional, so migration works on ordinary PostgreSQL too.
+- `20261217010000_message_change_sync` adds an ID-only message journal and per-conversation revision state. Both tables enable RLS and revoke browser/PUBLIC access; trigger functions revoke PUBLIC execution. No message content is copied into the journal.
 - Server Prisma remains the authorization boundary: a table owner or `BYPASSRLS` connection bypasses RLS. The migration prevents browser Data API access; it does not make a privileged database credential safe to expose. Do not use a browser JWT or service-role key as the Prisma connection string.
 - Database constraints reject nonpositive packed quantities, negative weights/elevation/distance, nonfinite distance, invalid coordinate bounds and reversed trip dates. A unique index prevents duplicate gear in a trip. Existing violations stop the migration with an explicit diagnostic; no rows are silently deleted or merged.
 - New gear uploads use verified-user folders and UUID names, MIME-derived extensions and no upsert. A failed application save removes the newly uploaded object on a best-effort basis. Old images are not automatically deleted because another record may still reference them.
@@ -46,9 +47,15 @@ The local PostgreSQL test database does not contain Supabase Auth or Storage. A 
 - Exercise messaging/retries/read markers, blocked-user behavior and competing marketplace reservations through the deployed pooler. Inspect query plans and connection counts with representative data.
 - Verify backup restore, monitoring, secret rotation and a reliable deletion recovery process before accepting real user data.
 
-## Remaining lifecycle limitation
+## Account lifecycle
 
-Account deletion spans Supabase Auth, Prisma and Storage. The current service correctly refuses deletion without an admin client and retains data when Auth deletion fails. It deletes Auth before Prisma, so a later database failure can leave orphan application data; uploaded photos also need explicit cleanup. This is not an atomic cross-provider transaction. Production needs a durable deletion job/retry log, idempotent cleanup and an operator reconciliation path. Failed image cleanup similarly needs an orphan-object sweeper with a grace period and reference checks.
+Account deletion uses a durable database job, fenced attempts, and idempotent provider cleanup. The account is hidden from normal application access while deletion is pending. Supabase Auth, application records, and Storage still span separate systems; inspect failed jobs and retry through the operator recovery path. Provider availability and real email delivery require their own live checks.
+
+## Message journal rollout
+
+Apply `20261217010000_message_change_sync` before deploying code that queries its tables. The transactional migration seeds a zero revision for existing conversations and installs message/reaction triggers; existing messages remain intact. Every conversation retains at most 2,000 journal entries. A state-row lock orders revisions through commit, and an expired cursor produces a fresh snapshot.
+
+The additive tables and triggers can remain when rolling back the web application to the prior release. Do not drop the journal while the new release is serving requests. Check migration status, browser-role grants, original record retention, and message/reaction writes through the deployed pooler after rollout. Tests against local PostgreSQL establish regression behavior, not hosted latency or capacity.
 
 ## Primary references
 

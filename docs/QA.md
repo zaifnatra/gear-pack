@@ -1,3 +1,11 @@
+## Bounded messaging and rendering release
+
+Message refreshes now use a durable per-conversation revision journal with 100-change pages and 2,000 retained entries. Regression coverage includes concurrent commits, expired cursors, historical edits/reactions/deletions, deleted history anchors, account cascades, access revocation, lost authentication, late send completion, and out-of-page active conversations. Reactions serialize permission checks with writes; history authorization and data share a repeatable snapshot.
+
+Notifications reject stale polls, serialize read actions, clear private notices after session loss, and disable deleted-trip links while retaining read history. Demo sample packing survives reload; reset clears sample packing separately from custom plans. Responsive image sizing and modal focus/target fixes have component coverage. Search/trip database tests verify relational access and bounded query counts, without claiming measured production latency.
+
+Final CI, migration, runtime, and retained-data evidence is recorded in the release pull request. Custom SMTP and PackBot remain unavailable; real email confirmation requires an email controlled by the user.
+
 # Cleanup verification
 
 Release history; the latest reliability verification is recorded first below.

@@ -2,6 +2,7 @@
 
 import { getActionUserId, unauthorizedAction } from "@/lib/action-auth";
 
+import * as messageSync from "@/lib/services/message-sync";
 import * as messagesService from "@/lib/services/messages";
 import { revalidatePath } from "next/cache";
 
@@ -55,9 +56,9 @@ export async function archiveConversation(
   return result;
 }
 
-export async function getConversations(userId: string) {
+export async function getConversations(userId: string, cursor?: string) {
   if (!(await getActionUserId(userId))) return unauthorizedAction;
-  return messagesService.getConversations(userId);
+  return messagesService.getConversationPage(userId, cursor);
 }
 
 export async function editMessage(
@@ -104,7 +105,12 @@ export async function getMessages(
     !(await messagesService.isConversationParticipant(conversationId, userId))
   )
     return { ...unauthorizedAction, data: [], nextCursor: null };
-  return messagesService.getMessages(conversationId, cursor, limit);
+  return messagesService.getAuthorizedMessages(
+    conversationId,
+    userId,
+    cursor,
+    limit,
+  );
 }
 
 export async function markAsRead(
@@ -139,4 +145,17 @@ export async function getMessage(messageId: string) {
   const userId = await getActionUserId();
   if (!userId) return unauthorizedAction;
   return messagesService.getMessage(messageId, userId);
+}
+
+export async function getConversation(conversationId: string) {
+  const userId = await getActionUserId();
+  if (!userId) return unauthorizedAction;
+  return messagesService.getConversation(userId, conversationId);
+}
+
+export async function syncMessages(conversationId: string, cursor?: string) {
+  const userId = await getActionUserId();
+  if (!userId)
+    return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
+  return messageSync.syncMessages(conversationId, userId, cursor);
 }

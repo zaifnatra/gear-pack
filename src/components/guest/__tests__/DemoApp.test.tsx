@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DemoApp } from "../DemoApp";
+import { clearSampleGear } from "@/lib/demo-sample-state";
 import { saveDemoTrip } from "@/lib/demo-trip";
 const replace = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
@@ -9,7 +10,21 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
 describe("interactive demo", () => {
   beforeEach(() => {
     saveDemoTrip(null);
+    clearSampleGear();
     replace.mockClear();
+  });
+  it("retains day-hike packing across reloads and resets only sample plans", async () => {
+    const first = render(<DemoApp initialView="Trips" initialTrip="bruce" />);
+    await userEvent.click(screen.getByLabelText("Packed Headlamp"));
+    first.unmount();
+    render(<DemoApp initialView="Trips" initialTrip="bruce" />);
+    expect(screen.getByLabelText("Packed Headlamp")).toBeChecked();
+    expect(screen.getByText(/Your closet/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Reset demo" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /A day on the Bruce Trail/ }),
+    );
+    expect(screen.getByLabelText("Packed Headlamp")).not.toBeChecked();
   });
   it("gives a saved crew plan priority on Basecamp without losing its packed state", async () => {
     saveDemoTrip({

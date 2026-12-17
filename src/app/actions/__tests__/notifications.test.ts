@@ -7,7 +7,8 @@ import {
   markAllAsRead,
   getUnreadCount,
 } from "@/lib/services/notifications";
-import { cleanDatabase, createTestUser } from "@/test/db";
+import { deleteTrip } from "@/lib/services/trips";
+import { cleanDatabase, createTestUser, createTestCategory } from "@/test/db";
 
 describe("notifications actions", () => {
   let user: Awaited<ReturnType<typeof createTestUser>>;
@@ -74,5 +75,90 @@ describe("notifications actions", () => {
     expect(result.success).toBe(true);
     expect(result.data).toHaveLength(2);
     expect(result.data![0].message).toBe("Second");
+  });
+  it("retires deleted-trip destinations while preserving notification history and unrelated notices", async () => {
+    const other = await createTestUser();
+    const trip = await prisma.trip.create({
+      data: {
+        organizerId: user.id,
+        name: "Deleted trip",
+        startDate: new Date(),
+      },
+    });
+    const destination = `/dashboard/trips/${trip.id}`;
+    const links = [
+      destination,
+      `${destination}?gear=row`,
+      `${destination}#packing`,
+      `${destination}/details`,
+    ];
+    await prisma.notification.createMany({
+      data: [
+        ...links.map((link, index) => ({
+          userId: other.id,
+          type: "SYSTEM" as const,
+          sourceId: `gear-${index}`,
+          message: `Trip notice ${index}`,
+          link,
+        })),
+        {
+          userId: other.id,
+          type: "TRIP_INVITE",
+          sourceId: trip.id,
+          message: "Old invitation",
+          link: null,
+        },
+        {
+          userId: other.id,
+          type: "SYSTEM",
+          sourceId: "unrelated",
+          message: "Similar trip",
+          link: `${destination}-other`,
+        },
+      ],
+    });
+    expect((await deleteTrip(trip.id, user.id)).success).toBe(true);
+    const notes = await prisma.notification.findMany({
+      where: { userId: other.id },
+    });
+    expect(notes).toHaveLength(6);
+    for (const note of notes.filter(
+      (note) => note.message !== "Similar trip",
+    )) {
+      expect(note.isRead).toBe(true);
+      expect(note.link).toBeNull();
+    }
+    expect(notes.find((note) => note.message === "Similar trip")).toMatchObject(
+      { isRead: false, link: `${destination}-other` },
+    );
+    expect((await getUnreadCount(other.id)).count).toBe(1);
+  });
+  it("preserves notification links and unread state when outstanding loans prevent deletion", async () => {
+    const borrower = await createTestUser();
+    const category = await createTestCategory();
+    const trip = await prisma.trip.create({
+      data: { organizerId: user.id, name: "Loan trip", startDate: new Date() },
+    });
+    const gear = await prisma.gearItem.create({
+      data: { userId: user.id, categoryId: category.id, name: "Tent" },
+    });
+    await prisma.tripGear.create({
+      data: {
+        tripId: trip.id,
+        gearId: gear.id,
+        carriedById: borrower.id,
+        handedOverAt: new Date(),
+      },
+    });
+    const link = `/dashboard/trips/${trip.id}`;
+    await createNotification(borrower.id, "SYSTEM", "Return gear", link);
+    expect((await deleteTrip(trip.id, user.id)).success).toBe(false);
+    expect((await getNotifications(borrower.id)).data![0]).toMatchObject({
+      isRead: false,
+      link,
+    });
+    expect(
+      await prisma.trip.findUnique({ where: { id: trip.id } }),
+    ).not.toBeNull();
   });
 });

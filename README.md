@@ -9,17 +9,17 @@ GearPack lets hiking friends browse each other’s gear closets and build trips 
 | Layer          | Technology                                  | How it is used                                                                                                                                                        |
 | -------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Application    | Next.js 16 App Router, React 19, TypeScript | Server-rendered pages, interactive forms, server actions, and a versioned HTTP API in one app.                                                                        |
-| UI             | Tailwind CSS 4, Lucide, Framer Motion       | Responsive layouts, icons, and optional interface transitions. Inter and Outfit fonts are self-hosted.                                                                           |
-| Browser plans  | React external store, localStorage, Zod     | Signup-free trip/packing state on the current device, with validated local persistence.                                                                     |
+| UI             | Tailwind CSS 4, Lucide, Framer Motion       | Responsive layouts, icons, and optional interface transitions. Inter and Outfit fonts are self-hosted.                                                                |
+| Browser plans  | React external store, localStorage, Zod     | Signup-free trip/packing state on the current device, with validated local persistence.                                                                               |
 | Authentication | Supabase Auth and SSR                       | Email/password and Google sign-in; session cookies for the website and bearer tokens for native clients.                                                              |
 | Data           | PostgreSQL, Prisma 7, `pg` adapter          | Users, equipment, trips, packing lists, friendships, messages, notifications, and marketplace reservations.                                                           |
 | Images         | Supabase Storage                            | Uploaded gear, trip, and profile images. Site photography can be published from `public/` to a versioned public bucket; the app resolves its URLs from configuration. |
 | Validation     | Zod                                         | Validates form and API inputs before writing data.                                                                                                                    |
-| Assistant      | Backboard                                   | Deferred integration. PackBot is hidden from the app shell while provider access is unavailable; stored service code retains its account gate.                                             |
+| Assistant      | Backboard                                   | Deferred integration. PackBot is hidden from the app shell while provider access is unavailable; stored service code retains its account gate.                        |
 | Weather        | Open-Meteo                                  | Forecast data for trip coordinates and dates.                                                                                                                         |
-| Destinations   | GeoNames / Open-Meteo, GPX, Scrapling       | Canadian place search and local route measurements; Scrapling parses authorized GPX exports in the offline Python importer. |
+| Destinations   | GeoNames / Open-Meteo, GPX, Scrapling       | Canadian place search and local route measurements; Scrapling parses authorized GPX exports in the offline Python importer.                                           |
 | Testing        | Vitest, Testing Library, Happy DOM          | Database-backed service/API tests, interactive component tests, and unit tests.                                                                                       |
-| Delivery       | Vercel, GitHub Actions, Docker               | Vercel hosts Next.js; GitHub Actions runs checks. Docker provides an optional application container.                                                                    |
+| Delivery       | Vercel, GitHub Actions, Docker              | Vercel hosts Next.js; GitHub Actions runs checks. Docker provides an optional application container.                                                                  |
 
 ## How it works
 
@@ -75,6 +75,25 @@ Friends’ closets support photo browsing, category filters, and a reviewable se
 
 Each trip shows a next action based on the current user's role and recorded gear state. Its link opens the correct packing view and focuses the relevant item. After a trip, recorded returns take priority. Crew details remain available behind a disclosure; progress describes the listed gear rather than a trail-readiness score.
 
+## Messaging and rendering
+
+Chats load the newest 30 messages and page older history using message sequence cursors. Refreshes use a per-conversation revision journal: at most 100 changes per request, with the newest 2,000 retained. An expired cursor resets to a fresh snapshot. Authorization and message reads share a database snapshot; the browser clears conversation content when access or authentication is lost.
+
+```mermaid
+sequenceDiagram
+    participant UI as Chat
+    participant Service as Message service
+    participant DB as PostgreSQL
+    UI->>Service: Open conversation
+    Service->>DB: Verify access and read snapshot + revision
+    DB-->>UI: Newest 30 messages and cursor
+    UI->>Service: Refresh after cursor
+    Service->>DB: Verify access and read bounded changes
+    DB-->>UI: Changed messages, removed IDs, next cursor
+```
+
+Trip access and search use relational predicates instead of fetching the caller’s entire social graph. Gear cards declare responsive image widths; dialogs restore focus to their opener. These changes bound work and improve navigation, without claiming a measured end-to-end speedup.
+
 ## Hikes and places
 
 Choose friends first, then search for a Canadian place or import an authorized GPX route in the trip form. A selected place supplies coordinates; GPX supplies the route name, starting point, calculated distance, and elevation gain when every point has elevation. Manual entry remains available. Changing the location clears stale route coordinates and derived measurements. The trip forecast uses its saved coordinates.
@@ -92,7 +111,7 @@ flowchart LR
 
 GPX track points stay on the device; only trip details are saved. Separate track segments remain separate when measuring distance and gain. Place search uses GeoNames via Open-Meteo, not an AllTrails trail catalog. GPX measurements are estimates; difficulty, walking time, closures, and access conditions are not inferred. See [hike import setup](docs/HIKE_PLANNING.md) for the pinned Scrapling importer and data-source limits.
 
-The demo prioritizes an existing saved plan on Basecamp, supports working overnight and day-hike packing lists, and keeps navigation URLs aligned with the selected section. Five primary destinations stay visible on mobile; used gear remains a secondary destination.
+The demo prioritizes an existing saved plan on Basecamp, supports working overnight and day-hike packing lists that survive reload in the current tab, and keeps navigation URLs aligned with the selected section. Five primary destinations stay visible on mobile; used gear remains a secondary destination.
 
 Guests can also add a destination to their demo trip. Route details survive packing changes and appear in the account import review, alongside a fresh date and explicit mapping to real friends and gear. Review retry identifiers and choices stay available in memory when browser storage writes fail.
 
@@ -194,7 +213,6 @@ Trip pages include shared/personal packing lists and a crew check for approvals,
 Write limits use hashed, atomic PostgreSQL buckets shared across Vercel instances. Account deletion records a durable job before removing owned photos, the Supabase Auth account, and application data. Failed jobs retain only a phase label and retry through an authenticated daily maintenance endpoint. Workers fence results by attempt number and use bounded concurrent batches and provider deadlines; stale attempts cannot overwrite newer completion. Set the server-only `CRON_SECRET` before enabling the cron; failed jobs also support an immediate user retry.
 
 Next.js request-error instrumentation writes sanitized route-template events to Vercel runtime logs. It excludes request headers, query strings, and raw error messages. External alert delivery is not configured.
-
 
 PackBot requests use an expiring per-user PostgreSQL lease, bounded provider reads, and replay-checked tool calls. Provider I/O stays outside database transactions. PackBot is intentionally unavailable for now after production credentials returned 401 in a read-only health check.
 

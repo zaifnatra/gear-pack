@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { filterGear, formatWeight, type ClosetItem } from "@/lib/gear";
 import { canOptimizeImage } from "@/lib/images";
+import { FRIEND_CLOSET_IMAGE_SIZES } from "@/lib/card-image-sizes";
 import { getCategoryDefaultImage } from "@/lib/constants/category-images";
 import { SocialAvatar } from "./SocialAvatar";
 import { ClosetTripPicker } from "./ClosetTripPicker";
@@ -251,27 +252,33 @@ function FriendClosetSession({ profile, items, viewerId }: Props) {
             const contents = (
               <>
                 <div
-                  className={`relative aspect-square overflow-hidden rounded-xl bg-[#f1f3ed] ring-2 ring-offset-2 transition-shadow dark:bg-neutral-900 dark:ring-offset-neutral-950 ${checked ? "ring-emerald-700" : "ring-transparent"}`}
+                  className={`relative aspect-square overflow-hidden rounded-xl bg-[#f1f3ed] ring-2 ring-offset-2 transition-shadow focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-emerald-700 dark:bg-neutral-900 dark:ring-offset-neutral-950 ${checked ? "ring-emerald-700" : "ring-transparent"}`}
                 >
-                  <Image
-                    src={image}
-                    alt={
-                      uploadedImage
-                        ? item.name
-                        : `${item.category?.name || "Gear"} example image`
-                    }
-                    width={600}
-                    height={600}
-                    unoptimized={!canOptimizeImage(image)}
-                    onError={() => {
-                      if (uploadedImage)
+                  {!failedImages.has(image) ? (
+                    <Image
+                      src={image}
+                      alt={
+                        uploadedImage
+                          ? item.name
+                          : `${item.category?.name || "Gear"} example image`
+                      }
+                      width={600}
+                      height={600}
+                      sizes={FRIEND_CLOSET_IMAGE_SIZES}
+                      unoptimized={!canOptimizeImage(image)}
+                      onError={() => {
                         setFailedImages(
-                          (previous) => new Set([...previous, uploadedImage]),
+                          (previous) => new Set([...previous, image]),
                         );
-                    }}
-                    className={`h-full w-full ${uploadedImage ? "object-cover" : "object-contain p-4"}`}
-                  />
-                  {!uploadedImage && (
+                      }}
+                      className={`h-full w-full ${uploadedImage ? "object-cover" : "object-contain p-4"}`}
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-xs text-neutral-500">
+                      Photo unavailable
+                    </div>
+                  )}
+                  {!uploadedImage && !failedImages.has(image) && (
                     <span className="absolute bottom-2 left-2 rounded bg-white/90 px-2 py-1 text-[10px] text-neutral-600">
                       Category image
                     </span>
@@ -292,11 +299,11 @@ function FriendClosetSession({ profile, items, viewerId }: Props) {
                   )}
                 </div>
                 <div className="pt-4">
-                  <h2 className="text-sm font-semibold leading-5">
+                  <h2 className="break-words text-sm font-semibold leading-5">
                     {item.name}
                   </h2>
                   {item.brand && (
-                    <p className="mt-1 text-xs text-neutral-500">
+                    <p className="mt-1 break-words text-xs text-neutral-500">
                       {item.brand}
                     </p>
                   )}
@@ -368,7 +375,7 @@ function FriendClosetSession({ profile, items, viewerId }: Props) {
                 {selected.length} {selected.length === 1 ? "item" : "items"}{" "}
                 selected
               </p>
-              <p className="mt-1 text-xs text-neutral-500">
+              <p className="mt-1 break-words text-xs text-neutral-500">
                 {missingWeights === selected.length
                   ? "Weights not listed"
                   : `${formatWeight(measuredWeight)}${missingWeights ? " known weight" : " total"}`}
@@ -406,7 +413,7 @@ function FriendClosetSession({ profile, items, viewerId }: Props) {
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-medium">{item.name}</p>
-                    <p className="mt-1 text-xs text-neutral-500">
+                    <p className="mt-1 break-words text-xs text-neutral-500">
                       {item.weightGrams === null
                         ? "Weight not listed"
                         : formatWeight(item.weightGrams)}{" "}

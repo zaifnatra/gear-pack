@@ -1,32 +1,46 @@
-import { prisma } from '@/lib/prisma'
-import type { Prisma } from '@prisma/client'
+import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@prisma/client";
 
-export async function visibleTripsWhere(userId: string): Promise<Prisma.TripWhereInput> {
-  const relationships = await prisma.friendship.findMany({
-    where: { OR: [{ userId }, { friendId: userId }] },
-    select: { userId: true, friendId: true, status: true },
-  })
-  const otherId = (edge: (typeof relationships)[number]) =>
-    edge.userId === userId ? edge.friendId : edge.userId
-  const friends = relationships.filter((edge) => edge.status === 'ACCEPTED').map(otherId)
-  const blocked = relationships.filter((edge) => edge.status === 'BLOCKED').map(otherId)
+export function visibleTripsWhere(userId: string): Prisma.TripWhereInput {
   return {
     OR: [
       { organizerId: userId },
-      { participants: { some: { userId, status: { in: ['ACCEPTED', 'INVITED'] } } } },
       {
-        organizerId: { notIn: blocked },
+        participants: {
+          some: { userId, status: { in: ["ACCEPTED", "INVITED"] } },
+        },
+      },
+      {
+        // Evaluate access in the trip query, without loading the caller's friendship graph.
+        organizer: {
+          sentRequests: { none: { friendId: userId, status: "BLOCKED" } },
+          receivedRequests: { none: { userId, status: "BLOCKED" } },
+        },
         OR: [
-          { visibility: 'PUBLIC' },
-          { visibility: 'FRIENDS_ONLY', organizerId: { in: friends } },
+          { visibility: "PUBLIC" },
+          {
+            visibility: "FRIENDS_ONLY",
+            organizer: {
+              OR: [
+                {
+                  sentRequests: {
+                    some: { friendId: userId, status: "ACCEPTED" },
+                  },
+                },
+                { receivedRequests: { some: { userId, status: "ACCEPTED" } } },
+              ],
+            },
+          },
         ],
       },
     ],
-  }
+  };
 }
 
 export async function canViewTrip(tripId: string, userId: string) {
   return (
-    (await prisma.trip.count({ where: { id: tripId, AND: [await visibleTripsWhere(userId)] } })) > 0
-  )
+    (await prisma.trip.count({
+      where: { id: tripId, AND: [visibleTripsWhere(userId)] },
+    })) > 0
+  );
 }

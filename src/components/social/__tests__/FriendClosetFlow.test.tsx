@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FRIEND_CLOSET_IMAGE_SIZES } from "@/lib/card-image-sizes";
 import { FriendList } from "../FriendList";
 import { FriendClosetView } from "../FriendClosetView";
 import { SocialDashboardView } from "../SocialDashboardView";
@@ -294,6 +295,28 @@ describe("friends closet flow", () => {
       ).toBeEnabled();
     },
   );
+  it("lets keyboard users select gear without triggering a trip action", async () => {
+    render(<FriendClosetView viewerId="me" profile={alex} items={items} />);
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Select Trail tent",
+    });
+    checkbox.focus();
+    await userEvent.keyboard(" ");
+    expect(checkbox).toBeChecked();
+    expect(checkbox).toHaveFocus();
+    expect(
+      screen.getByRole("region", { name: "Selected gear" }),
+    ).toBeInTheDocument();
+    expect(mocks.add).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("img", { name: "Shelter example image" }),
+    ).toHaveAttribute("sizes", FRIEND_CLOSET_IMAGE_SIZES);
+    await userEvent.keyboard(" ");
+    expect(checkbox).not.toBeChecked();
+    expect(
+      screen.queryByRole("region", { name: "Selected gear" }),
+    ).not.toBeInTheDocument();
+  });
   it("replaces failed photos with an honest category image without cropping it", () => {
     render(
       <FriendClosetView
@@ -307,6 +330,12 @@ describe("friends closet flow", () => {
       screen.getByRole("img", { name: "Shelter example image" }),
     ).toHaveClass("object-contain");
     expect(screen.getByText("Category image")).toBeInTheDocument();
+    fireEvent.error(screen.getByRole("img", { name: "Shelter example image" }));
+    expect(
+      screen.queryByRole("img", { name: "Shelter example image" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Category image")).not.toBeInTheDocument();
+    expect(screen.getByText("Photo unavailable")).toBeInTheDocument();
   });
   it("hands off selected gear through the real trip action and clears it only after success", async () => {
     mocks.trips.mockResolvedValue({

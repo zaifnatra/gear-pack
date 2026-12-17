@@ -1,7 +1,6 @@
-import Image from "next/image";
 import Link from "next/link";
 import { MapPin } from "lucide-react";
-import { canOptimizeImage } from "@/lib/images";
+import { ListingCardImage } from "./ListingCardImage";
 import type { PublicListing } from "@/lib/services/marketplace";
 
 export function listingPrice(priceCents: number, currency: string) {
@@ -23,27 +22,13 @@ export function listingStatus(status: string) {
   );
 }
 export function ListingCard({ listing }: { listing: PublicListing }) {
-  const image = listing.imageUrl;
   return (
     <Link
       href={`/marketplace/${listing.id}`}
       className="group block min-w-0 text-neutral-900 dark:text-neutral-100"
     >
       <div className="relative aspect-square overflow-hidden rounded-xl bg-neutral-100 dark:bg-neutral-900">
-        {image ? (
-          <Image
-            src={image}
-            alt={listing.title}
-            fill
-            sizes="(min-width:1024px) 25vw, (min-width:640px) 33vw, 50vw"
-            unoptimized={!canOptimizeImage(image)}
-            className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-          />
-        ) : (
-          <div className="flex h-full items-center justify-center text-sm text-neutral-500">
-            No photo yet
-          </div>
-        )}
+        <ListingCardImage imageUrl={listing.imageUrl} title={listing.title} />
         {listing.status !== "ACTIVE" && (
           <span className="absolute left-3 top-3 rounded-full bg-white px-3 py-1 text-xs font-medium text-neutral-900">
             {listingStatus(listing.status)}
@@ -64,9 +49,9 @@ export function ListingCard({ listing }: { listing: PublicListing }) {
           {listing.categoryName || "Gear"} ·{" "}
           {listing.condition.toLowerCase().replaceAll("_", " ")}
         </p>
-        <p className="flex items-center gap-1 text-xs text-neutral-500">
-          <MapPin size={14} aria-hidden="true" />
-          {listing.pickupArea}
+        <p className="flex min-w-0 items-center gap-1 text-xs text-neutral-500">
+          <MapPin size={14} className="shrink-0" aria-hidden="true" />
+          <span className="truncate">{listing.pickupArea}</span>
         </p>
       </div>
     </Link>

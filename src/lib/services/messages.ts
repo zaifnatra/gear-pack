@@ -11,34 +11,93 @@ async function lockInboxKey(tx: Prisma.TransactionClient, key: string) {
 
 type MessageDb = Prisma.TransactionClient;
 async function activeAccounts(tx: MessageDb, ids: string[]) {
-  for (const userId of [...new Set(ids)].sort()) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
-  return !(await tx.accountDeletionJob.findFirst({ where: { userId: { in: ids } }, select: { id: true } }));
+  for (const userId of [...new Set(ids)].sort())
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+  return !(await tx.accountDeletionJob.findFirst({
+    where: { userId: { in: ids } },
+    select: { id: true },
+  }));
 }
 async function freshFriends(tx: MessageDb, userId: string, ids: string[]) {
   if (!(await activeAccounts(tx, [userId, ...ids]))) return false;
-  const sorted = [...ids].sort((a, b) => JSON.stringify([userId, a].sort()).localeCompare(JSON.stringify([userId, b].sort())));
+  const sorted = [...ids].sort((a, b) =>
+    JSON.stringify([userId, a].sort()).localeCompare(
+      JSON.stringify([userId, b].sort()),
+    ),
+  );
   for (const id of sorted) await lockFriendshipPair(tx, userId, id);
-  const edges = await tx.friendship.findMany({ where: { OR: [{ userId, friendId: { in: ids } }, { friendId: userId, userId: { in: ids } }] }, select: { userId: true, friendId: true, status: true } });
-  return ids.every(id => edges.some(edge => edge.status === 'ACCEPTED' && [edge.userId, edge.friendId].includes(id)) && !edges.some(edge => edge.status === 'BLOCKED' && [edge.userId, edge.friendId].includes(id)));
+  const edges = await tx.friendship.findMany({
+    where: {
+      OR: [
+        { userId, friendId: { in: ids } },
+        { friendId: userId, userId: { in: ids } },
+      ],
+    },
+    select: { userId: true, friendId: true, status: true },
+  });
+  return ids.every(
+    (id) =>
+      edges.some(
+        (edge) =>
+          edge.status === "ACCEPTED" &&
+          [edge.userId, edge.friendId].includes(id),
+      ) &&
+      !edges.some(
+        (edge) =>
+          edge.status === "BLOCKED" &&
+          [edge.userId, edge.friendId].includes(id),
+      ),
+  );
 }
 
 /** Recheck mutable access after locking, so a queued request cannot deliver after a block or departure. */
-async function lockMessageAccess(tx: MessageDb, conversationId: string, userId: string) {
+async function lockMessageAccess(
+  tx: MessageDb,
+  conversationId: string,
+  userId: string,
+) {
   await lockInboxKey(tx, `messages:${conversationId}`);
-  const membership = await tx.conversationParticipant.findUnique({ where: { userId_conversationId: { userId, conversationId } }, select: { conversation: { select: { tripId: true, isGroup: true, participants: { select: { userId: true } } } } } });
+  const membership = await tx.conversationParticipant.findUnique({
+    where: { userId_conversationId: { userId, conversationId } },
+    select: {
+      conversation: {
+        select: {
+          tripId: true,
+          isGroup: true,
+          participants: { select: { userId: true } },
+        },
+      },
+    },
+  });
   if (!membership) return false;
   const conversation = membership.conversation;
   if (conversation.tripId) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${conversation.tripId}))`;
-    const joined = await tx.participant.findUnique({ where: { userId_tripId: { userId, tripId: conversation.tripId } }, select: { status: true } });
-    if (joined?.status !== 'ACCEPTED') return false;
+    const joined = await tx.participant.findUnique({
+      where: { userId_tripId: { userId, tripId: conversation.tripId } },
+      select: { status: true },
+    });
+    if (joined?.status !== "ACCEPTED") return false;
   }
-  const ids = conversation.participants.map(person => person.userId);
-  if (!(await activeAccounts(tx, conversation.isGroup ? [userId] : ids))) return false;
+  const ids = conversation.participants.map((person) => person.userId);
+  if (!(await activeAccounts(tx, conversation.isGroup ? [userId] : ids)))
+    return false;
   if (!conversation.isGroup) {
-    const others = ids.filter(id => id !== userId).sort();
+    const others = ids.filter((id) => id !== userId).sort();
     for (const id of others) await lockFriendshipPair(tx, userId, id);
-    if (await tx.friendship.findFirst({ where: { status: 'BLOCKED', OR: [{ userId, friendId: { in: others } }, { friendId: userId, userId: { in: others } }] }, select: { id: true } })) return false;
+    if (
+      await tx.friendship.findFirst({
+        where: {
+          status: "BLOCKED",
+          OR: [
+            { userId, friendId: { in: others } },
+            { friendId: userId, userId: { in: others } },
+          ],
+        },
+        select: { id: true },
+      })
+    )
+      return false;
   }
   return true;
 }
@@ -99,7 +158,8 @@ export async function createConversation(
     if (participantIds.length === 1) {
       const dmKey = JSON.stringify([currentUserId, participantIds[0]].sort());
       const conversation = await prisma.$transaction(async (tx) => {
-        if (!(await freshFriends(tx, currentUserId, participantIds))) return null;
+        if (!(await freshFriends(tx, currentUserId, participantIds)))
+          return null;
         await lockInboxKey(tx, `dm:${dmKey}`);
         // Adopt an existing conversation from before canonical DM keys were introduced.
         const legacy = await tx.conversation.findFirst({
@@ -146,42 +206,53 @@ export async function createConversation(
         });
         return conversation;
       });
-      return conversation ? { success: true, data: conversation } : { success: false, error: "You can only start conversations with current friends.", code: "FORBIDDEN" as const };
+      return conversation
+        ? { success: true, data: conversation }
+        : {
+            success: false,
+            error: "You can only start conversations with current friends.",
+            code: "FORBIDDEN" as const,
+          };
     }
 
     // Create new conversation
     const isGroup = participantIds.length > 1;
-    const conversation = await prisma.$transaction(async tx => {
+    const conversation = await prisma.$transaction(async (tx) => {
       if (!(await freshFriends(tx, currentUserId, participantIds))) return null;
       return tx.conversation.create({
-      data: {
-        isGroup,
-        name: isGroup ? name || "Group Chat" : null,
-        participants: {
-          create: [
-            { userId: currentUserId },
-            ...participantIds.map((id) => ({ userId: id })),
-          ],
+        data: {
+          isGroup,
+          name: isGroup ? name || "Group Chat" : null,
+          participants: {
+            create: [
+              { userId: currentUserId },
+              ...participantIds.map((id) => ({ userId: id })),
+            ],
+          },
         },
-      },
-      include: {
-        participants: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                username: true,
-                fullName: true,
-                avatarUrl: true,
+        include: {
+          participants: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  username: true,
+                  fullName: true,
+                  avatarUrl: true,
+                },
               },
             },
           },
         },
-      },
+      });
     });
-
-    });
-    return conversation ? { success: true, data: conversation } : { success: false, error: "You can only start conversations with current friends.", code: "FORBIDDEN" as const };
+    return conversation
+      ? { success: true, data: conversation }
+      : {
+          success: false,
+          error: "You can only start conversations with current friends.",
+          code: "FORBIDDEN" as const,
+        };
   } catch {
     console.error(JSON.stringify({ event: "failed_to_create_conversation" }));
     return { success: false, error: "Failed to create conversation" };
@@ -242,8 +313,16 @@ export async function sendMessage(
       };
     const message = await prisma.$transaction(async (tx) => {
       // Serialize deliveries per conversation; retries are checked inside this lock.
-      if (!(await lockMessageAccess(tx, conversationId, senderId))) return { denied: true as const };
-      if (replyToId && !(await tx.message.findFirst({ where: { id: replyToId, conversationId, deletedAt: null }, select: { id: true } }))) return { invalidReply: true as const };
+      if (!(await lockMessageAccess(tx, conversationId, senderId)))
+        return { denied: true as const };
+      if (
+        replyToId &&
+        !(await tx.message.findFirst({
+          where: { id: replyToId, conversationId, deletedAt: null },
+          select: { id: true },
+        }))
+      )
+        return { invalidReply: true as const };
       const existing = clientMessageId
         ? await tx.message.findUnique({
             where: { senderId_clientMessageId: { senderId, clientMessageId } },
@@ -294,8 +373,18 @@ export async function sendMessage(
       return created;
     });
 
-    if ('denied' in message) return { success: false, error: 'Unauthorized', code: 'FORBIDDEN' as const };
-    if ('invalidReply' in message) return { success: false, error: 'The message you are replying to is unavailable.', code: 'BAD_REQUEST' as const };
+    if ("denied" in message)
+      return {
+        success: false,
+        error: "Unauthorized",
+        code: "FORBIDDEN" as const,
+      };
+    if ("invalidReply" in message)
+      return {
+        success: false,
+        error: "The message you are replying to is unavailable.",
+        code: "BAD_REQUEST" as const,
+      };
     return { success: true, data: message };
   } catch {
     console.error(JSON.stringify({ event: "failed_to_send_message" }));
@@ -324,32 +413,153 @@ export async function archiveConversation(
   }
 }
 
-export async function getConversations(userId: string) {
-  try {
-    const conversations = await prisma.conversation.findMany({
-      where: {
-        participants: { some: { userId, isArchived: false } },
-        OR: [
-          { tripId: null },
-          { trip: { participants: { some: { userId, status: "ACCEPTED" } } } },
-        ],
-        NOT: {
-          isGroup: false,
-          participants: {
-            some: {
-              user: {
-                OR: [
-                  {
-                    sentRequests: {
-                      some: { friendId: userId, status: "BLOCKED" },
-                    },
-                  },
-                  { receivedRequests: { some: { userId, status: "BLOCKED" } } },
-                ],
+export function conversationAccess(
+  userId: string,
+): Prisma.ConversationWhereInput {
+  return {
+    participants: { some: { userId, isArchived: false } },
+    OR: [
+      { tripId: null },
+      { trip: { participants: { some: { userId, status: "ACCEPTED" } } } },
+    ],
+    NOT: {
+      isGroup: false,
+      participants: {
+        some: {
+          user: {
+            OR: [
+              {
+                sentRequests: {
+                  some: { friendId: userId, status: "BLOCKED" },
+                },
               },
-            },
+              { receivedRequests: { some: { userId, status: "BLOCKED" } } },
+            ],
           },
         },
+      },
+    },
+  };
+}
+
+function conversationSummary(userId: string) {
+  return {
+    id: true,
+    name: true,
+    isGroup: true,
+    updatedAt: true,
+    createdAt: true,
+    tripId: true,
+    participants: {
+      // A group sidebar needs its title and the viewer's read marker; a DM also
+      // needs the other person's name/avatar. Never send a group's whole roster.
+      where: { OR: [{ userId }, { conversation: { isGroup: false } }] },
+      select: {
+        userId: true,
+        lastReadAt: true,
+        lastReadSequence: true,
+        user: {
+          select: { id: true, username: true, fullName: true, avatarUrl: true },
+        },
+      },
+    },
+    messages: {
+      take: 1,
+      where: { deletedAt: null },
+      orderBy: { sequence: "desc" as const },
+      select: {
+        id: true,
+        content: true,
+        senderId: true,
+        sequence: true,
+        createdAt: true,
+        deletedAt: true,
+      },
+    },
+  } satisfies Prisma.ConversationSelect;
+}
+
+function parseConversationCursor(cursor?: string) {
+  if (!cursor) return null;
+  if (cursor.length > 300) throw new Error("Invalid conversation cursor");
+  const value = JSON.parse(cursor) as { id?: unknown; updatedAt?: unknown };
+  if (
+    typeof value.id !== "string" ||
+    !value.id ||
+    value.id.length > 100 ||
+    typeof value.updatedAt !== "string"
+  )
+    throw new Error("Invalid conversation cursor");
+  const updatedAt = new Date(value.updatedAt);
+  if (!Number.isFinite(updatedAt.getTime()))
+    throw new Error("Invalid conversation cursor");
+  return { id: value.id, updatedAt };
+}
+
+export async function getConversationPage(userId: string, cursor?: string) {
+  try {
+    const after = parseConversationCursor(cursor);
+    const rows = await prisma.conversation.findMany({
+      where: {
+        AND: [
+          conversationAccess(userId),
+          ...(after
+            ? [
+                {
+                  OR: [
+                    { updatedAt: { lt: after.updatedAt } },
+                    { updatedAt: after.updatedAt, id: { lt: after.id } },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      },
+      select: conversationSummary(userId),
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      take: 31,
+    });
+    const data = rows.slice(0, 30);
+    const last = data.at(-1);
+    return {
+      success: true as const,
+      data,
+      nextCursor:
+        rows.length > 30 && last
+          ? JSON.stringify({
+              id: last.id,
+              updatedAt: last.updatedAt.toISOString(),
+            })
+          : null,
+    };
+  } catch {
+    return {
+      success: false as const,
+      error: "Could not load conversations.",
+      nextCursor: null,
+    };
+  }
+}
+
+/** Native API preserves full conversation/participant fields, with bounded pages. */
+export async function getConversations(userId: string, cursor?: string) {
+  try {
+    const after = parseConversationCursor(cursor);
+    const rows = await prisma.conversation.findMany({
+      where: {
+        AND: [
+          conversationAccess(userId),
+          ...(after
+            ? [
+                {
+                  OR: [
+                    { updatedAt: { lt: after.updatedAt } },
+                    { updatedAt: after.updatedAt, id: { lt: after.id } },
+                  ],
+                },
+              ]
+            : []),
+        ],
       },
       include: {
         participants: {
@@ -370,14 +580,43 @@ export async function getConversations(userId: string) {
           orderBy: { sequence: "desc" },
         },
       },
-      orderBy: {
-        updatedAt: "desc",
-      },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      take: 31,
     });
-    return { success: true, data: conversations };
+    const data = rows.slice(0, 30),
+      last = data.at(-1);
+    return {
+      success: true as const,
+      data,
+      nextCursor:
+        rows.length > 30 && last
+          ? JSON.stringify({
+              id: last.id,
+              updatedAt: last.updatedAt.toISOString(),
+            })
+          : null,
+    };
   } catch {
-    console.error(JSON.stringify({ event: "failed_to_get_conversations" }));
-    return { success: false, error: "Failed to fetch conversations" };
+    return {
+      success: false as const,
+      error: "Could not load conversations.",
+      nextCursor: null,
+    };
+  }
+}
+
+/** Resolve deep links independently of the first sidebar page. */
+export async function getConversation(userId: string, conversationId: string) {
+  try {
+    const data = await prisma.conversation.findFirst({
+      where: { AND: [conversationAccess(userId), { id: conversationId }] },
+      select: conversationSummary(userId),
+    });
+    return data
+      ? { success: true as const, data }
+      : { success: false as const, error: "This conversation is unavailable." };
+  } catch {
+    return { success: false as const, error: "Could not load conversation." };
   }
 }
 
@@ -404,11 +643,26 @@ export async function editMessage(
     )
       return { success: false, error: "Unauthorized" };
 
-    return await prisma.$transaction(async tx => {
-      if (!(await lockMessageAccess(tx, message.conversationId, userId))) return { success: false, error: 'Unauthorized', code: 'FORBIDDEN' as const };
-      const changed = await tx.message.updateMany({ where: { id: messageId, senderId: userId, deletedAt: null }, data: { content: newContent } });
-      if (!changed.count) return { success: false, error: 'This message was deleted.', code: 'CONFLICT' as const };
-      const updated = await tx.message.findUniqueOrThrow({ where: { id: messageId } });
+    return await prisma.$transaction(async (tx) => {
+      if (!(await lockMessageAccess(tx, message.conversationId, userId)))
+        return {
+          success: false,
+          error: "Unauthorized",
+          code: "FORBIDDEN" as const,
+        };
+      const changed = await tx.message.updateMany({
+        where: { id: messageId, senderId: userId, deletedAt: null },
+        data: { content: newContent },
+      });
+      if (!changed.count)
+        return {
+          success: false,
+          error: "This message was deleted.",
+          code: "CONFLICT" as const,
+        };
+      const updated = await tx.message.findUniqueOrThrow({
+        where: { id: messageId },
+      });
       return { success: true, data: updated };
     });
   } catch {
@@ -429,9 +683,17 @@ export async function deleteMessage(messageId: string, userId: string) {
     )
       return { success: false, error: "Unauthorized" };
 
-    return await prisma.$transaction(async tx => {
-      if (!(await lockMessageAccess(tx, message.conversationId, userId))) return { success: false, error: 'Unauthorized', code: 'FORBIDDEN' as const };
-      await tx.message.updateMany({ where: { id: messageId, senderId: userId, deletedAt: null }, data: { deletedAt: new Date(), content: 'This message was deleted' } });
+    return await prisma.$transaction(async (tx) => {
+      if (!(await lockMessageAccess(tx, message.conversationId, userId)))
+        return {
+          success: false,
+          error: "Unauthorized",
+          code: "FORBIDDEN" as const,
+        };
+      await tx.message.updateMany({
+        where: { id: messageId, senderId: userId, deletedAt: null },
+        data: { deletedAt: new Date(), content: "This message was deleted" },
+      });
       return { success: true };
     });
   } catch {
@@ -456,26 +718,43 @@ export async function reactToMessage(
       }))
     )
       return { success: false, error: "Message unavailable" };
-    // Toggle logic: if exists, remove it. If not, add it.
-    const existing = await prisma.reaction.findUnique({
-      where: { userId_messageId_emoji: { userId, messageId, emoji } },
+    const message = await prisma.message.findUnique({
+      where: { id: messageId },
+      select: { conversationId: true },
     });
-
-    if (existing) {
-      await prisma.reaction.delete({ where: { id: existing.id } });
-    } else {
-      await prisma.reaction.create({
-        data: { userId, messageId, emoji },
+    if (!message) return { success: false, error: "Message unavailable" };
+    return await prisma.$transaction(async (tx) => {
+      if (!(await lockMessageAccess(tx, message.conversationId, userId)))
+        return {
+          success: false,
+          error: "Unauthorized",
+          code: "FORBIDDEN" as const,
+        };
+      if (
+        !(await tx.message.findFirst({
+          where: {
+            id: messageId,
+            conversationId: message.conversationId,
+            deletedAt: null,
+          },
+          select: { id: true },
+        }))
+      )
+        return { success: false, error: "Message unavailable" };
+      const existing = await tx.reaction.findUnique({
+        where: { userId_messageId_emoji: { userId, messageId, emoji } },
       });
-    }
-
-    return { success: true };
+      if (existing) await tx.reaction.delete({ where: { id: existing.id } });
+      else await tx.reaction.create({ data: { userId, messageId, emoji } });
+      return { success: true };
+    });
   } catch {
     return { success: false, error: "Failed to react" };
   }
 }
 
-export async function getMessages(
+async function readMessagePage(
+  db: MessageDb,
   conversationId: string,
   cursor?: string,
   limit = 30,
@@ -485,22 +764,43 @@ export async function getMessages(
       100,
       Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 30),
     );
-    if (
-      cursor &&
-      !(await prisma.message.findFirst({
-        where: { id: cursor, conversationId },
-        select: { id: true },
-      }))
-    )
-      return {
-        success: false,
-        data: [],
-        nextCursor: null,
-        error: "Invalid message cursor",
-      };
-    const messages = await prisma.message.findMany({
-      where: { conversationId },
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    let beforeSequence: number | undefined;
+    if (cursor) {
+      if (/^sequence:[1-9][0-9]*$/.test(cursor)) {
+        beforeSequence = Number(cursor.slice(9));
+        if (
+          !Number.isSafeInteger(beforeSequence) ||
+          beforeSequence > 2147483647
+        )
+          return {
+            success: false,
+            data: [],
+            nextCursor: null,
+            error: "Invalid message cursor",
+          };
+      } else {
+        // Continue accepting legacy message-ID cursors from existing API clients.
+        const anchor = await db.message.findFirst({
+          where: { id: cursor, conversationId },
+          select: { sequence: true },
+        });
+        if (!anchor)
+          return {
+            success: false,
+            data: [],
+            nextCursor: null,
+            error: "Invalid message cursor",
+          };
+        beforeSequence = anchor.sequence;
+      }
+    }
+    const messages = await db.message.findMany({
+      where: {
+        conversationId,
+        ...(beforeSequence !== undefined
+          ? { sequence: { lt: beforeSequence } }
+          : {}),
+      },
       take: limit + 1,
       orderBy: { sequence: "desc" },
       include: {
@@ -524,7 +824,9 @@ export async function getMessages(
 
     const hasMore = messages.length > limit;
     const page = messages.slice(0, limit);
-    const nextCursor = hasMore ? page[page.length - 1].id : null;
+    const nextCursor = hasMore
+      ? `sequence:${page[page.length - 1].sequence}`
+      : null;
 
     return {
       success: true,
@@ -538,6 +840,57 @@ export async function getMessages(
       data: [],
       nextCursor: null,
       error: "Failed to fetch messages",
+    };
+  }
+}
+
+export async function getMessages(
+  conversationId: string,
+  cursor?: string,
+  limit = 30,
+) {
+  return readMessagePage(prisma, conversationId, cursor, limit);
+}
+
+/** Access and all history data are read from the same snapshot. */
+export async function getAuthorizedMessages(
+  conversationId: string,
+  userId: string,
+  cursor?: string,
+  limit = 30,
+) {
+  try {
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          (await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })) ||
+          !(await tx.conversation.findFirst({
+            where: {
+              AND: [conversationAccess(userId), { id: conversationId }],
+            },
+            select: { id: true },
+          }))
+        )
+          return {
+            success: false,
+            data: [],
+            nextCursor: null,
+            error: "Unauthorized",
+            code: "FORBIDDEN" as const,
+          };
+        return readMessagePage(tx, conversationId, cursor, limit);
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
+  } catch {
+    return {
+      success: false,
+      data: [],
+      nextCursor: null,
+      error: "Could not load messages.",
     };
   }
 }
@@ -597,7 +950,9 @@ export async function getUnreadMessageCount(userId: string) {
     `;
     return { success: true, count: Number(rows[0].count) };
   } catch {
-    console.error(JSON.stringify({ event: "failed_to_get_unread_message_count" }));
+    console.error(
+      JSON.stringify({ event: "failed_to_get_unread_message_count" }),
+    );
     return { success: false, count: 0 };
   }
 }
@@ -684,7 +1039,13 @@ export async function isConversationParticipant(
   conversationId: string,
   userId: string,
 ) {
-  if (await prisma.accountDeletionJob.findUnique({ where: { userId }, select: { id: true } })) return false;
+  if (
+    await prisma.accountDeletionJob.findUnique({
+      where: { userId },
+      select: { id: true },
+    })
+  )
+    return false;
   const participant = await prisma.conversationParticipant.findUnique({
     where: {
       userId_conversationId: { userId, conversationId },
