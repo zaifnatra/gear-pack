@@ -1,12 +1,18 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { deleteAccount } from "@/app/actions/user";
 import { useTheme } from "next-themes";
 import Link from "next/link";
 import { toast } from "sonner";
 
-export function SettingsView() {
+export function SettingsView({ actorId }: { actorId?: string }) {
+  return <SettingsSession key={actorId || "settings"} />;
+}
+
+function SettingsSession() {
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const { theme, setTheme } = useTheme();
   const [isPending, startTransition] = useTransition();
   const deleting = useRef(false);
@@ -18,6 +24,7 @@ export function SettingsView() {
     startTransition(async () => {
       try {
         const res = await deleteAccount();
+        if (!mounted.current) return;
         if (res?.error) toast.error(res.error);
       } catch (error) {
         if (
@@ -28,6 +35,7 @@ export function SettingsView() {
           error.digest.startsWith("NEXT_REDIRECT")
         )
           throw error;
+        if (!mounted.current) return;
         toast.error("Could not finish account deletion. Please try again.");
       } finally {
         deleting.current = false;

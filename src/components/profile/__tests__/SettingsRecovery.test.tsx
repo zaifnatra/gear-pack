@@ -63,3 +63,21 @@ it("starts only one deletion and keeps confirmation visible while pending", asyn
   await act(async () => finish({ error: "Try again" }));
   expect(cancel).not.toBeDisabled();
 });
+
+it.each(["account", "unmount"])("ignores late deletion failure after %s changes", async change => {
+  let finish!: (value: unknown) => void;
+  mocks.remove.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  mocks.error.mockClear();
+  const view = render(<SettingsView actorId="first" />);
+  await userEvent.click(screen.getByRole("button", { name: /^Delete Account$/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Yes, Delete My Account" }));
+  if (change === "unmount") view.unmount();
+  else view.rerender(<SettingsView actorId="second" />);
+  const { act } = await import("@testing-library/react");
+  await act(async () => finish({ error: "Old private failure" }));
+  expect(mocks.error).not.toHaveBeenCalled();
+  if (change === "account") {
+    expect(screen.queryByRole("button", { name: "Yes, Delete My Account" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Delete Account$/ })).toBeEnabled();
+  }
+});
