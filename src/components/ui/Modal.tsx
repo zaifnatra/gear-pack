@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useId } from "react";
+import { useEffect, useRef, useId, useState } from "react";
 
 const openDialogs: HTMLDialogElement[] = [];
 
@@ -14,14 +14,31 @@ interface ModalProps {
 export function Modal({ isOpen, onClose, title, children }: ModalProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const [opening, setOpening] = useState(() => ({
+    isOpen,
+    opener:
+      typeof document !== "undefined" &&
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null,
+  }));
+  if (opening.isOpen !== isOpen) {
+    setOpening({
+      isOpen,
+      opener:
+        isOpen &&
+        typeof document !== "undefined" &&
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null,
+    });
+  }
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!isOpen || !dialog) return;
-    const opener =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    // Capture before React commits descendant autofocus to retain the trigger.
+    const opener = opening.opener;
     openDialogs.push(dialog);
     dialog.showModal();
 
@@ -43,7 +60,7 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
         opener.focus();
       }
     };
-  }, [isOpen]);
+  }, [isOpen, opening.opener]);
 
   // Handle clicking outside to close
   const handleBackdropClick = (e: React.MouseEvent<HTMLDialogElement>) => {

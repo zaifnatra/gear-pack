@@ -9,6 +9,12 @@ export function GlobalSearchTrigger({
 }: {
   currentUserId: string;
 }) {
+  return (
+    <SearchTriggerSession key={currentUserId} currentUserId={currentUserId} />
+  );
+}
+
+function SearchTriggerSession({ currentUserId }: { currentUserId: string }) {
   const [isOpen, setIsOpen] = useState(false);
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {

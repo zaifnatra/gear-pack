@@ -59,7 +59,13 @@ export async function searchGlobal(
         },
         take: 5,
         orderBy: [{ name: "asc" }, { id: "asc" }],
-        select: { id: true, name: true, location: true, type: true },
+        select: {
+          id: true,
+          name: true,
+          location: true,
+          type: true,
+          organizerId: true,
+        },
       }),
       prisma.gearItem.findMany({
         where: {
@@ -75,6 +81,20 @@ export async function searchGlobal(
       }),
     ]);
 
+    const candidateIds = [
+      ...new Set([
+        ...users.map((user) => user.id),
+        ...trips.map((trip) => trip.organizerId),
+      ]),
+    ];
+    const deleting = candidateIds.length
+      ? await prisma.accountDeletionJob.findMany({
+          where: { userId: { in: candidateIds } },
+          select: { userId: true },
+        })
+      : [];
+    const hidden = new Set(deleting.map((job) => job.userId));
+
     const results: SearchResult[] = [
       ...gear.map((item) => ({
         type: "gear" as const,
@@ -84,22 +104,26 @@ export async function searchGlobal(
         image: item.imageUrl,
         url: "/dashboard/gear",
       })),
-      ...users.map((u) => ({
-        type: "user" as const,
-        id: u.id,
-        title: u.fullName || u.username,
-        subtitle: `@${u.username}`,
-        image: u.avatarUrl,
-        url: `/dashboard/social/${u.id}/closet`,
-      })),
-      ...trips.map((t) => ({
-        type: "trip" as const,
-        id: t.id,
-        title: t.name,
-        subtitle: t.location,
-        image: null,
-        url: `/dashboard/trips/${t.id}`,
-      })),
+      ...users
+        .filter((user) => !hidden.has(user.id))
+        .map((u) => ({
+          type: "user" as const,
+          id: u.id,
+          title: u.fullName || u.username,
+          subtitle: `@${u.username}`,
+          image: u.avatarUrl,
+          url: `/dashboard/social/${u.id}/closet`,
+        })),
+      ...trips
+        .filter((trip) => !hidden.has(trip.organizerId))
+        .map((t) => ({
+          type: "trip" as const,
+          id: t.id,
+          title: t.name,
+          subtitle: t.location,
+          image: null,
+          url: `/dashboard/trips/${t.id}`,
+        })),
     ];
 
     return { success: true, results };

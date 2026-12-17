@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { MessageCircle } from "lucide-react";
@@ -11,16 +11,31 @@ import {
 } from "@/lib/hooks/use-visible-polling";
 
 export function UnreadMessageBadge({ userId }: { userId: string }) {
+  return <UnreadMessageSession key={userId} userId={userId} />;
+}
+
+function UnreadMessageSession({ userId }: { userId: string }) {
+  const version = useRef(0);
   const [unreadCount, setUnreadCount] = useState(0);
   const pathname = usePathname();
   const refresh = useCallback(async () => {
+    const request = ++version.current;
     try {
       const result = await getUnreadMessageCount(userId);
+      if (request !== version.current) return;
       if (result.success) setUnreadCount(result.count || 0);
+      else if ("code" in result && result.code === "UNAUTHENTICATED")
+        setUnreadCount(0);
     } catch {
       /* Keep the last confirmed count while offline. */
     }
   }, [userId]);
+  useEffect(() => {
+    const requests = version;
+    return () => {
+      requests.current++;
+    };
+  }, []);
   useVisiblePolling(
     refresh,
     pathname === "/dashboard/messages" ? 10000 : 30000,

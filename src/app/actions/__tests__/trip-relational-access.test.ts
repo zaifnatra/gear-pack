@@ -211,7 +211,7 @@ describe("relational trip search and participant privacy", () => {
     ).not.toBeNull();
   });
 
-  it("executes three search statements and one relational visibility statement", async () => {
+  it("executes bounded search plus deletion lookup and one relational visibility statement", async () => {
     const trip = await createTrip("PUBLIC", "ACCEPTED");
     const category = await createTestCategory();
     const gear = await prisma.gearItem.create({
@@ -223,7 +223,7 @@ describe("relational trip search and participant privacy", () => {
     const querySpy = vi.spyOn(Client.prototype, "query");
     try {
       expect((await searchGlobal("Trail", viewer.id)).success).toBe(true);
-      expect(querySpy).toHaveBeenCalledTimes(3);
+      expect(querySpy).toHaveBeenCalledTimes(4);
       querySpy.mockClear();
       expect(await canViewTrip(trip.id, viewer.id)).toBe(true);
       expect(querySpy).toHaveBeenCalledTimes(1);

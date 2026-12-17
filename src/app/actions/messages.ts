@@ -124,7 +124,11 @@ export async function markAsRead(
 
 export async function getUnreadMessageCount(userId: string) {
   if (!(await getActionUserId(userId)))
-    return { ...unauthorizedAction, count: 0 };
+    return {
+      ...unauthorizedAction,
+      code: "UNAUTHENTICATED" as const,
+      count: 0,
+    };
   return messagesService.getUnreadMessageCount(userId);
 }
 
