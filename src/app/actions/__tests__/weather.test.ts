@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ geocode: vi.fn(), forecast: vi.fn() }));
 vi.mock("@/lib/ai/open-meteo", () => ({
   geocodeLocationName: mocks.geocode,
@@ -8,6 +8,8 @@ let getTripWeather: typeof import("@/lib/services/weather").getTripWeather;
 
 describe("weather responses", () => {
   beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-17T12:00:00Z"));
     vi.resetModules();
     getTripWeather = (await import("@/lib/services/weather")).getTripWeather;
     vi.clearAllMocks();
@@ -21,9 +23,10 @@ describe("weather responses", () => {
       },
     });
   });
+  afterEach(() => vi.useRealTimers());
   it("summarizes daily temperatures and precipitation", async () => {
     expect(
-      await getTripWeather("Algonquin", "2027-01-01", "2027-01-02"),
+      await getTripWeather("Algonquin", "2026-12-18", "2026-12-19"),
     ).toMatchObject({
       tempMax: 12,
       tempMin: 2,
@@ -32,7 +35,7 @@ describe("weather responses", () => {
     });
   });
   it("uses imported route coordinates without geocoding a coordinate label", async () => {
-    await getTripWeather("43.0000, -79.0000", "2027-01-01", undefined, {
+    await getTripWeather("43.0000, -79.0000", "2026-12-18", undefined, {
       latitude: 43,
       longitude: -79,
     });
@@ -42,7 +45,7 @@ describe("weather responses", () => {
     );
   });
   it("accepts zero coordinates and rejects invalid coordinates before provider calls", async () => {
-    await getTripWeather("", "2027-01-01", undefined, {
+    await getTripWeather("", "2026-12-18", undefined, {
       latitude: 0,
       longitude: 0,
     });
@@ -52,7 +55,7 @@ describe("weather responses", () => {
     mocks.forecast.mockClear();
     expect(
       (
-        await getTripWeather("Park", "2027-01-01", undefined, {
+        await getTripWeather("Park", "2026-12-18", undefined, {
           latitude: NaN,
           longitude: 0,
         })
@@ -64,7 +67,7 @@ describe("weather responses", () => {
   it("rejects invalid date ranges before making external requests", async () => {
     expect((await getTripWeather("Algonquin", "invalid")).error).toBeDefined();
     expect(
-      (await getTripWeather("Algonquin", "2027-01-02", "2027-01-01")).error,
+      (await getTripWeather("Algonquin", "2026-12-19", "2026-12-18")).error,
     ).toBeDefined();
     expect(mocks.geocode).not.toHaveBeenCalled();
   });
@@ -77,17 +80,17 @@ describe("weather responses", () => {
         weather_code: [],
       },
     });
-    expect((await getTripWeather("Algonquin", "2027-01-01")).error).toBe(
+    expect((await getTripWeather("Algonquin", "2026-12-18")).error).toBe(
       "No forecast data available",
     );
   });
   it("handles missing locations and provider errors", async () => {
     mocks.geocode.mockResolvedValueOnce([]);
-    expect((await getTripWeather("Unknown", "2027-01-01")).error).toBe(
+    expect((await getTripWeather("Unknown", "2026-12-18")).error).toBe(
       "Location not found",
     );
     mocks.forecast.mockRejectedValueOnce(new Error("offline"));
-    expect((await getTripWeather("Algonquin", "2027-01-01")).error).toBe(
+    expect((await getTripWeather("Algonquin", "2026-12-18")).error).toBe(
       "Failed to load weather",
     );
   });

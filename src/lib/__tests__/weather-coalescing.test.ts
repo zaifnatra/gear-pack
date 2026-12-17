@@ -40,14 +40,14 @@ describe("shared trip forecasts", () => {
           resolve = done;
         }),
     );
-    const first = getTripWeather("Park", "2027-01-01", undefined, coordinates);
+    const first = getTripWeather("Park", "2026-12-18", undefined, coordinates);
     const second = getTripWeather(
       "Other label",
-      "2027-01-01T12:00:00Z",
-      "2027-01-01T12:00:00Z",
+      "2026-12-18T12:00:00Z",
+      "2026-12-18T12:00:00Z",
       coordinates,
     );
-    const third = getTripWeather("Park", "2027-01-01");
+    const third = getTripWeather("Park", "2026-12-18");
     await Promise.resolve();
     expect(mocks.forecast).toHaveBeenCalledTimes(1);
     resolve(forecast);
@@ -62,53 +62,53 @@ describe("shared trip forecasts", () => {
     const parse = Date.parse;
     const spy = vi.spyOn(Date, "parse").mockImplementation(value => {
       // Simulate a host timezone that would shift a timezone-less noon to 17:00 UTC.
-      if (value === "2027-01-01T12:00") return parse("2027-01-01T17:00Z");
+      if (value === "2026-12-18T12:00") return parse("2026-12-18T17:00Z");
       return parse(value);
     });
-    expect(await getTripWeather("Park", "2027-01-01T12:00", "2027-01-01T13:00Z", coordinates)).toMatchObject({ tempMax: 12 });
-    expect(spy).toHaveBeenCalledWith("2027-01-01T12:00Z");
-    expect(mocks.forecast).toHaveBeenCalledWith({ latitude: 45, longitude: -79, startDate: "2027-01-01", endDate: "2027-01-01", mode: "daily" });
+    expect(await getTripWeather("Park", "2026-12-18T12:00", "2026-12-18T13:00Z", coordinates)).toMatchObject({ tempMax: 12 });
+    expect(spy).toHaveBeenCalledWith("2026-12-18T12:00Z");
+    expect(mocks.forecast).toHaveBeenCalledWith({ latitude: 45, longitude: -79, startDate: "2026-12-18", endDate: "2026-12-18", mode: "daily" });
   });
 
   it("isolates exact coordinates and date ranges", async () => {
-    await getTripWeather("Park", "2027-01-01", undefined, coordinates);
-    await getTripWeather("Park", "2027-01-01", undefined, {
+    await getTripWeather("Park", "2026-12-18", undefined, coordinates);
+    await getTripWeather("Park", "2026-12-18", undefined, {
       ...coordinates,
       latitude: 45.000001,
     });
-    await getTripWeather("Park", "2027-01-02", undefined, coordinates);
-    await getTripWeather("Park", "2027-01-01", "2027-01-02", coordinates);
+    await getTripWeather("Park", "2026-12-19", undefined, coordinates);
+    await getTripWeather("Park", "2026-12-18", "2026-12-19", coordinates);
     expect(mocks.forecast).toHaveBeenCalledTimes(4);
   });
 
   it("preserves itinerary days and shares their cache entries across midnight offsets", async () => {
     await getTripWeather(
       "Park",
-      "2027-01-01T23:30:00-05:00",
-      "2027-01-02T23:30:00-05:00",
+      "2026-12-18T23:30:00-05:00",
+      "2026-12-19T23:30:00-05:00",
       coordinates,
     );
-    await getTripWeather("Park", "2027-01-01", "2027-01-02", coordinates);
+    await getTripWeather("Park", "2026-12-18", "2026-12-19", coordinates);
     expect(mocks.forecast).toHaveBeenCalledTimes(1);
     expect(mocks.forecast).toHaveBeenCalledWith({
       ...coordinates,
-      startDate: "2027-01-01",
-      endDate: "2027-01-02",
+      startDate: "2026-12-18",
+      endDate: "2026-12-19",
       mode: "daily",
     });
 
     await getTripWeather(
       "Park",
-      "2027-01-01T00:30:00+05:00",
+      "2026-12-18T00:30:00+05:00",
       undefined,
       coordinates,
     );
-    await getTripWeather("Park", "2027-01-01", undefined, coordinates);
+    await getTripWeather("Park", "2026-12-18", undefined, coordinates);
     expect(mocks.forecast).toHaveBeenCalledTimes(2);
     expect(mocks.forecast).toHaveBeenLastCalledWith({
       ...coordinates,
-      startDate: "2027-01-01",
-      endDate: "2027-01-01",
+      startDate: "2026-12-18",
+      endDate: "2026-12-18",
       mode: "daily",
     });
   });
@@ -118,19 +118,19 @@ describe("shared trip forecasts", () => {
       (await getTripWeather("Park", "2027-02-29T12:00:00Z", undefined, coordinates)).error,
     ).toBe("Choose a valid date range.");
     expect(
-      (await getTripWeather("Park", "2027-01-01", "2027-02-29", coordinates)).error,
+      (await getTripWeather("Park", "2026-12-18", "2027-02-29", coordinates)).error,
     ).toBe("Choose a valid date range.");
     expect(mocks.geocode).not.toHaveBeenCalled();
     expect(mocks.forecast).not.toHaveBeenCalled();
   });
 
   it("expires successful forecasts sixty seconds after completion", async () => {
-    await getTripWeather("Park", "2027-01-01", undefined, coordinates);
+    await getTripWeather("Park", "2026-12-18", undefined, coordinates);
     vi.advanceTimersByTime(59_999);
-    await getTripWeather("Park", "2027-01-01", undefined, coordinates);
+    await getTripWeather("Park", "2026-12-18", undefined, coordinates);
     expect(mocks.forecast).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1);
-    await getTripWeather("Park", "2027-01-01", undefined, coordinates);
+    await getTripWeather("Park", "2026-12-18", undefined, coordinates);
     expect(mocks.forecast).toHaveBeenCalledTimes(2);
   });
 
@@ -138,16 +138,16 @@ describe("shared trip forecasts", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.forecast.mockRejectedValueOnce(new Error("offline"));
     expect(
-      (await getTripWeather("Park", "2027-01-01", undefined, coordinates))
+      (await getTripWeather("Park", "2026-12-18", undefined, coordinates))
         .error,
     ).toBeDefined();
     mocks.forecast.mockResolvedValueOnce({ daily: {} });
     expect(
-      (await getTripWeather("Park", "2027-01-01", undefined, coordinates))
+      (await getTripWeather("Park", "2026-12-18", undefined, coordinates))
         .error,
     ).toBeDefined();
     expect(
-      await getTripWeather("Park", "2027-01-01", undefined, coordinates),
+      await getTripWeather("Park", "2026-12-18", undefined, coordinates),
     ).toMatchObject({ tempMax: 12 });
     expect(mocks.forecast).toHaveBeenCalledTimes(3);
   });
@@ -159,18 +159,18 @@ describe("shared trip forecasts", () => {
     });
     mocks.forecast.mockReturnValue(pending);
     const requests = Array.from({ length: 128 }, (_, index) =>
-      getTripWeather("Park", "2027-01-01", undefined, {
+      getTripWeather("Park", "2026-12-18", undefined, {
         latitude: 0,
         longitude: index,
       }),
     );
-    const duplicate = getTripWeather("Park", "2027-01-01", undefined, {
+    const duplicate = getTripWeather("Park", "2026-12-18", undefined, {
       latitude: 0,
       longitude: 0,
     });
     expect(
       (
-        await getTripWeather("Park", "2027-01-01", undefined, {
+        await getTripWeather("Park", "2026-12-18", undefined, {
           latitude: 0,
           longitude: 128,
         })
@@ -181,7 +181,7 @@ describe("shared trip forecasts", () => {
     await Promise.all([...requests, duplicate]);
     // Once work settles, a new key can replace a cached result.
     expect(
-      await getTripWeather("Park", "2027-01-01", undefined, {
+      await getTripWeather("Park", "2026-12-18", undefined, {
         latitude: 0,
         longitude: 128,
       }),
@@ -189,3 +189,17 @@ describe("shared trip forecasts", () => {
     expect(mocks.forecast).toHaveBeenCalledTimes(129);
   });
 });
+
+it('excludes unavailable dates before geocoding and labels a partial forecast independently of shared cache', async () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-17T12:00:00Z'))
+  vi.resetModules(); vi.clearAllMocks(); mocks.geocode.mockResolvedValue([coordinates]); mocks.forecast.mockResolvedValue(forecast)
+  const { getTripWeather } = await import('@/lib/services/weather')
+  expect(await getTripWeather('Park', '2026-06-28')).toEqual({ error: 'Forecast unavailable for past trips.' })
+  expect(await getTripWeather('Park', '2027-03-01')).toEqual({ error: 'Forecast available within 16 days of your trip.' })
+  expect(mocks.geocode).not.toHaveBeenCalled(); expect(mocks.forecast).not.toHaveBeenCalled()
+  expect(await getTripWeather('Park', '2026-12-10', '2027-01-10', coordinates)).toMatchObject({ tempMax: 12, forecastWindow: 'Forecast covers 2026-12-17 to 2027-01-01 only; other trip days are unavailable.' })
+  expect(await getTripWeather('Park', '2026-12-17', '2027-01-01', coordinates)).not.toHaveProperty('forecastWindow')
+  expect(mocks.forecast).toHaveBeenCalledTimes(1)
+  expect(mocks.forecast).toHaveBeenCalledWith({ ...coordinates, startDate: '2026-12-17', endDate: '2027-01-01', mode: 'daily' })
+  vi.useRealTimers()
+})
