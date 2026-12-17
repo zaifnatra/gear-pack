@@ -133,9 +133,7 @@ describe("marketplace security and lifecycle", () => {
     expect((await service.reserveListing(buyer.id, row.id)).success).toBe(
       false,
     );
-    expect(
-      (await service.openListingConversation(buyer.id, row.id)).success,
-    ).toBe(false);
+    expect(await service.openListingConversation(buyer.id, row.id)).toMatchObject({ success: false, code: "FORBIDDEN" });
   });
   it("creates a scoped chat only for its seller and buyer without requiring friendship", async () => {
     const row = await listing();
@@ -600,9 +598,7 @@ describe("marketplace security and lifecycle", () => {
       expect((await service.reserveListing(buyer.id, row.id)).success).toBe(
         false,
       );
-      expect(
-        (await service.openListingConversation(buyer.id, row.id)).success,
-      ).toBe(false);
+      expect(await service.openListingConversation(buyer.id, row.id)).toMatchObject({ success: false, code: "FORBIDDEN" });
       expect(
         await prisma.marketplaceListing.findUnique({ where: { id: row.id } }),
       ).toMatchObject({ status: "ACTIVE", reservedById: null });
@@ -618,9 +614,7 @@ describe("marketplace security and lifecycle", () => {
       data: { isArchived: true },
     });
     await prisma.accountDeletionJob.create({ data: { userId: buyer.id } });
-    expect(
-      (await service.openListingConversation(seller.id, row.id)).success,
-    ).toBe(false);
+    expect(await service.openListingConversation(seller.id, row.id)).toMatchObject({ success: false, code: "FORBIDDEN" });
     expect(
       await prisma.conversationParticipant.count({
         where: { isArchived: false },

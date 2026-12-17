@@ -591,6 +591,7 @@ export async function openListingConversation(userId: string, id: string) {
       if (!(await accountsActive(tx, accountIds)))
         return fail(
           "An account in this conversation is being removed. Chat is unavailable.",
+          "FORBIDDEN",
         );
       const listing = await current(tx, id);
       if (!listing || listing.currency !== "CAD")
@@ -606,7 +607,7 @@ export async function openListingConversation(userId: string, id: string) {
         userId === listing.sellerId ? listing.reservedById : userId;
       if (!buyerId) return fail("No buyer has reserved this item yet.");
       if (await blocked(tx, buyerId, listing.sellerId))
-        return fail("Unauthorized to contact this user.");
+        return fail("Unauthorized to contact this user.", "FORBIDDEN");
       if (
         listing.status !== "ACTIVE" &&
         !(listing.status === "RESERVED" && listing.reservedById === buyerId)
