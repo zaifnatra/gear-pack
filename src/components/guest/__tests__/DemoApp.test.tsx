@@ -15,6 +15,28 @@ describe("interactive demo", () => {
     clearSampleGear();
     replace.mockClear();
   });
+  it("keeps keyboard focus in the trip builder while changing steps and preserves gear choices", async () => {
+    render(<DemoApp />);
+    await userEvent.click(screen.getByRole("button", { name: "Open Alex's closet" }));
+    await userEvent.click(screen.getByRole("button", { name: "Plan a trip with Alex" }));
+    expect(screen.getByRole("heading", { name: "Who’s coming?" })).toHaveFocus();
+    screen.getByRole("button", { name: "Browse their gear" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("heading", { name: "Choose from their closets" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("checkbox", { name: "Take Two-person tent" })).toHaveFocus();
+    await userEvent.keyboard(" ");
+    await userEvent.click(screen.getByRole("button", { name: "Change friends" }));
+    expect(screen.getByRole("heading", { name: "Who’s coming?" })).toHaveFocus();
+    expect(screen.getByRole("checkbox", { name: "Invite Alex" })).toBeChecked();
+    screen.getByRole("button", { name: "Browse their gear" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("heading", { name: "Choose from their closets" })).toHaveFocus();
+    expect(screen.getByRole("checkbox", { name: "Take Two-person tent" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Create trip with 1 item" })).toBeEnabled();
+  });
   it("retains day-hike packing across reloads and resets only sample plans", async () => {
     const first = render(<DemoApp initialView="Trips" initialTrip="bruce" />);
     await userEvent.click(screen.getByLabelText("Packed Headlamp"));
