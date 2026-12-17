@@ -213,7 +213,16 @@ function AuthFormSession({
                 {status.text}
               </p>
               <button
-                onClick={() => changeView("login")}
+                onClick={() => {
+                  setFields((previous) => ({
+                    ...previous,
+                    login:
+                      previous.email.trim() ||
+                      previous.username.trim() ||
+                      previous.login,
+                  }));
+                  changeView("login");
+                }}
                 className="primary-button mt-6"
               >
                 Back to sign in
