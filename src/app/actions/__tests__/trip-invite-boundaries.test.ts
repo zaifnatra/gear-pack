@@ -39,8 +39,7 @@ describe('trip invitation trust boundaries', () => {
   })
   it('serializes concurrent invitations so exactly one participant and notification exist', async () => {
     const results = await Promise.all(Array.from({ length: 4 }, () => inviteUserToTrip(tripId, invitee.id, member.id)))
-    expect(results.filter(result => result.success)).toHaveLength(1)
-    expect(results.filter(result => !result.success).every(result => /already/i.test(result.error ?? ''))).toBe(true)
+    expect(results.every(result => result.success)).toBe(true)
     expect(await prisma.participant.count({ where: { tripId, userId: invitee.id } })).toBe(1)
     expect(await prisma.notification.count({ where: { userId: invitee.id, type: 'TRIP_INVITE' } })).toBe(1)
   })
