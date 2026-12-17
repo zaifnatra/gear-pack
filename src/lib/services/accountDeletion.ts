@@ -248,7 +248,7 @@ export async function processAccountDeletion(
       if (!owned.count) return false;
       // A pair of deleting sellers may also be each other's reserved buyers.
       // Lock the union in one order before deleting or releasing any listing.
-      await tx.$queryRaw`
+      await tx.$executeRaw`
         SELECT "id" FROM "MarketplaceListing"
         WHERE "sellerId" = ${job.userId}
           OR ("reservedById" = ${job.userId} AND "status" = 'RESERVED')
