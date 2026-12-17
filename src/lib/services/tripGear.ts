@@ -471,6 +471,9 @@ export async function getTripClosetGear(
             data: undefined,
             error: "This account is being removed.",
           };
+        const trip = await tx.trip.findUnique({ where: { id: tripId }, select: { organizerId: true } });
+        if (!trip || await tx.accountDeletionJob.findUnique({ where: { userId: trip.organizerId }, select: { id: true } }))
+          return { success: false, data: undefined, error: "This trip is unavailable." };
         const owners = await eligibleOwners(tx, tripId, userId, includeFriends);
         if (!owners.length)
           return {
@@ -672,31 +675,20 @@ export async function getTripGear(tripId: string, userId?: string) {
             data: undefined,
             error: "Join this trip before viewing its gear.",
           };
-        const relationships = await tx.friendship.findMany({
-          where: { status: "BLOCKED", OR: [{ userId }, { friendId: userId }] },
-          select: { userId: true, friendId: true },
-        });
-        const blocked = relationships.map((row) =>
-          row.userId === userId ? row.friendId : row.userId,
-        );
+        const eligible = await tx.$queryRaw<{ id: string }[]>`
+          SELECT tg.id FROM "TripGear" tg
+          JOIN "GearItem" g ON g.id = tg."gearId" JOIN "Trip" t ON t.id = tg."tripId"
+          WHERE tg."tripId" = ${tripId} AND (
+            (NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" d WHERE d."userId" IN (g."userId", tg."carriedById", t."organizerId"))
+              AND NOT EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'BLOCKED'
+                AND ((f."userId" = ${userId} AND f."friendId" IN (g."userId", tg."carriedById"))
+                  OR (f."friendId" = ${userId} AND f."userId" IN (g."userId", tg."carriedById")))))
+            OR (tg."handedOverAt" IS NOT NULL AND tg."returnedAt" IS NULL
+              AND (g."userId" = ${userId} OR tg."carriedById" = ${userId}))
+          )
+        `;
         const gear = await tx.tripGear.findMany({
-          where: {
-            tripId,
-            OR: [
-              {
-                gear: { userId: { notIn: blocked } },
-                OR: [
-                  { carriedById: null },
-                  { carriedById: { notIn: blocked } },
-                ],
-              },
-              // A block stops sharing, but the actual parties must still be able to settle a physical loan.
-              {
-                handedOverAt: { not: null },
-                OR: [{ gear: { userId } }, { carriedById: userId }],
-              },
-            ],
-          },
+          where: { id: { in: eligible.map(row => row.id) } },
           include: {
             gear: {
               omit: { notes: true },
@@ -711,11 +703,7 @@ export async function getTripGear(tripId: string, userId?: string) {
               },
             },
           },
-          orderBy: {
-            gear: {
-              name: "asc",
-            },
-          },
+          orderBy: [{ gear: { name: "asc" } }, { id: "asc" }],
         });
         return { success: true, data: gear };
       },
