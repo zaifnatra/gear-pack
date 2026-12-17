@@ -113,11 +113,15 @@ function FriendClosetSession({
     setReportingGear(null);
   }
   const sourceGeneration = useRef(generation);
-  useEffect(() => {
-    sourceGeneration.current = generation;
-  }, [generation]);
   const filterKey = JSON.stringify([query.trim(), category]);
   const filterRevision = useRef(filterKey);
+  const synchronizeSourceFilter = useEffectEvent(() => {
+    filterRevision.current = filterKey;
+  });
+  useEffect(() => {
+    sourceGeneration.current = generation;
+    synchronizeSourceFilter();
+  }, [generation]);
   function changeFilters(nextQuery: string, nextCategory: string) {
     filterRevision.current = JSON.stringify([nextQuery.trim(), nextCategory]);
     request.current++; busy.current = null;
