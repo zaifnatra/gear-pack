@@ -196,13 +196,15 @@ function ProfileFormSession({ initialData, actorId }: ProfileFormProps) {
                 </label>
                 <input
                     id="fullName"
+                    aria-invalid={!!errors.fullName}
+                    aria-describedby={errors.fullName ? "fullName-error" : undefined}
                     disabled={isPending}
                     {...register('fullName')}
                     className="flex h-10 w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"
                     placeholder="Your Name"
                 />
                 {errors.fullName && (
-                    <p className="text-sm text-red-500">{errors.fullName.message}</p>
+                    <p id="fullName-error" role="alert" className="text-sm text-red-500">{errors.fullName.message}</p>
                 )}
             </div>
 
@@ -212,13 +214,15 @@ function ProfileFormSession({ initialData, actorId }: ProfileFormProps) {
                 </label>
                 <input
                     id="location"
+                    aria-invalid={!!errors.location}
+                    aria-describedby={errors.location ? "location-error" : undefined}
                     disabled={isPending}
                     {...register('location')}
                     className="flex h-10 w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"
                     placeholder="e.g. Toronto, ON"
                 />
                 {errors.location && (
-                    <p className="text-sm text-red-500">{errors.location.message}</p>
+                    <p id="location-error" role="alert" className="text-sm text-red-500">{errors.location.message}</p>
                 )}
             </div>
 
@@ -228,13 +232,15 @@ function ProfileFormSession({ initialData, actorId }: ProfileFormProps) {
                 </label>
                 <textarea
                     id="bio"
+                    aria-invalid={!!errors.bio}
+                    aria-describedby={errors.bio ? "bio-error" : undefined}
                     disabled={isPending}
                     {...register('bio')}
                     className="flex min-h-[80px] w-full rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-50"
                     placeholder="Tell us about yourself..."
                 />
                 {errors.bio && (
-                    <p className="text-sm text-red-500">{errors.bio.message}</p>
+                    <p id="bio-error" role="alert" className="text-sm text-red-500">{errors.bio.message}</p>
                 )}
             </div>
 

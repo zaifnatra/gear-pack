@@ -73,6 +73,8 @@ function PasswordFormSession({ actorId }: { actorId?: string }) {
                 </label>
                 <input
                     id="new-password"
+                    aria-invalid={!!errors.password}
+                    aria-describedby={errors.password ? "new-password-error" : undefined}
                     disabled={isPending}
                     autoComplete="new-password"
                     type="password"
@@ -81,7 +83,7 @@ function PasswordFormSession({ actorId }: { actorId?: string }) {
                     placeholder="••••••••"
                 />
                 {errors.password && (
-                    <p className="text-sm text-red-500">{errors.password.message}</p>
+                    <p id="new-password-error" role="alert" className="text-sm text-red-500">{errors.password.message}</p>
                 )}
             </div>
 
@@ -91,6 +93,8 @@ function PasswordFormSession({ actorId }: { actorId?: string }) {
                 </label>
                 <input
                     id="confirm-password"
+                    aria-invalid={!!errors.confirmPassword}
+                    aria-describedby={errors.confirmPassword ? "confirm-password-error" : undefined}
                     disabled={isPending}
                     autoComplete="new-password"
                     type="password"
@@ -99,7 +103,7 @@ function PasswordFormSession({ actorId }: { actorId?: string }) {
                     placeholder="••••••••"
                 />
                 {errors.confirmPassword && (
-                    <p className="text-sm text-red-500">{errors.confirmPassword.message}</p>
+                    <p id="confirm-password-error" role="alert" className="text-sm text-red-500">{errors.confirmPassword.message}</p>
                 )}
             </div>
 
