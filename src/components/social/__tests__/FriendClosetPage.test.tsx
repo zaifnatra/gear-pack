@@ -16,7 +16,8 @@ vi.mock("@/lib/supabase/server", () => ({
     auth: { getUser: mocks.auth },
   }),
 }));
-vi.mock("next/navigation", () => ({
+vi.mock("next/navigation", async () => ({
+  ...await vi.importActual<typeof import("next/navigation")>("next/navigation"),
   redirect: (url: string) => {
     throw new Error(`redirect:${url}`);
   },
@@ -74,7 +75,7 @@ describe("friend closet server boundary", () => {
   });
   it.each([
     { data: { user: null }, error: null },
-    { data: { user: { id: "viewer" } }, error: new Error("expired") },
+    { data: { user: { id: "viewer" } }, error: { name: "AuthApiError", status: 401 } },
   ])("preserves the closet destination when authentication fails", async (response) => {
     mocks.auth.mockResolvedValue(response);
     await expect(
@@ -135,4 +136,13 @@ describe("friend closet server boundary", () => {
     expect(page.props.items[0].marketplaceStatus).toBe("RESERVED");
     expect(JSON.stringify(page.props)).not.toContain("private-buyer");
   });
+});
+
+it('keeps closet authentication outages retryable before private reads', async () => {
+  vi.clearAllMocks();
+  mocks.auth.mockRejectedValue(new Error('private transport failure'));
+  await expect(FriendClosetPage({ params: Promise.resolve({ userId: 'friend' }) }))
+    .rejects.toThrow('Authentication is temporarily unavailable. Please try again.');
+  expect(mocks.profile).not.toHaveBeenCalled();
+  expect(mocks.gear).not.toHaveBeenCalled();
 });

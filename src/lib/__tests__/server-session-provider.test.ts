@@ -43,3 +43,9 @@ it('returns only a verified SDK user', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ id: 'actor', aud: 'authenticated' }), { headers: { 'content-type': 'application/json' } })))
   expect(await getCurrentUser()).toMatchObject({ id: 'actor' })
 })
+
+it('preserves framework dynamic rendering control flow from cookies', async () => {
+  const bailout = Object.assign(new Error('cookies require dynamic rendering'), { digest: 'DYNAMIC_SERVER_USAGE' });
+  mocks.cookies.mockRejectedValue(bailout);
+  await expect(getCurrentUser()).rejects.toBe(bailout);
+});

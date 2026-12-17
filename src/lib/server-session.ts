@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import { unstable_rethrow } from "next/navigation";
 
 // React cache is scoped to the server render request, never shared between users.
 export const getCurrentUser = cache(async () => {
@@ -17,7 +18,8 @@ export const getCurrentUser = cache(async () => {
       throw error;
     }
     return user;
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     throw new Error("Authentication is temporarily unavailable. Please try again.");
   }
 });

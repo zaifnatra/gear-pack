@@ -5,13 +5,14 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { g
 vi.mock("@/lib/prisma", () => ({ prisma: { user: { findUnique: mocks.profile } } }));
 vi.mock("@/lib/services/users", () => ({ updateProfile: mocks.saveProfile }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("next/navigation", () => ({ redirect: (url: string) => { throw new Error(`redirect:${url}`); } }));
+vi.mock("next/navigation", async () => ({
+  ...await vi.importActual<typeof import("next/navigation")>("next/navigation"), redirect: (url: string) => { throw new Error(`redirect:${url}`); } }));
 import { updatePassword, updateProfile } from "@/app/dashboard/profile/actions";
 import ProfilePage from "@/app/dashboard/profile/page";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.auth.mockResolvedValue({ data: { user: { id: "viewer" } }, error: new Error("expired") });
+  mocks.auth.mockResolvedValue({ data: { user: { id: "viewer" } }, error: { name: "AuthApiError", status: 401 } });
   mocks.update.mockResolvedValue({ error: null });
   mocks.profile.mockResolvedValue(null);
 });
@@ -38,4 +39,10 @@ it("allows profile and password drafts for the verified displayed account", asyn
   expect(mocks.saveProfile).toHaveBeenCalledWith("viewer", { fullName: "My name" });
   expect(await updatePassword("password123", "viewer")).toEqual({ success: true });
   expect(mocks.update).toHaveBeenCalledWith({ password: "password123" });
+});
+
+it('keeps profile authentication outages retryable before reading profile data', async () => {
+  mocks.auth.mockRejectedValue(new Error('private transport failure'));
+  await expect(ProfilePage()).rejects.toThrow('Authentication is temporarily unavailable. Please try again.');
+  expect(mocks.profile).not.toHaveBeenCalled();
 });

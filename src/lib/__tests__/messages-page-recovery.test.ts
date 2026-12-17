@@ -6,7 +6,8 @@ const mocks = vi.hoisted(() => ({ client: vi.fn(), auth: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.client }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/components/social/ChatInterface", () => ({ ChatInterface: "section" }));
-vi.mock("next/navigation", () => ({
+vi.mock("next/navigation", async () => ({
+  ...await vi.importActual<typeof import("next/navigation")>("next/navigation"),
   redirect: (url: string) => { throw new Error(`redirect:${url}`); },
 }));
 
