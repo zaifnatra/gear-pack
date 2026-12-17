@@ -56,9 +56,11 @@ describe('friend invitations', () => {
   })
   it.each(['UNAUTHENTICATED', 'NOT_FOUND'])('clears all invitation actions on %s', async (code) => {
     mocks.invite.mockResolvedValueOnce({ success: false, code, error: 'Invitation access unavailable.' })
-    render(<InviteFriendModal {...props} />)
+    const tripId = "trip/with ?#"
+    render(<InviteFriendModal {...props} tripId={tripId} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Invite Maya' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Invitation access unavailable.')
+    expect(screen.getByRole('link', { name: code === 'UNAUTHENTICATED' ? 'Sign in' : 'Back to trips' })).toHaveAttribute('href', code === 'UNAUTHENTICATED' ? '/login?next=%2Fdashboard%2Ftrips%2Ftrip%252Fwith%2520%253F%2523' : '/dashboard/trips')
     expect(screen.queryByRole('button', { name: 'Invite Maya' })).not.toBeInTheDocument()
     expect(screen.queryByText(/No friends to invite/)).not.toBeInTheDocument()
   })
