@@ -1,5 +1,9 @@
 ## Current verification — December 17, 2026
 
+PR #59 merged as `3a99b0d` and deployed. Local suites passed 868 client/unit tests and 635 server tests before the additional 11-test kit selection fix. Build, TypeScript, lint and updated GitHub CI passed. Production verification passed 197 integration checks and 14 public paths, with all 60 original core records retained and zero temporary accounts.
+
+PR #58 merged as `572ce03` and deployed. Final local suites passed 843 client/unit tests and 626 server tests; build and CI passed. Expanded production verification passed 197 checks including trip/notification paging contracts, plus 14 public paths, with the same retention result.
+
 PR #57 merged as `002847f` and deployed to the canonical production site. Final local suites passed 812 client/unit tests and 576 isolated PostgreSQL server tests. Production build, TypeScript, ESLint and GitHub CI passed. Production verification passed 189 integration checks and 14 public paths; cleanup preserved all 60 pre-existing core records and left zero temporary accounts.
 
 PR #56 merged as `151c991` and deployed to the canonical production site. The release passed 779 client/unit tests, 556 isolated PostgreSQL server tests, production build, TypeScript, ESLint, and GitHub CI. Fourteen production public entry and redirect checks passed. Its production verification passed 189 integration checks and 14 public paths; cleanup preserved all 60 pre-existing core records and left zero temporary accounts.
