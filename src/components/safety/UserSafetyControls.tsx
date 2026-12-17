@@ -6,9 +6,15 @@ import { blockUser, unblockUser, getBlockState } from "@/app/actions/moderation"
 import { Modal } from "@/components/ui/Modal";
 import { ReportDialog } from "./ReportDialog";
 
-export function UserSafetyControls({ userId, name, initialBlocked, onChanged }: {
+type UserSafetyControlsProps = {
   userId: string; name: string; initialBlocked?: boolean; onChanged?: (blocked: boolean) => void;
-}) {
+};
+
+export function UserSafetyControls(props: UserSafetyControlsProps) {
+  return <UserSafetySession key={JSON.stringify([props.userId, props.initialBlocked])} {...props} />;
+}
+
+function UserSafetySession({ userId, name, initialBlocked, onChanged }: UserSafetyControlsProps) {
   const router = useRouter();
   const [expanded, setExpanded] = useState(initialBlocked !== undefined);
   const [state, setState] = useState<{ userId: string; blocked: boolean } | null>(initialBlocked !== undefined ? { userId, blocked: initialBlocked } : null);
@@ -18,8 +24,8 @@ export function UserSafetyControls({ userId, name, initialBlocked, onChanged }: 
   const [reporting, setReporting] = useState(false);
   const [retry, setRetry] = useState(0);
   const busy = useRef(false);
-  const activeUserId = useRef(userId);
-  useEffect(() => { activeUserId.current = userId; }, [userId]);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const verified = state?.userId === userId;
   const blocked = verified && state.blocked;
   useEffect(() => {
@@ -38,12 +44,12 @@ export function UserSafetyControls({ userId, name, initialBlocked, onChanged }: 
     const targetId = userId;
     try {
       const result = await (blocked ? unblockUser(targetId) : blockUser(targetId));
-      if (activeUserId.current !== targetId) return;
+      if (!mounted.current) return;
       if (!result.success) { setError(result.error || "Could not update blocking. Please try again."); return; }
       setState({ userId: targetId, blocked: !blocked }); setConfirmation(false);
       onChanged?.(!blocked); router.refresh();
-    } catch { if (activeUserId.current === targetId) setError("Could not update blocking. Please try again."); }
-    finally { busy.current = false; setPending(false); }
+    } catch { if (mounted.current) setError("Could not update blocking. Please try again."); }
+    finally { busy.current = false; if (mounted.current) setPending(false); }
   }
   return <div className="text-sm">
     <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>

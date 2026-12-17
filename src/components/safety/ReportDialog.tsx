@@ -5,9 +5,13 @@ import { createReport } from "@/app/actions/moderation";
 import { Modal } from "@/components/ui/Modal";
 
 export type ReportTarget = "USER" | "MESSAGE" | "TRIP" | "GEAR_ITEM" | "MARKETPLACE_LISTING";
-export function ReportDialog({ open, onClose, targetType, targetId, targetLabel }: {
+type ReportDialogProps = {
   open: boolean; onClose: () => void; targetType: ReportTarget; targetId: string; targetLabel: string;
-}) {
+};
+export function ReportDialog(props: ReportDialogProps) {
+  return <ReportDialogSession key={JSON.stringify([props.targetType, props.targetId])} {...props} />;
+}
+function ReportDialogSession({ open, onClose, targetType, targetId, targetLabel }: ReportDialogProps) {
   const reasonId = useId();
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
@@ -37,9 +41,13 @@ export function ReportDialog({ open, onClose, targetType, targetId, targetLabel 
   </Modal>;
 }
 
-export function ReportButton({ targetType, targetId, targetLabel, label = "Report" }: {
+type ReportButtonProps = {
   targetType: ReportTarget; targetId: string; targetLabel: string; label?: string;
-}) {
+};
+export function ReportButton(props: ReportButtonProps) {
+  return <ReportButtonSession key={JSON.stringify([props.targetType, props.targetId])} {...props} />;
+}
+function ReportButtonSession({ targetType, targetId, targetLabel, label = "Report" }: ReportButtonProps) {
   const [open, setOpen] = useState(false);
   return <><button type="button" className="min-h-11 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100" onClick={() => setOpen(true)}>{label}</button>{open && <ReportDialog open onClose={() => setOpen(false)} targetType={targetType} targetId={targetId} targetLabel={targetLabel} />}</>;
 }

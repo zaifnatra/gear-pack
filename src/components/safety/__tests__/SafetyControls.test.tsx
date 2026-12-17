@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ReportButton } from "../ReportDialog";
+import { ReportButton, ReportDialog } from "../ReportDialog";
 import { UserSafetyControls } from "../UserSafetyControls";
 import { ModerationQueue } from "@/app/dashboard/moderation/ModerationQueue";
 import ModerationPage from "@/app/dashboard/moderation/page";
@@ -15,6 +15,70 @@ vi.mock("@/lib/services/moderation", () => ({ isModerator: mocks.moderator }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mocks.refresh }), notFound: () => { throw new Error("not found"); }, redirect: (url: string) => { throw new Error(url); } }));
 
 describe("reports and user safety", () => {
+  it("replaces stale blocking controls with refreshed server state", () => {
+    const view = render(<UserSafetyControls userId="first" name="Alex" initialBlocked />);
+    expect(screen.getByRole("button", { name: "Unblock user" })).toBeInTheDocument();
+    view.rerender(<UserSafetyControls userId="first" name="Alex" initialBlocked={false} />);
+    expect(screen.getByRole("button", { name: "Block user" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Unblock user" })).not.toBeInTheDocument();
+  });
+  it("closes a previous user's block confirmation when the target changes", async () => {
+    const view = render(<UserSafetyControls userId="first" name="Alex" initialBlocked={false} />);
+    await userEvent.click(screen.getByRole("button", { name: "Block user" }));
+    expect(screen.getByRole("dialog", { name: "Block Alex?" })).toBeInTheDocument();
+    view.rerender(<UserSafetyControls userId="second" name="Sam" initialBlocked={false} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.block).not.toHaveBeenCalled();
+  });
+  it("does not apply an old user's pending block result to the new target", async () => {
+    let finish!: (value: { success: true }) => void;
+    mocks.block.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const changed = vi.fn();
+    const view = render(<UserSafetyControls userId="first" name="Alex" initialBlocked={false} onChanged={changed} />);
+    await userEvent.click(screen.getByRole("button", { name: "Block user" }));
+    await userEvent.click(screen.getByRole("button", { name: "Block" }));
+    view.rerender(<UserSafetyControls userId="second" name="Sam" initialBlocked={false} onChanged={changed} />);
+    await act(async () => finish({ success: true }));
+    expect(changed).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Block user" })).toBeEnabled();
+  });
+  it("preserves a confirmed local block across unchanged server props", async () => {
+    const props = { userId: "first", name: "Alex", initialBlocked: false };
+    const view = render(<UserSafetyControls {...props} />);
+    await userEvent.click(screen.getByRole("button", { name: "Block user" }));
+    await userEvent.click(screen.getByRole("button", { name: "Block" }));
+    expect(await screen.findByRole("button", { name: "Unblock user" })).toBeEnabled();
+    view.rerender(<UserSafetyControls {...props} />);
+    expect(screen.getByRole("button", { name: "Unblock user" })).toBeEnabled();
+  });
+  it("drops another target's report draft and requires reopening its report button", async () => {
+    const view = render(<ReportButton targetType="MESSAGE" targetId="first" targetLabel="first message" />);
+    await userEvent.click(screen.getByRole("button", { name: "Report" }));
+    fireEvent.change(screen.getByLabelText("What happened?"), { target: { value: "First message issue" } });
+    view.rerender(<ReportButton targetType="MESSAGE" targetId="second" targetLabel="second message" />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Report" }));
+    expect(screen.getByLabelText("What happened?")).toHaveValue("");
+    expect(mocks.report).not.toHaveBeenCalled();
+  });
+  it("resets direct report drafts when the report target changes", () => {
+    const view = render(<ReportDialog open onClose={vi.fn()} targetType="MESSAGE" targetId="first" targetLabel="first message" />);
+    fireEvent.change(screen.getByLabelText("What happened?"), { target: { value: "First message issue" } });
+    view.rerender(<ReportDialog open onClose={vi.fn()} targetType="MESSAGE" targetId="second" targetLabel="second message" />);
+    expect(screen.getByLabelText("What happened?")).toHaveValue("");
+    expect(screen.getByRole("dialog", { name: "Report second message" })).toBeInTheDocument();
+  });
+  it("does not show a previous report's success for a new target", async () => {
+    const view = render(<ReportDialog open onClose={vi.fn()} targetType="MESSAGE" targetId="first" targetLabel="first message" />);
+    fireEvent.change(screen.getByLabelText("What happened?"), { target: { value: "Unwanted message" } });
+    await userEvent.click(screen.getByRole("button", { name: "Send report" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("review queue");
+    view.rerender(<ReportDialog open onClose={vi.fn()} targetType="MESSAGE" targetId="second" targetLabel="second message" />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Report second message" })).toBeInTheDocument();
+    expect(screen.getByLabelText("What happened?")).toHaveValue("");
+  });
   beforeEach(() => { vi.clearAllMocks(); mocks.report.mockResolvedValue({ success: true }); mocks.state.mockResolvedValue({ success: true, data: { blockedByYou: false, blockedByOther: false } }); mocks.block.mockResolvedValue({ success: true }); mocks.unblock.mockResolvedValue({ success: true }); });
   it("preserves the report draft on failure and shows success only after confirmed retry", async () => {
     mocks.report.mockResolvedValueOnce({ success: false, error: "Please try again later." });
@@ -63,6 +127,7 @@ describe("reports and user safety", () => {
     await userEvent.click(screen.getByText("Safety options"));
     await waitFor(() => expect(mocks.state).toHaveBeenCalledWith("first"));
     view.rerender(<UserSafetyControls userId="second" name="Sam" />);
+    await userEvent.click(screen.getByText("Safety options"));
     await waitFor(() => expect(mocks.state).toHaveBeenCalledWith("second"));
     await act(async () => finish({ success: true, data: { blockedByYou: true } }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Block user" })).toBeEnabled());
