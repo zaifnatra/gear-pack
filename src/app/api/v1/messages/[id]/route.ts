@@ -14,6 +14,7 @@ const EditSchema = z.object({
 export async function PATCH(request: Request, { params }: Params) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     const { id } = await params
     const parsed = await parseBody(request, EditSchema)
@@ -25,6 +26,7 @@ export async function PATCH(request: Request, { params }: Params) {
 export async function DELETE(request: Request, { params }: Params) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     const { id } = await params
     return respond(await deleteMessage(id, auth.user.id))

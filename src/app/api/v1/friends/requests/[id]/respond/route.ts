@@ -12,6 +12,7 @@ const RespondSchema = z.object({
 export async function POST(request: Request, { params }: Params) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     const { id } = await params
     // Only the recipient of a request may accept or decline it

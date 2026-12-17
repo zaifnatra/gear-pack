@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { NotificationType, type Prisma } from "@prisma/client";
+import { NotificationType, Prisma } from "@prisma/client";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { lockFriendshipPair } from "./friendship-lock";
 
@@ -22,63 +22,32 @@ export async function searchUsers(query: string, currentUserId: string) {
   if (query.length < 2) return { success: true, data: [] };
 
   try {
-    if (
-      await prisma.accountDeletionJob.findUnique({
-        where: { userId: currentUserId },
-        select: { id: true },
-      })
-    )
-      return {
-        success: false,
-        data: undefined,
-        error: "This account is being removed.",
-        code: "FORBIDDEN" as const,
-      };
-    const users = await prisma.user.findMany({
-      where: {
-        AND: [
-          {
-            OR: [
-              { username: { contains: query, mode: "insensitive" } },
-              { fullName: { contains: query, mode: "insensitive" } },
-            ],
-          },
-          { id: { not: currentUserId } },
-          {
-            NOT: {
-              OR: [
-                { sentRequests: { some: { friendId: currentUserId } } },
-                { receivedRequests: { some: { userId: currentUserId } } },
-              ],
-            },
-          },
-        ],
-      },
-      take: 10,
-      orderBy: [{ username: "asc" }, { id: "asc" }],
-      select: {
-        id: true,
-        username: true,
-        fullName: true,
-        avatarUrl: true,
-      },
-    });
-
-    const deleting = users.length
-      ? await prisma.accountDeletionJob.findMany({
-          where: { userId: { in: users.map((user) => user.id) } },
-          select: { userId: true },
-        })
-      : [];
-    const hidden = new Set(deleting.map((job) => job.userId));
-    return {
-      success: true,
-      data: users.filter((user) => !hidden.has(user.id)),
-    };
+    return await prisma.$transaction(async (tx) => {
+      const [deletion, actor] = await Promise.all([
+        tx.accountDeletionJob.findUnique({ where: { userId: currentUserId }, select: { id: true } }),
+        tx.user.findUnique({ where: { id: currentUserId }, select: { id: true } }),
+      ]);
+      if (deletion || !actor)
+        return { success: false, data: undefined, error: "This account is unavailable.", code: "FORBIDDEN" as const };
+      // Apply lifecycle and relationship exclusions before the bounded result window.
+      // POSITION keeps wildcard characters in the search text literal.
+      const users = await tx.$queryRaw<{ id: string; username: string; fullName: string | null; avatarUrl: string | null }[]>(Prisma.sql`
+        SELECT u.id, u.username, u."fullName", u."avatarUrl" FROM "User" u
+        WHERE u.id <> ${currentUserId}
+          AND (position(lower(${query}) in lower(u.username)) > 0
+            OR position(lower(${query}) in lower(coalesce(u."fullName", ''))) > 0)
+          AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" d WHERE d."userId" = u.id)
+          AND NOT EXISTS (SELECT 1 FROM "Friendship" f
+            WHERE (f."userId" = u.id AND f."friendId" = ${currentUserId})
+              OR (f."friendId" = u.id AND f."userId" = ${currentUserId}))
+        ORDER BY u.username ASC, u.id ASC LIMIT 10`);
+      return { success: true, data: users };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   } catch (error) {
     console.error("Search users error:", error);
     return {
       success: false,
+      data: undefined,
       error: "Failed to search users",
       code: "UNAVAILABLE" as const,
     };

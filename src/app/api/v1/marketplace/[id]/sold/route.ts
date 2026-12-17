@@ -7,6 +7,7 @@ export async function POST(
 ) {
   const auth = await getApiUser(request);
   if (!auth) return unauthorized();
+  if ('response' in auth) return auth.response;
   const parsed = await parseBody(request, SaleConfirmationSchema);
   if (parsed.response) return parsed.response;
   return respond(

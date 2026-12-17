@@ -7,6 +7,7 @@ export async function POST(
 ) {
   const auth = await getApiUser(request);
   if (!auth) return unauthorized();
+  if ('response' in auth) return auth.response;
   return respond(
     await cancelReservation(auth.user.id, (await context.params).id),
   );

@@ -6,6 +6,7 @@ import { NextResponse } from 'next/server'
 export async function GET(request: Request) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     const { searchParams } = new URL(request.url)
     const location = searchParams.get('location')

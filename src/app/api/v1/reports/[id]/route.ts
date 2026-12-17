@@ -7,6 +7,7 @@ type Params = { params: Promise<{ id: string }> }
 export async function PATCH(request: Request, { params }: Params) {
   const auth = await getApiUser(request)
   if (!auth) return unauthorized()
+  if ('response' in auth) return auth.response
   if (!(await isModerator(auth.user.id))) return forbidden('Moderator access required')
   const parsed = await parseBody(request, z.union([
     z.object({ status: ReportStatusSchema }).strict(),

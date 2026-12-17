@@ -1,5 +1,7 @@
 ## Current verification — December 17, 2026
 
+PR #62 merged as `03618e4` and deployed. The stable client/unit run passed 934 tests; build, TypeScript, lint and GitHub CI passed, including the exact release server suite. An initial local server run passed 672 tests with one concurrent cleanup timeout; its focused rerun passed all 25 auth tests. A later local run overlapped next-branch auth edits and is excluded from release evidence. Expanded production verification passed 200 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts.
+
 PR #61 merged as `21ae4ab` and deployed. Final local suites passed 906 client/unit tests and 662 server tests with a two-connection pool; build, TypeScript, lint and CI passed. Production verification passed 197 integration checks and 14 public paths, preserving all 60 original core records with no temporary accounts left.
 
 A fresh production browser tab verified friends-first demo trip creation, closet selection, carrying and packing, persistence across reload, crew chat, and return to the trip. The optional account link reached the signed-in import review using the existing Google session; it did not create a real trip or message real contacts.

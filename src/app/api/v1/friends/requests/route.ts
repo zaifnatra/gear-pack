@@ -10,6 +10,7 @@ const RequestSchema = z.object({
 export async function GET(request: Request) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     return respond(await getPendingRequests(auth.user.id))
 }
@@ -17,6 +18,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     const parsed = await parseBody(request, RequestSchema)
     if (parsed.response) return parsed.response

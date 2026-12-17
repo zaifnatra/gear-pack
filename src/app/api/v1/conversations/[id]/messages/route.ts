@@ -24,6 +24,7 @@ const SendSchema = z.object({
 export async function GET(request: Request, { params }: Params) {
   const auth = await getApiUser(request);
   if (!auth) return unauthorized();
+  if ('response' in auth) return auth.response;
 
   const { id } = await params;
   const { searchParams } = new URL(request.url);
@@ -52,6 +53,7 @@ export async function GET(request: Request, { params }: Params) {
 export async function POST(request: Request, { params }: Params) {
   const auth = await getApiUser(request);
   if (!auth) return unauthorized();
+  if ('response' in auth) return auth.response;
 
   const { id } = await params;
   if (!(await isConversationParticipant(id, auth.user.id))) {

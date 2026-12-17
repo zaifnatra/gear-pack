@@ -16,6 +16,7 @@ const ChatSchema = z.object({
 export async function POST(request: Request) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     const { allowed } = await checkRateLimit(`api:ai:${auth.user.id}`, 30, 60 * 60 * 1000)
     if (!allowed) return tooManyRequests('You are sending messages too quickly. Please slow down.')

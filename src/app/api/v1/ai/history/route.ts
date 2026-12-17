@@ -6,6 +6,7 @@ import { NextResponse } from 'next/server'
 export async function GET(request: Request) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     try {
         const history = await getChatHistory(auth.user.id)

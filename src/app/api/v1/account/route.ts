@@ -9,6 +9,7 @@ import { respond, unauthorized } from '@/lib/api/respond'
 export async function DELETE(request: Request) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     return respond(await deleteAccount(auth.user.id))
 }

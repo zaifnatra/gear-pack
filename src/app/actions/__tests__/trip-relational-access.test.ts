@@ -211,7 +211,7 @@ describe("relational trip search and participant privacy", () => {
     ).not.toBeNull();
   });
 
-  it("executes bounded search plus deletion lookup and one relational visibility statement", async () => {
+  it("executes bounded search in one actor-validated snapshot and one relational visibility statement", async () => {
     const trip = await createTrip("PUBLIC", "ACCEPTED");
     const category = await createTestCategory();
     const gear = await prisma.gearItem.create({
@@ -223,7 +223,23 @@ describe("relational trip search and participant privacy", () => {
     const querySpy = vi.spyOn(Client.prototype, "query");
     try {
       expect((await searchGlobal("Trail", viewer.id)).success).toBe(true);
-      expect(querySpy).toHaveBeenCalledTimes(5);
+      const searchQueries = querySpy.mock.calls.map(([query]) => (typeof query === "string" ? query : (query as { text?: string }).text ?? "").trim());
+      const reads = searchQueries.filter(query => query.startsWith("SELECT"));
+      expect(reads).toHaveLength(5); // Actor deletion/existence, users, trips, own gear.
+      expect(searchQueries.filter(query => query.includes("REPEATABLE READ"))).toHaveLength(1);
+      expect(searchQueries.filter(query => query === "BEGIN")).toHaveLength(1);
+      expect(searchQueries.filter(query => query === "COMMIT")).toHaveLength(1);
+      const candidates = reads.filter(query => query.includes("ORDER BY"));
+      expect(candidates).toHaveLength(3);
+      for (const query of candidates) expect(query).toMatch(/LIMIT(?: 5| \$\d+)/);
+      const userSearch = candidates.find(query => query.includes('FROM "User" u'))!;
+      const tripSearch = candidates.find(query => query.includes('FROM "Trip" t'))!;
+      for (const query of [userSearch, tripSearch]) {
+        expect(query).toContain('NOT EXISTS (SELECT 1 FROM "AccountDeletionJob"');
+        expect(query).toContain('"Friendship"');
+      }
+      expect(tripSearch).toContain('"Participant"');
+      expect(candidates.find(query => query.includes('"GearItem"'))).toContain('"userId"');
       querySpy.mockClear();
       expect(await canViewTrip(trip.id, viewer.id)).toBe(true);
       expect(querySpy).toHaveBeenCalledTimes(1);
