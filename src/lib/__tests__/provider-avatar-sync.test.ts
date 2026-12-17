@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   user: null as null | {
@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   upload: vi.fn(),
   remove: vi.fn(),
   download: vi.fn(),
+  storageFetch: null as null | ((input: RequestInfo | URL, init?: RequestInit) => Promise<Response>),
 }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
@@ -107,7 +108,8 @@ vi.mock("file-type", () => ({
   fileTypeFromBuffer: async () => ({ mime: "image/png", ext: "png" }),
 }));
 vi.mock("@supabase/supabase-js", () => ({
-  createClient: () => {
+  createClient: (_url: string, _key: string, options: { global: { fetch: typeof mocks.storageFetch } }) => {
+    mocks.storageFetch = options.global.fetch;
     if (mocks.invalidStorage) throw new Error("Invalid Storage configuration");
     return {
       storage: { from: () => ({ upload: mocks.upload, remove: mocks.remove }) },
@@ -129,6 +131,7 @@ describe("provider avatar finalization", () => {
     vi.clearAllMocks();
     mocks.deleting = false;
     mocks.invalidStorage = false;
+    mocks.storageFetch = null;
     mocks.inTransaction = false;
     mocks.paths = [];
     mocks.tombstones.clear();
@@ -156,6 +159,44 @@ describe("provider avatar finalization", () => {
       mocks.paths = mocks.paths.filter((path) => !paths.includes(path));
       return { error: null };
     });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+  it("shares one storage deadline across cleanup and upload while preserving caller cancellation", async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    const provider = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(mocks.inTransaction).toBe(false);
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return new Response(null, { status: 200 });
+    });
+    vi.stubGlobal("fetch", provider);
+    await syncAuthUser(params);
+    const caller = new AbortController();
+    await mocks.storageFetch!("https://storage.example/cleanup", { signal: caller.signal });
+    await mocks.storageFetch!("https://storage.example/upload");
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(10_000);
+    caller.abort();
+    expect((provider.mock.calls[0][1]?.signal as AbortSignal).aborted).toBe(true);
+    expect((provider.mock.calls[1][1]?.signal as AbortSignal).aborted).toBe(false);
+    deadline.abort();
+    expect((provider.mock.calls[1][1]?.signal as AbortSignal).aborted).toBe(true);
+    expect(() => mocks.storageFetch!("https://storage.example/late")).toThrow();
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
+  it("provisions a first profile when the optional storage budget expires", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    mocks.user = null;
+    mocks.upload.mockImplementationOnce(async () => {
+      expect(mocks.inTransaction).toBe(false);
+      deadline.abort();
+      await mocks.storageFetch!("https://storage.example/upload");
+      return { error: null };
+    });
+    const result = await syncAuthUser(params);
+    expect(result).toMatchObject({ success: true, created: true, data: { avatarUrl: null } });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
   });
   it("syncs a first profile without optional Storage configuration or avatar metadata", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");

@@ -40,6 +40,7 @@ const PUBLIC_USER_SELECT = {
 } satisfies Prisma.UserSelect;
 
 function createAuthenticatedStorageClient(accessToken: string) {
+  const deadline = AbortSignal.timeout(10_000);
   return createSupabaseClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -49,6 +50,11 @@ function createAuthenticatedStorageClient(accessToken: string) {
         persistSession: false,
       },
       global: {
+        fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+          const signal = AbortSignal.any([deadline, ...(init?.signal ? [init.signal] : [])]);
+          signal.throwIfAborted();
+          return fetch(input, { ...init, signal });
+        },
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },
