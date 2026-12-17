@@ -5,10 +5,10 @@ import { getActionUserId, unauthorizedAction } from "@/lib/action-auth";
 import * as notificationsService from "@/lib/services/notifications";
 import { revalidatePath } from "next/cache";
 
-export async function getNotifications(userId: string) {
+export async function getNotifications(userId: string, input?: notificationsService.NotificationPageInput) {
   if (!(await getActionUserId(userId)))
     return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
-  return notificationsService.getNotifications(userId);
+  return notificationsService.getNotifications(userId, input);
 }
 
 export async function getUnreadCount(userId: string) {
@@ -38,26 +38,8 @@ export async function markAllAsRead(userId: string) {
   return result;
 }
 
-export async function getNotificationInbox(userId: string) {
+export async function getNotificationInbox(userId: string, input?: notificationsService.NotificationPageInput) {
   if (!(await getActionUserId(userId)))
-    return {
-      ...unauthorizedAction,
-      data: [],
-      count: 0,
-      code: "UNAUTHENTICATED" as const,
-    };
-  const [notifications, count] = await Promise.all([
-    notificationsService.getNotifications(userId),
-    notificationsService.getUnreadCount(userId),
-  ]);
-  return {
-    success: notifications.success && count.success,
-    data: notifications.data || [],
-    count: count.count || 0,
-    ...("code" in notifications
-      ? { code: notifications.code }
-      : "code" in count
-        ? { code: count.code }
-        : {}),
-  };
+    return { ...unauthorizedAction, data: [], count: 0, nextCursor: null, code: "UNAUTHENTICATED" as const };
+  return notificationsService.getNotifications(userId, input);
 }

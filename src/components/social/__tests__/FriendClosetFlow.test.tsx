@@ -21,7 +21,9 @@ vi.mock("@/app/actions/social", () => ({
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }),
 }));
-vi.mock("@/app/actions/trips", () => ({ getTrips: mocks.trips }));
+vi.mock("@/app/actions/sharedTripChoices", () => ({
+  getSharedOngoingTripChoices: mocks.trips,
+}));
 vi.mock("@/app/actions/tripGear", () => ({ addMultipleGearToTrip: mocks.add }));
 const alex = {
   id: "alex",

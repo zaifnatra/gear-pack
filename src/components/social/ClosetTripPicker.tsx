@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { getTrips } from "@/app/actions/trips";
+import { getSharedOngoingTripChoices } from "@/app/actions/sharedTripChoices";
 import { addMultipleGearToTrip } from "@/app/actions/tripGear";
 import { Modal } from "@/components/ui/Modal";
-import { isPastTrip, type TripSummary } from "@/lib/trips";
+import { type TripSummary } from "@/lib/trips";
 
 type TripChoice = Pick<
   TripSummary,
@@ -44,6 +44,10 @@ function ClosetTripPickerSession({
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [pending, setPending] = useState(false);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [pageError, setPageError] = useState("");
+  const pageBusy = useRef(false);
   const active = useRef(true);
   const busy = useRef(false);
 
@@ -55,24 +59,15 @@ function ClosetTripPickerSession({
   }, []);
   useEffect(() => {
     let current = true;
-    getTrips(viewerId)
+    getSharedOngoingTripChoices(viewerId, ownerId)
       .then((result) => {
         if (!current) return;
         if (!result.success || !result.data) {
           setLoadError(result.error || "Could not load your trips.");
           return;
         }
-        const eligible = result.data.filter(
-          (trip) =>
-            !isPastTrip(trip) &&
-            [viewerId, ownerId].every((id) =>
-              trip.participants.some(
-                (participant) =>
-                  participant.user.id === id &&
-                  participant.status === "ACCEPTED",
-              ),
-            ),
-        );
+        const eligible = result.data;
+        setCursor(result.nextCursor);
         setTrips(
           eligible.map(({ id, name, location, startDate, endDate }) => ({
             id,
@@ -98,6 +93,48 @@ function ClosetTripPickerSession({
       current = false;
     };
   }, [viewerId, ownerId, attempt]);
+
+  async function loadMore() {
+    if (!cursor || pageBusy.current || busy.current) return;
+    pageBusy.current = true;
+    setLoadingMore(true);
+    setPageError("");
+    try {
+      const result = await getSharedOngoingTripChoices(viewerId, ownerId, {
+        cursor,
+      });
+      if (!active.current) return;
+      if (!result.success || !result.data) {
+        if (
+          "code" in result &&
+          (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED")
+        ) {
+          setTrips([]);
+          setTripId("");
+          setCursor(null);
+          setLoadError(result.error || "These trips are unavailable.");
+        } else if ("code" in result && result.code === "CONFLICT") {
+          setCursor(null);
+          setLoading(true);
+          setAttempt((previous) => previous + 1);
+        } else setPageError(result.error || "Could not load more trips.");
+        return;
+      }
+      setTrips((previous) => {
+        const ids = new Set(previous.map((trip) => trip.id));
+        return [
+          ...previous,
+          ...result.data.filter((trip) => !ids.has(trip.id)),
+        ];
+      });
+      setCursor(result.nextCursor);
+    } catch {
+      if (active.current) setPageError("Could not load more trips. Try again.");
+    } finally {
+      pageBusy.current = false;
+      if (active.current) setLoadingMore(false);
+    }
+  }
 
   async function add() {
     const trip = trips.find((trip) => trip.id === tripId);
@@ -230,6 +267,25 @@ function ClosetTripPickerSession({
             </label>
           ))}
         </fieldset>
+      )}
+      {pageError && (
+        <p role="alert" className="mt-3 text-sm text-red-700">
+          {pageError}
+        </p>
+      )}
+      {cursor && !loadError && (
+        <button
+          type="button"
+          className="secondary-button mt-3"
+          disabled={loadingMore || pending}
+          onClick={() => void loadMore()}
+        >
+          {loadingMore
+            ? "Loading trips…"
+            : pageError
+              ? "Retry more trips"
+              : "Load more trips"}
+        </button>
       )}
       {error && (
         <p role="alert" className="mt-4 text-sm text-red-700 dark:text-red-300">

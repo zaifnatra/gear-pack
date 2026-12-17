@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterAll } from "vitest";
+import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   createNotification,
@@ -75,6 +76,55 @@ describe("notifications actions", () => {
     expect(result.success).toBe(true);
     expect(result.data).toHaveLength(2);
     expect(result.data![0].message).toBe("Second");
+  });
+
+  it("pages tied notifications unread first without leaking another account's cursor", async () => {
+    const timestamp = new Date('2027-01-01T00:00:00Z');
+    await prisma.notification.createMany({ data: Array.from({ length: 45 }, (_, i) => ({
+      userId: user.id, type: 'SYSTEM' as const, message: `Notice ${i}`, isRead: i >= 25, createdAt: timestamp,
+    })) });
+    const expected = await prisma.notification.findMany({ where: { userId: user.id }, orderBy: [{ isRead: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }] });
+    const first = await getNotifications(user.id);
+    expect(first.data).toHaveLength(20);
+    expect(first.count).toBe(25);
+    const second = await getNotifications(user.id, { cursor: first.nextCursor! });
+    const third = await getNotifications(user.id, { cursor: second.nextCursor! });
+    expect([...first.data!, ...second.data!, ...third.data!].map(note => note.id)).toEqual(expected.map(note => note.id));
+    expect(third.nextCursor).toBeNull();
+    const other = await createTestUser();
+    expect(await getNotifications(other.id, { cursor: first.nextCursor! })).toMatchObject({ success: false, code: 'BAD_REQUEST' });
+    expect(await getNotifications(user.id, { limit: 51 })).toMatchObject({ success: false, code: 'BAD_REQUEST' });
+    expect(await getNotifications(user.id, { cursor: 'malformed' })).toMatchObject({ success: false, code: 'BAD_REQUEST' });
+  });
+  it("rejects a cursor whose anchor was read or removed", async () => {
+    await prisma.notification.createMany({ data: Array.from({ length: 3 }, (_, i) => ({ userId: user.id, type: 'SYSTEM' as const, message: `Notice ${i}` })) });
+    const first = await getNotifications(user.id, { limit: 1 });
+    await markAsRead(first.data![0].id, user.id);
+    expect(await getNotifications(user.id, { cursor: first.nextCursor! })).toMatchObject({ success: false, code: 'CONFLICT' });
+    const fresh = await getNotifications(user.id, { limit: 1 });
+    await prisma.notification.delete({ where: { id: fresh.data![0].id } });
+    expect(await getNotifications(user.id, { cursor: fresh.nextCursor! })).toMatchObject({ success: false, code: 'CONFLICT' });
+  });
+  it("returns page and unread count from the same snapshot", async () => {
+    await createNotification(user.id, 'SYSTEM', 'Snapshot notice');
+    const original = prisma.$transaction.bind(prisma);
+    vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>, options: unknown) => original(async tx => {
+      const findMany = tx.notification.findMany.bind(tx.notification);
+      const wrapped = Object.create(tx);
+      wrapped.notification = Object.create(tx.notification);
+      wrapped.notification.findMany = async (args: Parameters<typeof findMany>[0]) => {
+        const data = await findMany(args);
+        await prisma.notification.updateMany({ where: { userId: user.id }, data: { isRead: true } });
+        return data;
+      };
+      return callback(wrapped);
+    }, options as never)) as never);
+    try {
+      const result = await getNotifications(user.id);
+      expect(result.data![0].isRead).toBe(false);
+      expect(result.count).toBe(1);
+      expect(await prisma.notification.count({ where: { userId: user.id, isRead: false } })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
   });
   it("retires deleted-trip destinations while preserving notification history and unrelated notices", async () => {
     const other = await createTestUser();

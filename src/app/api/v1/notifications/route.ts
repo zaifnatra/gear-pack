@@ -1,10 +1,16 @@
-import { getNotifications } from '@/lib/services/notifications'
+import { getNotifications, NotificationPageSchema } from '@/lib/services/notifications'
 import { getApiUser } from '@/lib/supabase/api'
-import { respond, unauthorized } from '@/lib/api/respond'
+import { badRequest, respond, unauthorized } from '@/lib/api/respond'
 
 export async function GET(request: Request) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
 
-    return respond(await getNotifications(auth.user.id))
+    const params = new URL(request.url).searchParams
+    const parsed = NotificationPageSchema.safeParse({
+      ...(params.has('cursor') ? { cursor: params.get('cursor') } : {}),
+      ...(params.has('limit') ? { limit: Number(params.get('limit')) } : {}),
+    })
+    if (!parsed.success) return badRequest('Choose a valid notification page')
+    return respond(await getNotifications(auth.user.id, parsed.data))
 }

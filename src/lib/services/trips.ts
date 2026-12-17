@@ -1,3 +1,5 @@
+export { getTripPage, getTripInvitePage } from "./tripPages";
+export type { TripPageOptions, TripInvitePageOptions } from "./tripPages";
 import {
   lockImageAccounts,
   validateGearUpload,

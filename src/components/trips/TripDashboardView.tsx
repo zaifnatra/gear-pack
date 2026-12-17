@@ -2,15 +2,15 @@
 
 import { refreshInbox } from "@/lib/hooks/use-visible-polling";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { TripCard } from "@/components/trips/TripCard";
-import { Map, Plus } from "lucide-react";
+import { Map as MapIcon, Plus } from "lucide-react";
 import { TripSummary, TripFilter, filterTrips, isPastTrip } from "@/lib/trips";
 import { Modal } from "@/components/ui/Modal";
 import { SocialAvatar } from "@/components/social/SocialAvatar";
 import { CreateTripModal } from "@/components/trips/CreateTripModal";
-import { respondToTripInvite } from "@/app/actions/trips";
+import { getTripPage, getTripInvitePage, respondToTripInvite } from "@/app/actions/trips";
 import { toast } from "sonner";
 import Link from "next/link";
 
@@ -28,6 +28,12 @@ interface TripDashboardViewProps {
   userId: string;
   initialCreateOpen?: boolean;
   initialFriendId?: string;
+  initialFilter?: TripFilter;
+  initialQuery?: string;
+  counts?: Record<TripFilter, number>;
+  nextCursor?: string | null;
+  inviteCursor?: string | null;
+  inviteTotal?: number;
 }
 
 function TripInvitation({
@@ -141,20 +147,127 @@ function TripInvitation({
   );
 }
 
-export function TripDashboardView({
-  initialTrips,
-  invites,
-  userId,
-  initialCreateOpen = false,
-  initialFriendId,
+export function TripDashboardView(props: TripDashboardViewProps) {
+  return <TripDashboardSession key={props.userId} {...props} />;
+}
+
+function TripDashboardSession({
+  initialTrips, invites: initialInvites, userId, initialCreateOpen = false,
+  initialFriendId, initialFilter = "upcoming", initialQuery = "", counts,
+  nextCursor = null, inviteCursor = null, inviteTotal,
 }: TripDashboardViewProps) {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(initialCreateOpen);
   const router = useRouter();
   const creationBusy = useRef(false);
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<TripFilter>("upcoming");
-  const trips = filterTrips(initialTrips, query, filter);
+  const [query, setQuery] = useState(initialQuery);
+  const [filter, setFilter] = useState<TripFilter>(initialFilter);
+  const serverSearch = !!counts;
+  const [rows, setRows] = useState(initialTrips);
+  const [invites, setInvites] = useState(initialInvites);
+  const [cursor, setCursor] = useState(nextCursor);
+  const [invitationCursor, setInvitationCursor] = useState(inviteCursor);
+  const [pageError, setPageError] = useState("");
+  const [inviteError, setInviteError] = useState("");
+  const [loading, setLoading] = useState({ trips: false, invites: false });
+  const active = useRef(true);
+  const generation = useRef(0);
+  const busy = useRef({ trips: false, invites: false });
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [requestedQueries, setRequestedQueries] = useState<string[]>([]);
+  const [revision, setRevision] = useState(0);
+  const [source, setSource] = useState({ initialTrips, initialInvites, initialFilter, initialQuery });
+  if (source.initialTrips !== initialTrips || source.initialInvites !== initialInvites || source.initialFilter !== initialFilter || source.initialQuery !== initialQuery) {
+    setSource({ initialTrips, initialInvites, initialFilter, initialQuery });
+    setRevision(revision + 1);
+    setRows(initialTrips); setInvites(initialInvites);
+    setCursor(nextCursor); setInvitationCursor(inviteCursor);
+    setPageError(""); setInviteError(""); setLoading({ trips: false, invites: false });
+    setFilter(initialFilter);
+    const requested = requestedQueries.includes(initialQuery);
+    if (!searchFocused || !requested) setQuery(initialQuery);
+    if (initialQuery === query.trim() || !requested) setRequestedQueries([]);
+  }
+  useEffect(() => {
+    generation.current++;
+    busy.current = { trips: false, invites: false };
+  }, [revision]);
+  useEffect(() => {
+    active.current = true;
+    const version = generation;
+    return () => { active.current = false; version.current++; };
+  }, []);
+  const navigate = useCallback((nextFilter: TripFilter, nextQuery: string) => {
+    generation.current++;
+    setRequestedQueries(previous => [...new Set([...previous, nextQuery.trim()])]);
+    const params = new URLSearchParams(window.location.search);
+    params.set("filter", nextFilter);
+    if (nextQuery.trim()) params.set("q", nextQuery.trim().slice(0, 120)); else params.delete("q");
+    router.push(`/dashboard/trips?${params}`, { scroll: false });
+  }, [router]);
+  useEffect(() => {
+    if (!serverSearch || query.trim() === initialQuery) return;
+    const timer = window.setTimeout(() => navigate(filter, query), 300);
+    return () => window.clearTimeout(timer);
+  }, [query, initialQuery, filter, serverSearch, navigate]);
+  async function load(kind: "trips" | "invites") {
+    const after = kind === "trips" ? cursor : invitationCursor;
+    if (!after || busy.current[kind] || (serverSearch && (filter !== initialFilter || query.trim() !== initialQuery))) return;
+    busy.current[kind] = true;
+    const version = generation.current;
+    setLoading(previous => ({ ...previous, [kind]: true }));
+    if (kind === "trips") setPageError(""); else setInviteError("");
+    try {
+      const accept = (result: { success: boolean; code?: string }) => {
+        if (!active.current || version !== generation.current) return false;
+        if (result.success) return true;
+        if (result.code === "CONFLICT") {
+          if (kind === "trips") {
+            setCursor(null);
+            setPageError("Trip results changed. Refreshing the first page.");
+          } else {
+            setInvitationCursor(null);
+            setInviteError("Invitations changed. Refreshing the first page.");
+          }
+          router.refresh();
+          return false;
+        }
+        if (["FORBIDDEN", "UNAUTHENTICATED"].includes(String(result.code))) {
+          generation.current++;
+          busy.current = { trips: false, invites: false };
+          setLoading({ trips: false, invites: false });
+          setRows([]); setInvites([]); setCursor(null); setInvitationCursor(null);
+          setPageError("Trips are unavailable for this account. Sign in again.");
+          return false;
+        }
+        throw new Error("Could not load more");
+      };
+      if (kind === "trips") {
+        const result = await getTripPage(userId, { filter: initialFilter, query: initialQuery, cursor: after, limit: 30 });
+        if (!accept(result) || !result.success) return;
+        setRows(previous => [...new Map<string, TripSummary>([...previous, ...(result.data || [])].map(row => [row.id, row])).values()]);
+        setCursor(result.nextCursor);
+      } else {
+        const result = await getTripInvitePage(userId, { cursor: after, limit: 30 });
+        if (!accept(result) || !result.success) return;
+        setInvites(previous => [...new Map<string, TripDashboardViewProps["invites"][number]>([...previous, ...(result.data || [])].map(row => [row.id, row])).values()]);
+        setInvitationCursor(result.nextCursor);
+      }
+    } catch {
+      if (active.current && version === generation.current) {
+        if (kind === "trips") setPageError("Could not load more trips. Please try again.");
+        else setInviteError("Could not load more invitations. Please try again.");
+      }
+    } finally {
+      if (active.current && version === generation.current) {
+        busy.current[kind] = false;
+        setLoading(previous => ({ ...previous, [kind]: false }));
+      }
+    }
+  }
+  const trips = serverSearch ? rows : filterTrips(initialTrips, query, filter);
   const upcomingCount = initialTrips.filter((trip) => !isPastTrip(trip)).length;
+  const totals = counts || { all: initialTrips.length, upcoming: upcomingCount, past: initialTrips.length - upcomingCount };
+  const changing = serverSearch && (filter !== initialFilter || query.trim() !== initialQuery);
 
   const handleSuccess = () => {
     creationBusy.current = false;
@@ -182,22 +295,21 @@ export function TripDashboardView({
             <button
               key={value}
               aria-pressed={filter === value}
-              onClick={() => setFilter(value)}
+              onClick={() => { setFilter(value); if (serverSearch) navigate(value, query); }}
               className={`min-h-10 rounded-md px-3 py-2 text-sm font-medium capitalize ${filter === value ? "bg-emerald-900 text-white dark:bg-emerald-800" : "text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"}`}
             >
               {value}{" "}
               <span className="ml-1 text-xs opacity-70">
-                {value === "all"
-                  ? initialTrips.length
-                  : value === "upcoming"
-                    ? upcomingCount
-                    : initialTrips.length - upcomingCount}
+                {totals[value]}
               </span>
             </button>
           ))}
         </div>
         <div className="w-full sm:w-64 sm:shrink-0">
           <input
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            maxLength={120}
             aria-label="Search trips"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -211,7 +323,7 @@ export function TripDashboardView({
       {invites.length > 0 && (
         <div className="space-y-3">
           <h2 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-            Invitations
+            Invitations{inviteTotal !== undefined ? ` (${inviteTotal})` : ""}
           </h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {invites.map((trip) => (
@@ -222,17 +334,19 @@ export function TripDashboardView({
               />
             ))}
           </div>
+          {inviteError && <p role="alert">{inviteError}</p>}
+          {invitationCursor && <button className="secondary-button" disabled={loading.invites || changing} onClick={() => void load("invites")}>{loading.invites ? "Loading invitations…" : inviteError ? "Retry loading invitations" : "Load more invitations"}</button>}
         </div>
       )}
 
       <p className="text-xs text-neutral-500" aria-live="polite">
-        {trips.length} {filter === "all" ? "" : filter + " "}trip
+        {changing ? "Updating trips… " : ""}{trips.length}{serverSearch ? ` of ${totals[initialFilter]}` : ""} {filter === "all" ? "" : filter + " "}trip
         {trips.length === 1 ? "" : "s"}
         {query.trim() ? " matching your search" : ""}
       </p>
       {trips.length === 0 ? (
         <div className="flex flex-col items-center px-6 py-16 text-center">
-          <Map size={40} strokeWidth={1.3} className="mb-5 text-emerald-700" />
+          <MapIcon size={40} strokeWidth={1.3} className="mb-5 text-emerald-700" />
           <h2 className="font-heading text-2xl font-semibold">
             {query.trim()
               ? "No matching trips"
@@ -254,6 +368,7 @@ export function TripDashboardView({
               onClick={() => {
                 setQuery("");
                 setFilter("all");
+                if (serverSearch) navigate("all", "");
               }}
               className="secondary-button mt-6"
             >
@@ -268,6 +383,9 @@ export function TripDashboardView({
           ))}
         </div>
       )}
+
+      {pageError && <p role="alert">{pageError}</p>}
+      {cursor && <button className="secondary-button" disabled={loading.trips || changing} onClick={() => void load("trips")}>{loading.trips ? "Loading trips…" : pageError ? "Retry loading trips" : "Load more trips"}</button>}
 
       <Modal
         isOpen={isCreateModalOpen}

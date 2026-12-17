@@ -41,11 +41,17 @@ export function NotificationDropdown({ userId }: { userId: string }) {
 
 function NotificationInbox({ userId }: { userId: string }) {
   const [error, setError] = useState("");
+  const [countError, setCountError] = useState("");
   const [loading, setLoading] = useState(false);
   const [marking, setMarking] = useState(false);
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [pageError, setPageError] = useState("");
+  const pageBusy = useRef(false);
+  const browsingHistory = useRef(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const revision = useRef(0);
@@ -57,17 +63,22 @@ function NotificationInbox({ userId }: { userId: string }) {
   const clearPrivateInbox = () => {
     setNotifications([]);
     setUnreadCount(0);
+    setNextCursor(null);
+    setPageError("");
+    setCountError("");
+    browsingHistory.current = false;
     setError("Could not load notifications.");
   };
 
-  const fetchData = useCallback(async () => {
-    if (mutationBusy.current) return;
+  const fetchData = useCallback(async (preserveHistory = false) => {
+    if (mutationBusy.current || (preserveHistory && pageBusy.current)) return false;
+    const bodies = isOpen && !(preserveHistory && browsingHistory.current);
     const version = ++revision.current;
-    if (isOpen) setLoading(true);
+    if (bodies) setLoading(true);
     try {
-      if (isOpen) {
+      if (bodies) {
         const result = await getNotificationInbox(userId);
-        if (version !== revision.current) return;
+        if (version !== revision.current) return false;
         if (!result.success) {
           if (
             "code" in result &&
@@ -75,28 +86,49 @@ function NotificationInbox({ userId }: { userId: string }) {
           ) {
             setNotifications([]);
             setUnreadCount(0);
+            setNextCursor(null);
+            browsingHistory.current = false;
           }
           setError("Could not load notifications.");
-          return;
+          return false;
         }
+        browsingHistory.current = false;
         setNotifications(result.data);
+        setNextCursor(result.nextCursor || null);
+        setPageError("");
         setUnreadCount(result.count);
         setError("");
+        setCountError("");
       } else {
         const result = await getUnreadCount(userId);
-        if (version !== revision.current) return;
-        if (result.success) setUnreadCount(result.count || 0);
-        else if (
+        if (version !== revision.current) return false;
+        if (result.success) {
+          setUnreadCount(result.count || 0);
+          setCountError("");
+        } else if (
           "code" in result &&
           (result.code === "UNAUTHENTICATED" || result.code === "FORBIDDEN")
         ) {
           setNotifications([]);
           setUnreadCount(0);
+          setNextCursor(null);
+          setPageError("");
+          browsingHistory.current = false;
+          setError("Could not load notifications.");
+          setCountError("");
+          return false;
+        } else {
+          setCountError("Could not update the unread count.");
+          return false;
         }
       }
+      return true;
     } catch {
-      if (version === revision.current)
-        setError("Could not load notifications.");
+      if (version === revision.current) {
+        if (bodies) setError("Could not load notifications.");
+        else setCountError("Could not update the unread count.");
+      }
+      return false;
     } finally {
       if (version === revision.current) setLoading(false);
     }
@@ -112,7 +144,49 @@ function NotificationInbox({ userId }: { userId: string }) {
     };
   }, []);
 
-  useVisiblePolling(fetchData, isOpen ? 10000 : 30000, INBOX_CHANGED);
+  const poll = useCallback(() => fetchData(true), [fetchData]);
+  useVisiblePolling(poll, isOpen ? 10000 : 30000);
+  useEffect(() => {
+    const refresh = () => { void fetchData(); };
+    window.addEventListener(INBOX_CHANGED, refresh);
+    return () => window.removeEventListener(INBOX_CHANGED, refresh);
+  }, [fetchData]);
+
+  const loadMore = async () => {
+    if (!nextCursor || pageBusy.current || mutationBusy.current) return;
+    pageBusy.current = true;
+    const owner = identity.current;
+    const version = revision.current;
+    setLoadingMore(true);
+    setPageError("");
+    try {
+      const result = await getNotificationInbox(userId, { cursor: nextCursor });
+      if (owner !== identity.current || version !== revision.current) return;
+      if (!result.success) {
+        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED")) clearPrivateInbox();
+        else if ("code" in result && result.code === "CONFLICT") {
+          setNextCursor(null);
+          const refreshed = await fetchData();
+          if (owner === identity.current) setPageError(refreshed
+            ? "Notifications changed. Showing the latest page."
+            : "Notifications changed. Try again to load the latest page.");
+        } else setPageError("Could not load older notifications. Try again.");
+        return;
+      }
+      browsingHistory.current = true;
+      setNotifications(previous => {
+        const ids = new Set(previous.map(note => note.id));
+        return [...previous, ...result.data.filter(note => !ids.has(note.id))];
+      });
+      setNextCursor(result.nextCursor || null);
+      setUnreadCount(result.count);
+    } catch {
+      if (owner === identity.current && version === revision.current) setPageError("Could not load older notifications. Try again.");
+    } finally {
+      pageBusy.current = false;
+      if (owner === identity.current) setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     const outside = (event: MouseEvent) => {
@@ -156,6 +230,8 @@ function NotificationInbox({ userId }: { userId: string }) {
           ),
         );
         setUnreadCount((previous) => Math.max(0, previous - 1));
+        setNextCursor(null);
+        browsingHistory.current = false;
       } catch {
         if (owner === identity.current) toast.error("Could not mark notification read.");
       } finally {
@@ -187,6 +263,8 @@ function NotificationInbox({ userId }: { userId: string }) {
         previous.map((note) => ({ ...note, isRead: true })),
       );
       setUnreadCount(0);
+      setNextCursor(null);
+      browsingHistory.current = false;
     } catch {
       if (owner === identity.current) toast.error("Could not mark notifications read.");
     } finally {
@@ -206,7 +284,10 @@ function NotificationInbox({ userId }: { userId: string }) {
         aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`}
         aria-expanded={isOpen}
         aria-controls="notification-inbox"
-        onClick={() => setOpenPath(isOpen ? null : pathname)}
+        onClick={() => {
+          if (!isOpen) browsingHistory.current = false;
+          setOpenPath(isOpen ? null : pathname);
+        }}
         className="relative flex size-11 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
       >
         <Bell size={20} />
@@ -235,10 +316,10 @@ function NotificationInbox({ userId }: { userId: string }) {
               </button>
             )}
           </div>
-          {error && (
+          {(error || countError) && (
             <div className="p-4">
               <p role="alert" className="text-sm text-red-700">
-                {error}
+                {error || countError}
               </p>
               <button
                 onClick={() => void fetchData()}
@@ -303,6 +384,17 @@ function NotificationInbox({ userId }: { userId: string }) {
                 );
               })}
             </ul>
+            {pageError && <p role="status" className="p-3 text-sm text-neutral-500">{pageError}</p>}
+            {nextCursor && (
+              <button
+                type="button"
+                disabled={loadingMore || marking || loading}
+                onClick={() => void loadMore()}
+                className="secondary-button mt-2 w-full"
+              >
+                {loadingMore ? "Loading…" : "Load older notifications"}
+              </button>
+            )}
           </div>
         </section>
       )}

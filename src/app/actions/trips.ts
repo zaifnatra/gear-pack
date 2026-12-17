@@ -5,6 +5,17 @@ import { getActionUserId, unauthorizedAction } from "@/lib/action-auth";
 import * as tripsService from "@/lib/services/trips";
 import type { TripInput } from "@/lib/services/trips";
 import { revalidatePath } from "next/cache";
+import * as tripPages from "@/lib/services/tripPages";
+
+export async function getTripPage(userId: string, options: Parameters<typeof tripPages.getTripPage>[1] = {}) {
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
+  return tripPages.getTripPage(userId, options);
+}
+
+export async function getTripInvitePage(userId: string, options: Parameters<typeof tripPages.getTripInvitePage>[1] = {}) {
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
+  return tripPages.getTripInvitePage(userId, options);
+}
 
 export async function createTrip(userId: string, data: TripInput) {
   if (!(await getActionUserId(userId))) return unauthorizedAction;

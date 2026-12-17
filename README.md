@@ -71,7 +71,7 @@ Borrowing tracks consent and possession separately. Owners approve lending, carr
 
 Basecamp projects a personal action inbox from current invitations and gear commitments: approvals, pickup, packing, and returns. Bounded database queries recheck membership, blocking, and deleting accounts; actual outstanding returns remain available to the parties involved. Actions link to the exact trip and gear row.
 
-Friends’ closets load 30 items per page and recheck friendship, blocks, and account availability on every page. Load more retains the current selection.
+Friends’ closets load 30 items per page and recheck friendship, blocks, and account availability on every page. Shared trip choices also use 30-row pages and check that both friends have joined an ongoing trip. Load more retains the current selection.
 
 Friends’ closets support photo browsing, category filters, and a reviewable selection with known weight totals. The trip picker offers only ongoing or upcoming trips both people have joined. Adding selected gear creates proposals; the server still checks current membership and friendship, and the owner confirms the commitment. Retired or listed gear cannot be newly packed, including when a closet update races with selection.
 
@@ -80,6 +80,10 @@ Trip dates are validated as real calendar days. GPX import accepts one route or 
 Each trip shows a next action based on the current user's role and recorded gear state. Its link opens the correct packing view and focuses the relevant item. After a trip, recorded returns take priority. Crew details remain available behind a disclosure; progress describes the listed gear rather than a trail-readiness score.
 
 ## Messaging and rendering
+
+Trip history and invitations load 30 records per page. Search and upcoming/past/all filters run on the server before pagination; counts describe the full matching history. Trip cards return active crew counts rather than every crew identity.
+
+Notifications load 20 records per page, unread first. Counts and bodies share an authorization snapshot. Older history can be loaded explicitly; badge polling continues while browsing it. Read actions and new inbox events refresh the current page.
 
 Chats load the newest 30 messages and page older history using message sequence cursors. Refreshes use a per-conversation revision journal: at most 100 changes per request, with the newest 2,000 retained. An expired cursor resets to a fresh snapshot. Authorization and message reads share a database snapshot; the browser clears conversation content when access or authentication is lost.
 
