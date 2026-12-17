@@ -13,13 +13,29 @@ export type SearchResult = {
 export async function searchGlobal(
   query: string,
   currentUserId: string,
-): Promise<{ success: boolean; results?: SearchResult[]; error?: string }> {
+): Promise<{
+  success: boolean;
+  results?: SearchResult[];
+  error?: string;
+  code?: "FORBIDDEN";
+}> {
   query = query.trim();
   if (!query || query.length < 2) {
     return { success: true, results: [] };
   }
 
   try {
+    if (
+      await prisma.accountDeletionJob.findUnique({
+        where: { userId: currentUserId },
+        select: { id: true },
+      })
+    )
+      return {
+        success: false,
+        error: "This account is being removed.",
+        code: "FORBIDDEN" as const,
+      };
     const visibleTrips = visibleTripsWhere(currentUserId);
     const [users, trips, gear] = await Promise.all([
       // Search Users

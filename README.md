@@ -75,6 +75,8 @@ Friends’ closets load 30 items per page and recheck friendship, blocks, and ac
 
 Friends’ closets support photo browsing, category filters, and a reviewable selection with known weight totals. The trip picker offers only ongoing or upcoming trips both people have joined. Adding selected gear creates proposals; the server still checks current membership and friendship, and the owner confirms the commitment. Retired or listed gear cannot be newly packed, including when a closet update races with selection.
 
+Trip dates are validated as real calendar days. GPX import accepts one route or track at a time and calculates distance without joining separate segments. Weather comes from Open-Meteo, with retry for temporary failures; identical server forecast requests share a bounded 60-second cache. Account-scoped trip reviews are checked again against the current session before saving.
+
 Each trip shows a next action based on the current user's role and recorded gear state. Its link opens the correct packing view and focuses the relevant item. After a trip, recorded returns take priority. Crew details remain available behind a disclosure; progress describes the listed gear rather than a trail-readiness score.
 
 ## Messaging and rendering

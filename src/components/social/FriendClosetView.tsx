@@ -228,12 +228,7 @@ function FriendClosetSession({
         Friends’ closets
       </Link>
       <header className="flex flex-wrap items-center gap-4 border-b border-neutral-200 pb-7 dark:border-neutral-800">
-        <SocialAvatar
-          src={profile.avatarUrl}
-          name={name}
-          size="lg"
-          className="h-16 w-16 text-lg"
-        />
+        <SocialAvatar src={profile.avatarUrl} name={name} size="xl" />
         <div className="min-w-0 flex-1">
           <p className="mb-1 text-xs text-neutral-500">@{profile.username}</p>
           <h1 className="font-heading text-3xl font-medium tracking-tight">

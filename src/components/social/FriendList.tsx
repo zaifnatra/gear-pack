@@ -70,8 +70,7 @@ export function FriendList({
                 <SocialAvatar
                   src={friend.avatarUrl}
                   name={friend.fullName || friend.username}
-                  size="lg"
-                  className="h-16 w-16 text-lg"
+                  size="xl"
                 />
                 <span className="text-xs text-neutral-500">
                   Friend’s closet

@@ -1,3 +1,15 @@
+## Account handoffs, inbox lifecycle, and forecast sharing
+
+Trip import reviews and persisted choices are scoped to the authenticated account. Create/apply actions also compare the reviewed account with the current server session, so switching accounts in another tab cannot submit an old review under the new account. Login route-prop changes reset the form; late requests from unmounted forms are ignored. Transient trip-import failures use the dashboard retry path without losing the URL.
+
+Notification reads and counts use a repeatable authorization snapshot; read mutations hold the account deletion lock. Forbidden inbox responses clear private UI state. Search rejects deleting callers, and friends exclude blocked or deleting targets through relational filtering.
+
+Trip cards use stable date inputs to avoid repeat requests during unrelated rendering. Successful forecasts share a bounded, 60-second in-process cache with concurrent request coalescing; failures are evicted immediately. Authentication still runs on every action. Friend avatars use appropriately sized optimized images where supported and retain accessible failure fallbacks. This does not claim sustained production load or measured image-byte savings.
+
+Friend request creation/acceptance hold sorted account locks before friendship locks, and pending/sent lists omit deleting targets. Decline/cancellation remain available. GPX import accepts valid trailing XML comments and route fallback when tracks are empty; multiple distinct routes are rejected explicitly. Forecast widgets validate complete numeric arrays and offer retry for temporary failures. Trip date validation rejects impossible calendar days while preserving supported ISO timestamps.
+
+Release-specific integrated tests, CI, and deployment verification are recorded on the pull request. No schema migration is required.
+
 ## Closet pagination and search privacy
 
 Friend closets now use 30-item cursor pages with fresh authorization in each repeatable snapshot. Tests cover identical timestamps, complete pagination, block/deletion changes, note omission, failed loads, selection retention, and late responses. The web page and native API share the service; Load more is explicit.

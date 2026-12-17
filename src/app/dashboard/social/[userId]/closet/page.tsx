@@ -36,7 +36,8 @@ export default async function FriendClosetPage({
         <SocialAvatar
           src={profile.avatarUrl}
           name={name}
-          className="mb-5 h-20 w-20"
+          size="2xl"
+          className="mb-5"
         />
         <h1 className="font-heading text-3xl font-semibold">{name}</h1>
         <p className="mt-2 text-sm text-neutral-500">@{profile.username}</p>

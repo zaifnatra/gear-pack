@@ -443,9 +443,11 @@ describe("reviewed demo import and reusable crew kits", () => {
         .status,
     ).toBe(401);
     expect((await actions.getTripPlanContext(sourceId)).success).toBe(false);
-    expect((await actions.createReviewedTrip(input())).success).toBe(false);
+    expect((await actions.createReviewedTrip(input(), owner.id)).success).toBe(
+      false,
+    );
     expect(
-      (await actions.applyPlannedKit(sourceId, [ownGear.id])).success,
+      (await actions.applyPlannedKit(sourceId, [ownGear.id], owner.id)).success,
     ).toBe(false);
   });
   it("does not add new commitments or invitations to accounts pending deletion", async () => {

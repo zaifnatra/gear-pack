@@ -54,5 +54,10 @@ export async function getNotificationInbox(userId: string) {
     success: notifications.success && count.success,
     data: notifications.data || [],
     count: count.count || 0,
+    ...("code" in notifications
+      ? { code: notifications.code }
+      : "code" in count
+        ? { code: count.code }
+        : {}),
   };
 }

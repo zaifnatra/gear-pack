@@ -6,9 +6,11 @@ const queries = vi.hoisted(() => ({
   gear: vi.fn(),
   count: vi.fn(),
   friendships: vi.fn(),
+  deletion: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    accountDeletionJob: { findUnique: queries.deletion },
     user: { findMany: queries.users },
     trip: { findMany: queries.trips, count: queries.count },
     gearItem: { findMany: queries.gear },
@@ -20,6 +22,7 @@ import { canViewTrip } from "@/lib/services/tripAccess";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  queries.deletion.mockResolvedValue(null);
   queries.users.mockResolvedValue([]);
   queries.trips.mockResolvedValue([]);
   queries.gear.mockResolvedValue([]);
@@ -35,6 +38,7 @@ describe("search and trip access query budgets", () => {
       }),
     );
     const pending = searchGlobal("Trail", "viewer");
+    await Promise.resolve();
     expect(queries.users).toHaveBeenCalledTimes(1);
     expect(queries.trips).toHaveBeenCalledTimes(1);
     expect(queries.gear).toHaveBeenCalledTimes(1);

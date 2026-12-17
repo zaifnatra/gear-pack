@@ -64,7 +64,10 @@ function NotificationInbox({ userId }: { userId: string }) {
         const result = await getNotificationInbox(userId);
         if (version !== revision.current) return;
         if (!result.success) {
-          if ("code" in result && result.code === "UNAUTHENTICATED") {
+          if (
+            "code" in result &&
+            (result.code === "UNAUTHENTICATED" || result.code === "FORBIDDEN")
+          ) {
             setNotifications([]);
             setUnreadCount(0);
           }
@@ -78,7 +81,10 @@ function NotificationInbox({ userId }: { userId: string }) {
         const result = await getUnreadCount(userId);
         if (version !== revision.current) return;
         if (result.success) setUnreadCount(result.count || 0);
-        else if ("code" in result && result.code === "UNAUTHENTICATED") {
+        else if (
+          "code" in result &&
+          (result.code === "UNAUTHENTICATED" || result.code === "FORBIDDEN")
+        ) {
           setNotifications([]);
           setUnreadCount(0);
         }

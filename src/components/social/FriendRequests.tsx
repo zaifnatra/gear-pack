@@ -3,6 +3,7 @@
 import { refreshInbox } from "@/lib/hooks/use-visible-polling";
 
 import { toast } from "sonner";
+import { SocialAvatar } from "./SocialAvatar";
 
 import type { FriendRequest } from "@/types/entities";
 import { useTransition } from "react";
@@ -52,19 +53,11 @@ export function FriendRequests({ requests }: FriendRequestsProps) {
           className="flex items-center justify-between rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"
         >
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800">
-              {req.user.avatarUrl ? (
-                <img
-                  src={req.user.avatarUrl}
-                  alt={req.user.username}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center text-sm font-medium text-neutral-500">
-                  {req.user.username.slice(0, 2).toUpperCase()}
-                </div>
-              )}
-            </div>
+            <SocialAvatar
+              src={req.user.avatarUrl}
+              name={req.user.username}
+              size="lg"
+            />
             <div>
               <p className="font-medium text-neutral-900 dark:text-neutral-100">
                 {req.user.fullName || req.user.username}

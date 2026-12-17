@@ -1,29 +1,65 @@
 import { prisma } from "@/lib/prisma";
 import { NotificationType } from "@prisma/client";
 
+const denied = {
+  success: false as const,
+  data: undefined,
+  count: 0,
+  error: "This account is being removed.",
+  code: "FORBIDDEN" as const,
+};
+
 export async function getNotifications(userId: string) {
   try {
-    const notifications = await prisma.notification.findMany({
-      where: { userId },
-      orderBy: [{ isRead: "asc" }, { createdAt: "desc" }, { id: "desc" }],
-      take: 20,
-    });
-    return { success: true, data: notifications };
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return denied;
+        const notifications = await tx.notification.findMany({
+          where: { userId },
+          orderBy: [{ isRead: "asc" }, { createdAt: "desc" }, { id: "desc" }],
+          take: 20,
+        });
+        return { success: true, data: notifications };
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch (error) {
     console.error("Failed to get notifications:", error);
-    return { success: false, error: "Failed to fetch notifications" };
+    return {
+      success: false,
+      data: undefined,
+      error: "Failed to fetch notifications",
+    };
   }
 }
 
 export async function getUnreadCount(userId: string) {
   try {
-    const count = await prisma.notification.count({
-      where: {
-        userId,
-        isRead: false,
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return denied;
+        const count = await tx.notification.count({
+          where: {
+            userId,
+            isRead: false,
+          },
+        });
+        return { success: true, count };
       },
-    });
-    return { success: true, count };
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch {
     return { success: false, count: 0 };
   }
@@ -31,17 +67,26 @@ export async function getUnreadCount(userId: string) {
 
 export async function markAsRead(notificationId: string, userId: string) {
   try {
-    // When a userId is provided (API path), only the owner may mark it read
-    const result = await prisma.notification.updateMany({
-      where: { id: notificationId, userId },
-      data: { isRead: true },
+    return await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+      if (
+        await tx.accountDeletionJob.findUnique({
+          where: { userId },
+          select: { id: true },
+        })
+      )
+        return denied;
+      const result = await tx.notification.updateMany({
+        where: { id: notificationId, userId },
+        data: { isRead: true },
+      });
+
+      if (result.count === 0) {
+        return { success: false, error: "Notification not found" };
+      }
+
+      return { success: true, error: undefined };
     });
-
-    if (result.count === 0) {
-      return { success: false, error: "Notification not found" };
-    }
-
-    return { success: true };
   } catch {
     return { success: false, error: "Failed to mark as read" };
   }
@@ -49,11 +94,21 @@ export async function markAsRead(notificationId: string, userId: string) {
 
 export async function markAllAsRead(userId: string) {
   try {
-    await prisma.notification.updateMany({
-      where: { userId, isRead: false },
-      data: { isRead: true },
+    return await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+      if (
+        await tx.accountDeletionJob.findUnique({
+          where: { userId },
+          select: { id: true },
+        })
+      )
+        return denied;
+      await tx.notification.updateMany({
+        where: { userId, isRead: false },
+        data: { isRead: true },
+      });
+      return { success: true, error: undefined };
     });
-    return { success: true };
   } catch {
     return { success: false, error: "Failed to mark all as read" };
   }
@@ -76,7 +131,7 @@ export async function createNotification(
         sourceId,
       },
     });
-    return { success: true };
+    return { success: true, error: undefined };
   } catch (error) {
     console.error("Failed to create notification:", error);
     return { success: false };
