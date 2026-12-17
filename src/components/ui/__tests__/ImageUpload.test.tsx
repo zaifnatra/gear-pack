@@ -120,10 +120,13 @@ describe("ImageUpload", () => {
     await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(input).toBeEnabled();
     expect(cleanup.discard).not.toHaveBeenCalled();
+    expect(save.mock.calls[0][1]()).toBe(false);
     const uncertainPath = authedUpload.mock.calls[0][0];
     upload();
     await act(async () => {});
     expect(cleanup.discard).toHaveBeenCalledWith([uncertainPath]);
+    expect(save.mock.calls[0][1]()).toBe(false);
+    expect(save.mock.calls[1][1]()).toBe(true);
     expect(input).toBeEnabled();
   });
   it("releases the picker even when guarded cleanup never settles", async () => {
@@ -204,6 +207,7 @@ describe("ImageUpload", () => {
     await waitFor(() =>
       expect(onUploadComplete).toHaveBeenCalledWith(
         "https://example.com/authed.jpg",
+        expect.any(Function),
       ),
     );
     expect(authedUpload).toHaveBeenCalled();

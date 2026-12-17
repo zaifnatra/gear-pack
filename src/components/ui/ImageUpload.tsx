@@ -9,7 +9,7 @@ import { ImageSaveRejectedError } from "@/lib/image-upload";
 import { discardQueuedUploads } from "@/lib/upload-cleanup";
 
 interface ImageUploadProps {
-  onUploadComplete: (url: string) => void | Promise<void>;
+  onUploadComplete: (url: string, isCurrent?: () => boolean) => void | Promise<void>;
   initialUrl?: string | null;
   onUploadingChange?: (loading: boolean) => void;
   onUploadCreated?: (upload: { path: string; url: string }) => void;
@@ -121,7 +121,7 @@ export function ImageUpload({
         saveAttempted = true;
         if (!active.current)
           throw new ImageSaveRejectedError("The image form was closed before saving.");
-        await onUploadComplete(data.publicUrl);
+        await onUploadComplete(data.publicUrl, current);
         if (!current()) return;
         setPreviewUrl(data.publicUrl);
         // A confirmed replacement lets the server discard older uncertain uploads
