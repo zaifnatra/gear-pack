@@ -530,6 +530,7 @@ function ConversationPane({
   } | null>(null);
   const originalDraftSetter = useRef(setDraft);
   const sendBusy = useRef(false);
+  const sendOperation = useRef<{ token: symbol; deliveryId: string | null } | null>(null);
   useEffect(
     () => () => {
       if (composeBeforeEdit.current)
@@ -685,6 +686,11 @@ function ConversationPane({
         const delivery = pendingSendRef.read();
         if (delivery && result.data.some(message => message.senderId === currentUserId && message.clientMessageId === delivery.id)) {
           pendingSendRef.write(null);
+          if (sendOperation.current?.deliveryId === delivery.id) {
+            sendOperation.current = null;
+            sendBusy.current = false;
+            setSending(false);
+          }
           setRetryDelivery(false);
           deliveryBlocked.current = false;
           setDeliveryRejected(false);
@@ -795,16 +801,19 @@ function ConversationPane({
     }
     const generation = operationGeneration.current;
     sendBusy.current = true;
+    const token = Symbol("send");
+    sendOperation.current = { token, deliveryId: null };
     const content = draft.trim();
     setSending(true);
     try {
       if (!editing && !pendingSendRef.read())
         pendingSendRef.write({ content, replyId: withoutReply ? undefined : reply?.id, id: crypto.randomUUID() });
       const delivery = editing ? null : pendingSendRef.read();
+      sendOperation.current = { token, deliveryId: delivery?.id ?? null };
       const result = editing
         ? await editMessage(editing.id, currentUserId, content)
         : await sendMessage(conversation.id, currentUserId, delivery!.content, delivery!.replyId, delivery!.id);
-      if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
+      if (!mounted.current || denied.current || generation !== operationGeneration.current || sendOperation.current?.token !== token) return;
       if (!result.success) {
         if (delivery && pendingSendRef.read() !== delivery) return;
         if (delivery?.replyId && "code" in result && result.code === "BAD_REQUEST") {
@@ -852,14 +861,17 @@ function ConversationPane({
         inputRef.current?.focus();
       });
     } catch {
-      if (mounted.current && !denied.current && generation === operationGeneration.current && (editing || pendingSendRef.read())) {
+      if (mounted.current && !denied.current && generation === operationGeneration.current && sendOperation.current?.token === token && (editing || pendingSendRef.read())) {
         if (!editing) setRetryDelivery(true);
         setComposerNotice("Delivery is unconfirmed. Retry sends the same message; your draft is kept.");
         toast.error("Could not send your message. Your draft is saved.");
       }
     } finally {
-      sendBusy.current = false;
-      if (mounted.current) setSending(false);
+      if (sendOperation.current?.token === token) {
+        sendOperation.current = null;
+        sendBusy.current = false;
+        if (mounted.current) setSending(false);
+      }
     }
   };
   const mutations = useRef(new Set<string>());
