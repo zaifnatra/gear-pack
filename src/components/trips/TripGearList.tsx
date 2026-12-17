@@ -11,7 +11,11 @@ import { TripGearControls, packingBlocker, type GearCommitment } from "./TripGea
 import type { CrewMember } from "@/lib/crew-check";
 import { TRIP_GEAR_FOCUS_EVENT } from "@/lib/trip-next-step";
 
-export function TripGearList({
+export function TripGearList(props: Parameters<typeof TripGearListSession>[0]) {
+  return <TripGearListSession key={JSON.stringify([props.currentUserId, props.tripId])} {...props} />;
+}
+
+function TripGearListSession({
   tripId,
   currentUserId,
   gearList,
@@ -39,6 +43,11 @@ export function TripGearList({
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [denied, setDenied] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const router = useRouter();
   const clearPrivateGear = (message: string) => {
     setDenied(true);
@@ -81,11 +90,12 @@ export function TripGearList({
     id: string,
     operation: () => Promise<{ success: boolean; error?: string; code?: string }>,
   ) => {
-    if (denied) return;
+    if (!mounted.current || denied) return;
     setPendingIds((previous) => new Set(previous).add(id));
     setError("");
     try {
       const result = await operation();
+      if (!mounted.current) return;
       if (result.success) {
         setRemovingId(null);
         router.refresh();
@@ -93,9 +103,9 @@ export function TripGearList({
         clearPrivateGear(result.error || "This gear is unavailable.");
       else setError(result.error || "Could not update this item.");
     } catch {
-      setError("Could not update this item. Try again.");
+      if (mounted.current) setError("Could not update this item. Try again.");
     } finally {
-      setPendingIds((previous) => {
+      if (mounted.current) setPendingIds((previous) => {
         const next = new Set(previous);
         next.delete(id);
         return next;
