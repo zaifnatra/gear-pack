@@ -160,6 +160,43 @@ describe("trip controls", () => {
     expect(mocks.invite).toHaveBeenCalledWith("new-trip", "friend-a", "owner");
   });
 
+
+  it.each(["account", "unmount"])("ignores a completed create after %s changes", async change => {
+    let finish!: (value: { success: boolean; data: { id: string } }) => void;
+    mocks.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const success = vi.fn();
+    const onBusyChange = vi.fn();
+    const view = render(<CreateTripModal userId="owner" initialFriendId="friend-a" onSuccess={success} onBusyChange={onBusyChange} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Continue with 1 friend" }));
+    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Weekend" } });
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    if (change === "unmount") view.unmount();
+    else view.rerender(<CreateTripModal userId="next-owner" onSuccess={success} onBusyChange={onBusyChange} />);
+    onBusyChange.mockClear();
+    await act(async () => { finish({ success: true, data: { id: "old-trip" } }); });
+    expect(mocks.invite).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(onBusyChange).not.toHaveBeenCalled();
+    if (change === "account") expect(screen.queryByLabelText("Trip Name")).not.toBeInTheDocument();
+  });
+  it("ignores a completed invitation after the creation session changes", async () => {
+    let finish!: (value: { success: boolean }) => void;
+    mocks.invite.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const success = vi.fn();
+    const view = render(<CreateTripModal userId="owner" initialFriendId="friend-a" onSuccess={success} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Continue with 1 friend" }));
+    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Weekend" } });
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    await waitFor(() => expect(mocks.invite).toHaveBeenCalledTimes(1));
+    view.rerender(<CreateTripModal userId="next-owner" onSuccess={success} />);
+    await act(async () => { finish({ success: true }); });
+    expect(success).not.toHaveBeenCalled();
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+
   it("retains the closet friend as the initial invitation choice", async () => {
     render(
       <CreateTripModal

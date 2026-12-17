@@ -1,3 +1,7 @@
+## Invitation and editor lifecycle
+
+Trip invitations lock involved accounts before friendship checks, so queued creation or acceptance cannot pass committed deletion intent. Declines remain available. Trip lists omit deleting organizers/crew. Trip creation, invitation responses and assignment editors fence old-session completions and preserve recoverable failures. Python GPX importer now matches connected-route metrics and route source provenance; nine importer tests pass.
+
 ## Closet and GPX import integrity
 
 Legacy friend-closet reads and trip planning context use repeatable snapshots for access and data, omit deleting friends and source organizers, and force private notes out of friend responses. GPX metrics and the start point use connected segments; author/point links cannot be mistaken for route provenance, and valid closing-tag whitespace is accepted.

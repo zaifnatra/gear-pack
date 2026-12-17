@@ -47,7 +47,18 @@ const DIFFICULTIES = {
   EXTREME: "Extreme",
 };
 
-export function CreateTripModal({
+export function CreateTripModal(
+  props: Parameters<typeof CreateTripSession>[0],
+) {
+  return (
+    <CreateTripSession
+      key={`${props.userId}:${props.initialFriendId || ""}`}
+      {...props}
+    />
+  );
+}
+
+function CreateTripSession({
   userId,
   onSuccess,
   initialFriendId,
@@ -60,6 +71,15 @@ export function CreateTripModal({
 }) {
   const [isPending, startTransition] = useTransition();
   const creating = useRef(false);
+  const mounted = useRef(true);
+  const initialBusyCallback = useRef(onBusyChange);
+  useEffect(() => {
+    mounted.current = true;
+    initialBusyCallback.current?.(false);
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const router = useRouter();
   const [step, setStep] = useState<"friends" | "details">("friends");
   const stepHeading = useRef<HTMLHeadingElement>(null);
@@ -141,6 +161,7 @@ export function CreateTripModal({
   }, [userId, friendsRequest]);
 
   const openTrip = (tripId: string) => {
+    if (!mounted.current) return;
     onSuccess();
     router.push(`/dashboard/trips/${tripId}`);
   };
@@ -164,6 +185,7 @@ export function CreateTripModal({
     const failures = results.filter(
       (result): result is { id: string; error: string } => result !== null,
     );
+    if (!mounted.current) return;
     setInviteErrors(failures);
     if (!failures.length) openTrip(tripId);
   };
@@ -191,6 +213,7 @@ export function CreateTripModal({
           externalUrl: externalUrl || undefined,
           visibility: "FRIENDS_ONLY",
         });
+        if (!mounted.current) return;
         if (result.success) {
           if ("data" in result && result.data?.id) {
             setSavedTripId(result.data.id);
@@ -201,10 +224,11 @@ export function CreateTripModal({
           }
         } else setError(result.error || "Could not create this trip.");
       } catch {
-        setError("Could not save your changes. Please try again.");
+        if (mounted.current)
+          setError("Could not save your changes. Please try again.");
       } finally {
         creating.current = false;
-        onBusyChange?.(false);
+        if (mounted.current) onBusyChange?.(false);
       }
     });
   };
@@ -260,7 +284,7 @@ export function CreateTripModal({
                 );
               } finally {
                 creating.current = false;
-                onBusyChange?.(false);
+                if (mounted.current) onBusyChange?.(false);
               }
             });
           }}

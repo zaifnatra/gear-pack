@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TripInviteResponse } from "@/components/trips/TripInviteResponse";
 const mocks = vi.hoisted(() => ({
@@ -41,4 +41,37 @@ describe("deep-linked trip invitation", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Please retry");
     expect(screen.getByRole("button", { name: "Join trip" })).toBeEnabled();
   });
+  it("settles a successful response while the server refresh is pending", async () => {
+    render(<TripInviteResponse tripId="trip" userId="member" />);
+    await userEvent.click(screen.getByRole("button", { name: "Join trip" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("You’re in.");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(mocks.respond).toHaveBeenCalledTimes(1);
+  });
+  it.each(["trip", "account", "unmount"])("ignores a late decline after %s changes", async (change) => {
+    let finish!: (value: { success: boolean }) => void;
+    mocks.respond.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<TripInviteResponse tripId="trip" userId="member" />);
+    await userEvent.click(screen.getByRole("button", { name: "Decline invitation" }));
+    if (change === "unmount") view.unmount();
+    else view.rerender(<TripInviteResponse tripId={change === "trip" ? "next" : "trip"} userId={change === "account" ? "other" : "member"} />);
+    await act(async () => { finish({ success: true }); });
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    if (change !== "unmount") expect(screen.getByRole("button", { name: "Join trip" })).toBeEnabled();
+  });
+
+  it("fences two responses dispatched before the pending render", async () => {
+    mocks.respond.mockImplementationOnce(() => new Promise(() => {}));
+    render(<TripInviteResponse tripId="trip" userId="member" />);
+    const join = screen.getByRole("button", { name: "Join trip" });
+    const decline = screen.getByRole("button", { name: "Decline invitation" });
+    act(() => {
+      fireEvent.click(join);
+      fireEvent.click(decline);
+    });
+    expect(mocks.respond).toHaveBeenCalledTimes(1);
+    expect(mocks.respond).toHaveBeenCalledWith("trip", "member", "ACCEPTED");
+  });
+
 });

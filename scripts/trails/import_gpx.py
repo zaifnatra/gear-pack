@@ -39,12 +39,20 @@ def parse_gpx(raw, filename='Imported hike.gpx', override_source=None):
     for node in root.iter():
         node.tag = node.tag.rsplit('}', 1)[-1]
     page = Selector(ET.tostring(root, encoding='unicode'))
-    segments = [segment.css('trkpt') for segment in page.css('trkseg')]
-    if not segments:
-        segments = [route.css('rtept') for route in page.css('rte')]
+    tracks = [(track, [segment.css(':scope > trkpt') for segment in track.css(':scope > trkseg')]) for track in page.css('gpx > trk')]
+    tracks = [(track, [segment for segment in segments if len(segment)]) for track, segments in tracks]
+    tracks = [(track, segments) for track, segments in tracks if segments]
+    routes = [(route, route.css(':scope > rtept')) for route in page.css('gpx > rte')]
+    routes = [(route, points) for route, points in routes if len(points)]
+    if len(tracks) > 1 or len(routes) > 1 or (tracks and routes):
+        raise ValueError('This file contains multiple routes. Export one track or route and try again.')
+    selected = tracks[0][0] if tracks else routes[0][0] if routes else None
+    segments = tracks[0][1] if tracks else [points for _, points in routes]
     count = sum(len(segment) for segment in segments)
     if count < 2 or count > 50000:
         raise ValueError('Choose a route with 2 to 50,000 track points.')
+    if not any(len(segment) >= 2 for segment in segments):
+        raise ValueError('Choose a route with at least two connected track points.')
     parsed = []
     for segment in segments:
         points = []
@@ -58,14 +66,16 @@ def parse_gpx(raw, filename='Imported hike.gpx', override_source=None):
                 raise ValueError('Invalid route elevation.')
             points.append((lat, lon, elevation))
         parsed.append(points)
-    distance = sum(km_between(segment[i-1], segment[i]) for segment in parsed for i in range(1, len(segment)))
-    has_elevation = all(point[2] is not None for segment in parsed for point in segment)
-    gain = sum(max(0, segment[i][2] - segment[i-1][2]) for segment in parsed for i in range(1, len(segment))) if has_elevation else None
+    connected = [segment for segment in parsed if len(segment) >= 2]
+    distance = sum(km_between(segment[i-1], segment[i]) for segment in connected for i in range(1, len(segment)))
+    has_elevation = all(point[2] is not None for segment in connected for point in segment)
+    gain = sum(max(0, segment[i][2] - segment[i-1][2]) for segment in connected for i in range(1, len(segment))) if has_elevation else None
     if distance > 10000 or (gain is not None and gain > 100000):
         raise ValueError('Route exceeds supported trip metrics.')
-    first = next(segment[0] for segment in parsed if segment)
-    name = (page.css('metadata > name::text').get() or page.css('trk > name::text').get() or page.css('rte > name::text').get() or Path(filename).stem).strip()[:120] or 'Imported hike'
-    link = source_url(override_source) if override_source else next((source_url(value) for value in page.css('link::attr(href)').getall() if source_url(value)), None)
+    first = connected[0][0]
+    name = (page.css('gpx > metadata > name::text').get() or selected.css(':scope > name::text').get() or Path(filename).stem).strip()[:120] or 'Imported hike'
+    links = page.css('gpx > metadata > link::attr(href)').getall() + selected.css(':scope > link::attr(href)').getall()
+    link = source_url(override_source) if override_source else next((source_url(value) for value in links if source_url(value)), None)
     if override_source and not link:
         raise ValueError('Source must be an HTTPS AllTrails trail URL.')
     result = dict(id=f'gpx:{name}:{first[0]}:{first[1]}:{count}', kind='hike', name=name,

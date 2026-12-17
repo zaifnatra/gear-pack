@@ -107,6 +107,20 @@ export async function createTrip(userId: string, data: TripInput) {
   }
 }
 
+async function lockInvitationAccounts(
+  tx: Prisma.TransactionClient,
+  ids: string[],
+) {
+  for (const userId of [...new Set(ids)].sort())
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+}
+const deletingCaller = {
+  success: false as const,
+  data: undefined,
+  error: "This account is being removed.",
+  code: "FORBIDDEN" as const,
+};
+
 export async function inviteUserToTrip(
   tripId: string,
   friendId: string,
@@ -125,6 +139,11 @@ export async function inviteUserToTrip(
           error: "Trip not found",
           code: "NOT_FOUND" as const,
         };
+      await lockInvitationAccounts(tx, [
+        performerId,
+        friendId,
+        trip.organizerId,
+      ]);
       const pairs = [
         [performerId, friendId],
         [trip.organizerId, friendId],
@@ -182,7 +201,6 @@ export async function inviteUserToTrip(
         await tx.accountDeletionJob.findFirst({
           where: {
             userId: { in: [performerId, friendId, trip.organizerId] },
-            status: { in: ["PENDING", "RUNNING", "FAILED"] },
           },
           select: { userId: true },
         })
@@ -247,6 +265,7 @@ export async function respondToTripInvite(
           error: "Invalid invitation",
           code: "NOT_FOUND" as const,
         };
+      await lockInvitationAccounts(tx, [userId, trip.organizerId]);
       await lockFriendshipPair(tx, userId, trip.organizerId);
       const participant = await tx.participant.findUnique({
         where: { userId_tripId: { userId, tripId } },
@@ -280,7 +299,6 @@ export async function respondToTripInvite(
           await tx.accountDeletionJob.findFirst({
             where: {
               userId: { in: [userId, trip.organizerId] },
-              status: { in: ["PENDING", "RUNNING", "FAILED"] },
             },
             select: { userId: true },
           })
@@ -341,73 +359,150 @@ export async function respondToTripInvite(
 
 export async function getTripInvites(userId: string) {
   try {
-    const invites = await prisma.participant.findMany({
-      where: {
-        userId: userId,
-        status: "INVITED",
-      },
-      include: {
-        trip: {
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return deletingCaller;
+        const invites = await tx.participant.findMany({
+          where: {
+            userId: userId,
+            status: "INVITED",
+          },
           include: {
-            organizer: {
-              select: { fullName: true, username: true, avatarUrl: true },
+            trip: {
+              include: {
+                organizer: {
+                  select: { fullName: true, username: true, avatarUrl: true },
+                },
+              },
             },
           },
-        },
-      },
-      orderBy: {
-        joinedAt: "desc",
-      },
-    });
+          orderBy: {
+            joinedAt: "desc",
+          },
+        });
 
-    return {
-      success: true,
-      data: invites.map((i) => tripForViewer(i.trip, userId)),
-    };
+        const deleting = new Set(
+          (
+            await tx.accountDeletionJob.findMany({
+              where: {
+                userId: {
+                  in: invites.map((invite) => invite.trip.organizerId),
+                },
+              },
+              select: { userId: true },
+            })
+          ).map((job) => job.userId),
+        );
+        return {
+          success: true as const,
+          error: undefined,
+          data: invites
+            .filter((invite) => !deleting.has(invite.trip.organizerId))
+            .map((invite) => tripForViewer(invite.trip, userId)),
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   } catch (error) {
     console.error("Failed to get invites:", error);
-    return { success: false, error: "Failed to get invites" };
+    return {
+      success: false as const,
+      data: undefined,
+      error: "Failed to get invites",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
 export async function getTrips(userId: string) {
   try {
-    // Fetch trips where user is a participant
-    const trips = await prisma.trip.findMany({
-      where: {
-        participants: {
-          some: { userId: userId, status: "ACCEPTED" },
-        },
-      },
-      include: {
-        participants: {
-          where: { status: "ACCEPTED" },
-          include: {
-            user: {
-              select: {
-                id: true,
-                fullName: true,
-                username: true,
-                avatarUrl: true,
-              },
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return deletingCaller;
+        // Fetch trips where user is a participant
+        const trips = await tx.trip.findMany({
+          where: {
+            participants: {
+              some: { userId: userId, status: "ACCEPTED" },
             },
           },
-        },
-        _count: {
-          select: { gearList: true },
-        },
+          include: {
+            participants: {
+              where: { status: "ACCEPTED" },
+              include: {
+                user: {
+                  select: {
+                    id: true,
+                    fullName: true,
+                    username: true,
+                    avatarUrl: true,
+                  },
+                },
+              },
+            },
+            _count: {
+              select: { gearList: true },
+            },
+          },
+          orderBy: {
+            startDate: "asc", // Upcoming first
+          },
+        });
+        const deleting = new Set(
+          (
+            await tx.accountDeletionJob.findMany({
+              where: {
+                userId: {
+                  in: trips.flatMap((trip) => [
+                    trip.organizerId,
+                    ...trip.participants.map((person) => person.userId),
+                  ]),
+                },
+              },
+              select: { userId: true },
+            })
+          ).map((job) => job.userId),
+        );
+        return {
+          success: true as const,
+          error: undefined,
+          data: trips
+            .filter((trip) => !deleting.has(trip.organizerId))
+            .map((trip) =>
+              tripForViewer(
+                {
+                  ...trip,
+                  participants: trip.participants.filter(
+                    (person) => !deleting.has(person.userId),
+                  ),
+                },
+                userId,
+              ),
+            ),
+        };
       },
-      orderBy: {
-        startDate: "asc", // Upcoming first
-      },
-    });
-    return {
-      success: true,
-      data: trips.map((trip) => tripForViewer(trip, userId)),
-    };
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   } catch (error) {
     console.error("Failed to fetch trips:", error);
-    return { success: false, error: "Failed to fetch trips" };
+    return {
+      success: false as const,
+      data: undefined,
+      error: "Failed to fetch trips",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
