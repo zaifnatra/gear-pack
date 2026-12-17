@@ -40,7 +40,7 @@ export default async function ProfilePage() {
             </div>
 
             <div className="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-                <PasswordForm />
+                <PasswordForm actorId={dbUser.id} />
             </div>
         </div>
     )

@@ -124,6 +124,34 @@ describe('profile and account controls', () => {
     expect(screen.getByLabelText('New Password')).toBeEnabled()
     expect(screen.getByLabelText('New Password')).toHaveValue('password123')
   })
+  it('clears the password draft when the profile account changes', async () => {
+    const view = render(<PasswordForm actorId="owner" />)
+    await userEvent.type(screen.getByLabelText('New Password'), 'password123')
+    await userEvent.type(screen.getByLabelText('Confirm Password'), 'password123')
+    view.rerender(<PasswordForm actorId="other" />)
+    expect(screen.getByLabelText('New Password')).toHaveValue('')
+    expect(screen.getByLabelText('Confirm Password')).toHaveValue('')
+  })
+  it.each(['success', 'failure', 'rejection'])('ignores a late password %s after switching accounts', async outcome => {
+    let finish!: (value: { success?: boolean; error?: string }) => void
+    let reject!: (error: Error) => void
+    mocks.password.mockImplementationOnce(() => new Promise((resolve, fail) => { finish = resolve; reject = fail }))
+    const view = render(<PasswordForm actorId="owner" />)
+    await userEvent.type(screen.getByLabelText('New Password'), 'password123')
+    await userEvent.type(screen.getByLabelText('Confirm Password'), 'password123')
+    await userEvent.click(screen.getByRole('button', { name: 'Update Password' }))
+    await waitFor(() => expect(mocks.password).toHaveBeenCalledTimes(1))
+    view.rerender(<PasswordForm actorId="other" />)
+    await userEvent.type(screen.getByLabelText('New Password'), 'newpassword123')
+    await act(async () => {
+      if (outcome === 'rejection') reject(new Error('offline'))
+      else finish(outcome === 'success' ? { success: true } : { error: 'Expired session' })
+    })
+    expect(mocks.success).not.toHaveBeenCalled()
+    expect(mocks.error).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('New Password')).toHaveValue('newpassword123')
+    expect(screen.getByRole('button', { name: 'Update Password' })).toBeEnabled()
+  })
   it('saves profile changes and refreshes the page', async () => {
     render(<ProfileForm initialData={initial} />)
     const name = screen.getByLabelText('Display Name')
