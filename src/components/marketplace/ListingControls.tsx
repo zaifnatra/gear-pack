@@ -114,6 +114,7 @@ function ListingControlsSession({
         if (!result.success && clearPrivateContext(result)) return;
         if (!current()) return;
         if (!result.success || !result.data) {
+          if (clearPrivateContext(result)) return;
           setError(
             ("error" in result && result.error) ||
               "Could not reserve this item.",
@@ -133,6 +134,7 @@ function ListingControlsSession({
           !("conversationId" in result) ||
           !result.conversationId
         ) {
+          if (clearPrivateContext(result)) return;
           setError(
             ("error" in result && result.error) ||
               "Could not open the conversation.",
@@ -153,6 +155,7 @@ function ListingControlsSession({
         if (!result.success && clearPrivateContext(result)) return;
         if (!current()) return;
         if (!result.success) {
+          if (clearPrivateContext(result)) return;
           if (action === "cancel" && "code" in result && result.code === "CONFLICT") {
             setReservationStale(true);
             setOwnsReservation(false);
