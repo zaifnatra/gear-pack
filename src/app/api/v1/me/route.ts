@@ -14,6 +14,7 @@ const ProfileSchema = z.object({
 export async function GET(request: Request) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     return respond(await getMe(auth.user.id))
 }
@@ -21,6 +22,7 @@ export async function GET(request: Request) {
 export async function PATCH(request: Request) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     const parsed = await parseBody(request, ProfileSchema)
     if (parsed.response) return parsed.response

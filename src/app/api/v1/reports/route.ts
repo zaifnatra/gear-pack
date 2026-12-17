@@ -5,6 +5,7 @@ import { badRequest, forbidden, parseBody, respond, unauthorized } from '@/lib/a
 export async function POST(request: Request) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     const parsed = await parseBody(request, ReportInputSchema)
     if (parsed.response) return parsed.response
@@ -15,6 +16,7 @@ export async function POST(request: Request) {
 export async function GET(request: Request) {
   const auth = await getApiUser(request)
   if (!auth) return unauthorized()
+  if ('response' in auth) return auth.response
   if (!(await isModerator(auth.user.id))) return forbidden('Moderator access required')
   const params = new URL(request.url).searchParams
   const status = ReportStatusSchema.safeParse(params.get('status') ?? 'OPEN')

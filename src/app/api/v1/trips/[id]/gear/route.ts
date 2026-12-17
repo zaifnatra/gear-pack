@@ -14,6 +14,7 @@ const AddGearSchema = z.object({
 export async function GET(request: Request, { params }: Params) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     const { id } = await params
     if (!await isTripParticipant(id, auth.user.id)) {
@@ -25,6 +26,7 @@ export async function GET(request: Request, { params }: Params) {
 export async function POST(request: Request, { params }: Params) {
     const auth = await getApiUser(request)
     if (!auth) return unauthorized()
+    if ('response' in auth) return auth.response
 
     const { id } = await params
     if (!await isTripParticipant(id, auth.user.id)) {

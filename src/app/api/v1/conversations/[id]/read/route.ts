@@ -9,6 +9,7 @@ type Params = { params: Promise<{ id: string }> };
 export async function POST(request: Request, { params }: Params) {
   const auth = await getApiUser(request);
   if (!auth) return unauthorized();
+  if ('response' in auth) return auth.response;
 
   const { id } = await params;
   let payload: unknown = {};

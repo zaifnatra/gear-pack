@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-vi.mock('@/lib/supabase/api', () => ({ getApiUser: vi.fn().mockResolvedValue(null), getBearerToken: vi.fn().mockReturnValue(null) }))
+vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: vi.fn().mockResolvedValue({ allowed: true }) }))
+const authMock = vi.hoisted(() => ({ get: vi.fn().mockResolvedValue(null) }))
+vi.mock('@/lib/supabase/api', () => ({ getApiUser: authMock.get, getBearerToken: vi.fn().mockReturnValue(null) }))
 import * as route0 from '@/app/api/v1/account/route'
 import * as route1 from '@/app/api/v1/ai/chat/route'
 import * as route2 from '@/app/api/v1/ai/history/route'
@@ -44,6 +46,18 @@ import * as route40 from '@/app/api/v1/users/[id]/route'
 import * as route41 from '@/app/api/v1/users/search/route'
 import * as route42 from '@/app/api/v1/weather/route'
 
+import * as route43 from '@/app/api/v1/marketplace/[id]/cancel/route'
+import * as route44 from '@/app/api/v1/marketplace/[id]/conversation/route'
+import * as route45 from '@/app/api/v1/marketplace/[id]/reserve/route'
+import * as route46 from '@/app/api/v1/marketplace/[id]/sold/route'
+import * as route47 from '@/app/api/v1/marketplace/[id]/withdraw/route'
+import * as route48 from '@/app/api/v1/marketplace/mine/route'
+import * as route49 from '@/app/api/v1/marketplace/reservations/route'
+import * as route50 from '@/app/api/v1/marketplace/route'
+import * as route51 from '@/app/api/v1/reports/[id]/route'
+import * as route52 from '@/app/api/v1/trip-gear/[id]/commitment/route'
+import * as route53 from '@/app/api/v1/trips/[id]/kit/route'
+import * as route54 from '@/app/api/v1/trips/import/route'
 type Handler = (request: Request, context: { params: Promise<{ id: string }> }) => Promise<Response>
 const cases: [string, Handler, string][] = [
   ['DELETE /api/v1/account', route0.DELETE, 'DELETE'],
@@ -79,6 +93,7 @@ const cases: [string, Handler, string][] = [
   ['GET /api/v1/notifications', route23.GET, 'GET'],
   ['GET /api/v1/notifications/unread-count', route24.GET, 'GET'],
   ['POST /api/v1/reports', route25.POST, 'POST'],
+  ['GET /api/v1/reports', route25.GET, 'GET'],
   ['GET /api/v1/search', route26.GET, 'GET'],
   ['PATCH /api/v1/trip-gear/[id]', route27.PATCH, 'PATCH'],
   ['DELETE /api/v1/trip-gear/[id]', route27.DELETE, 'DELETE'],
@@ -101,10 +116,33 @@ const cases: [string, Handler, string][] = [
   ['GET /api/v1/users/[id]', route40.GET, 'GET'],
   ['GET /api/v1/users/search', route41.GET, 'GET'],
   ['GET /api/v1/weather', route42.GET, 'GET'],
+  ['POST /api/v1/marketplace/[id]/cancel', route43.POST, 'POST'],
+  ['POST /api/v1/marketplace/[id]/conversation', route44.POST, 'POST'],
+  ['POST /api/v1/marketplace/[id]/reserve', route45.POST, 'POST'],
+  ['POST /api/v1/marketplace/[id]/sold', route46.POST, 'POST'],
+  ['POST /api/v1/marketplace/[id]/withdraw', route47.POST, 'POST'],
+  ['GET /api/v1/marketplace/mine', route48.GET, 'GET'],
+  ['GET /api/v1/marketplace/reservations', route49.GET, 'GET'],
+  ['POST /api/v1/marketplace', route50.POST, 'POST'],
+  ['PATCH /api/v1/reports/[id]', route51.PATCH, 'PATCH'],
+  ['POST /api/v1/trip-gear/[id]/commitment', route52.POST, 'POST'],
+  ['GET /api/v1/trips/[id]/kit', route53.GET, 'GET'],
+  ['POST /api/v1/trips/[id]/kit', route53.POST, 'POST'],
+  ['GET /api/v1/trips/import', route54.GET, 'GET'],
+  ['POST /api/v1/trips/import', route54.POST, 'POST'],
 ]
 describe('every authenticated API endpoint', () => {
   it.each(cases)('%s rejects requests without a session', async (_name, handler, method) => {
     const response = await handler(new Request('http://localhost/api/v1/test', { method }), { params: Promise.resolve({ id: 'missing' }) })
     expect(response.status).toBe(401)
+  })
+})
+
+describe('provider outage boundaries', () => {
+  it.each(cases)('%s returns the auth 503 before reading request data or services', async (_name, handler, method) => {
+    const response = new Response(JSON.stringify({ success: false, code: 'UNAVAILABLE' }), { status: 503, headers: { 'content-type': 'application/json' } })
+    authMock.get.mockResolvedValueOnce({ response })
+    const result = await handler(new Request('http://localhost/api', { method }), { params: Promise.resolve({ id: 'opaque-id' }) })
+    expect(result).toBe(response)
   })
 })

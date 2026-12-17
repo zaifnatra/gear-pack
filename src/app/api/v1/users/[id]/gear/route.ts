@@ -11,6 +11,7 @@ type Params = { params: Promise<{ id: string }> };
 export async function GET(request: Request, { params }: Params) {
   const auth = await getApiUser(request);
   if (!auth) return unauthorized();
+  if ('response' in auth) return auth.response;
 
   const { id } = await params;
   return respond(
