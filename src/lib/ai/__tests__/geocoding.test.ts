@@ -4,12 +4,12 @@ import { geocodeLocationName } from '../open-meteo';
 afterEach(() => vi.unstubAllGlobals());
 it('requests Canadian results with caching and maps provider attribution fields', async () => {
   const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ results: [
-    { name: 'Toronto', latitude: 43.7, longitude: -79.4, country_code: 'CA', country: 'Canada' },
+    { id: 6167865, name: 'Toronto', latitude: 43.7, longitude: -79.4, country_code: 'CA', country: 'Canada', admin2: 'Toronto' },
     { name: 'Invalid', latitude: '43', longitude: -79 },
   ] }) });
   vi.stubGlobal('fetch', fetcher);
   expect(await geocodeLocationName(' Toronto ', 6, 'CA')).toEqual([
-    expect.objectContaining({ name: 'Toronto', countryCode: 'CA', latitude: 43.7 }),
+    expect.objectContaining({ id: 6167865, name: 'Toronto', countryCode: 'CA', latitude: 43.7, admin2: 'Toronto' }),
   ]);
   const url = new URL(fetcher.mock.calls[0][0]);
   expect(url.searchParams.get('countryCode')).toBe('CA');

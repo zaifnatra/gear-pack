@@ -441,6 +441,57 @@ describe("marketplace security and lifecycle", () => {
       }),
     ).toMatchObject({ currency: "USD", priceCents: 12500, status: "RESERVED" });
   });
+  it("rejects stale private page actions with explicit authentication codes", async () => {
+    vi.mocked(getActionUserId).mockImplementation(async (expected) => expected === buyer.id ? buyer.id : null);
+    for (const handler of [actions.getMyListings, actions.getMyReservations]) {
+      expect(await handler({}, seller.id)).toMatchObject({ success: false, code: "UNAUTHENTICATED", nextCursor: null });
+      expect(await handler({})).toMatchObject({ success: false, code: "UNAUTHENTICATED", nextCursor: null });
+    }
+  });
+  it("pages beyond 100 seller listings with tied timestamps and a stable cursor", async () => {
+    const timestamp = new Date("2026-01-01T00:00:00Z");
+    const ids = Array.from({ length: 105 }, () => randomUUID()).sort().reverse();
+    await prisma.marketplaceListing.createMany({ data: ids.map((id) => ({ id, sellerId: seller.id, title: id, description: "Historical item", priceCents: 100, currency: "CAD", pickupArea: "Toronto", condition: "GOOD", categoryName: "Shelter", status: "WITHDRAWN", createdAt: timestamp })) });
+    const loaded: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await service.getMyListings(seller.id, { cursor });
+      expect(page.success).toBe(true);
+      expect(page.data!.length).toBeLessThanOrEqual(30);
+      loaded.push(...page.data!.map((row) => row.id));
+      cursor = page.nextCursor ?? undefined;
+      if (loaded.length === 30) await prisma.marketplaceListing.update({ where: { id: loaded[0] }, data: { title: "Updated history" } });
+    } while (cursor);
+    expect(loaded).toEqual(ids);
+    expect(new Set(loaded).size).toBe(105);
+    const first = await service.getMyListings(seller.id, { limit: 1 });
+    expect(await service.getMyReservations(buyer.id, { cursor: first.nextCursor! })).toMatchObject({ success: false, code: "BAD_REQUEST", nextCursor: null });
+    for (const input of [{ cursor: "bad" }, { cursor: "x".repeat(301) }, { limit: 51 }, { limit: 0 }])
+      expect(await service.getMyListings(seller.id, input)).toMatchObject({ success: false, code: "BAD_REQUEST", nextCursor: null });
+    await prisma.accountDeletionJob.create({ data: { userId: seller.id } });
+    expect(await service.getMyListings(seller.id, { cursor: first.nextCursor! })).toMatchObject({ success: false, code: "FORBIDDEN", nextCursor: null });
+  });
+  it("pages reservations after filtering deleting sellers and expired or non-CAD holds", async () => {
+    const timestamp = new Date("2026-01-01T00:00:00Z");
+    const expires = new Date(Date.now() + 86400000);
+    const visibleIds = Array.from({ length: 35 }, () => randomUUID()).sort().reverse();
+    const hiddenIds = Array.from({ length: 35 }, () => randomUUID());
+    const data = [...visibleIds.map((id) => ({ id, sellerId: stranger.id })), ...hiddenIds.map((id) => ({ id, sellerId: seller.id }))];
+    const gearItems = data.map(() => ({ id: randomUUID(), userId: stranger.id, categoryId: gear.categoryId, name: "Reserved gear" }));
+    await prisma.gearItem.createMany({ data: gearItems });
+    await prisma.marketplaceListing.createMany({ data: data.map((row, i) => ({ ...row, gearId: gearItems[i].id, title: row.id, description: "Local pickup", priceCents: 100, currency: "CAD", pickupArea: "Toronto", condition: "GOOD", categoryName: "Shelter", status: "RESERVED", reservedById: buyer.id, reservedUntil: expires, createdAt: timestamp })) });
+    await prisma.accountDeletionJob.create({ data: { userId: seller.id } });
+    const first = await service.getMyReservations(buyer.id);
+    expect(first.data?.map((row) => row.id)).toEqual(visibleIds.slice(0, 30));
+    expect(first.nextCursor).toBeTruthy();
+    await prisma.marketplaceListing.update({ where: { id: visibleIds[30] }, data: { currency: "USD" } });
+    await prisma.marketplaceListing.update({ where: { id: visibleIds[31] }, data: { reservedUntil: new Date(Date.now() - 1000) } });
+    const second = await service.getMyReservations(buyer.id, { cursor: first.nextCursor! });
+    expect(second.data?.map((row) => row.id)).toEqual(visibleIds.slice(32));
+    expect(second.nextCursor).toBeNull();
+    await prisma.accountDeletionJob.create({ data: { userId: buyer.id } });
+    expect(await service.getMyReservations(buyer.id, { cursor: first.nextCursor! })).toMatchObject({ success: false, code: "FORBIDDEN" });
+  });
   it("projects expired holds as available and permits the next buyer", async () => {
     const row = await listing();
     await service.reserveListing(buyer.id, row.id);
@@ -910,6 +961,18 @@ describe("marketplace API authorization", () => {
       expect(response.status).toBe(401);
     },
   );
+  it("validates native private page inputs without weakening authentication", async () => {
+    vi.mocked(getApiUser).mockResolvedValue({ user: { id: randomUUID() }, accessToken: "token" } as Awaited<ReturnType<typeof getApiUser>>);
+    try {
+      for (const handler of [mineRoute.GET, reservationsRoute.GET]) {
+        for (const query of ["limit=NaN", "limit=51", "cursor=bad", "other=1"])
+          expect((await handler(new Request(`http://localhost/api/v1/marketplace/mine?${query}`))).status).toBe(400);
+        const response = await handler(new Request("http://localhost/api/v1/marketplace/mine?limit=1"));
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ success: true, data: [], nextCursor: null });
+      }
+    } finally { vi.mocked(getApiUser).mockResolvedValue(null); }
+  });
   it("rejects legacy and malformed sale API requests before mutation", async () => {
     vi.mocked(getApiUser).mockResolvedValue({
       user: { id: randomUUID() },

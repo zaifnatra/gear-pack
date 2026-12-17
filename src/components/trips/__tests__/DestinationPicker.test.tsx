@@ -36,6 +36,21 @@ describe("hike and place picker", () => {
     });
   });
   afterEach(() => vi.unstubAllGlobals());
+  it("keeps same-name destinations distinct and shows the selected location", async () => {
+    const first = { ...place, id: 'island-1', name: 'Algonquin Island', location: 'Algonquin Island, Ontario, Canada · 43.6334, -79.3663' };
+    const second = { ...place, kind: 'place' as const, id: 'island-2', name: 'Algonquin Island', latitude: 45.1834, longitude: -80.09967, location: 'Algonquin Island, Ontario, Canada · 45.1834, -80.0997' };
+    fetcher.mockResolvedValue({ ok: true, json: async () => ({ success: true, data: [first, second] }) });
+    const select = vi.fn();
+    const view = render(<DestinationPicker onSelect={select} />);
+    await userEvent.type(screen.getByLabelText('Find a hike or place'), 'Algonquin');
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }));
+    const choice = await screen.findByRole('button', { name: /45.1834, -80.0997/ });
+    choice.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(select).toHaveBeenCalledWith(second);
+    view.rerender(<DestinationPicker onSelect={select} selected={second} />);
+    expect(screen.getByText(second.location)).toBeInTheDocument();
+  });
   it("searches only on request and lets the user select a named place", async () => {
     const select = vi.fn();
     render(<DestinationPicker onSelect={select} />);

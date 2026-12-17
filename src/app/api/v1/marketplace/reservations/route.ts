@@ -1,8 +1,18 @@
-import { getMyReservations } from "@/lib/services/marketplace";
+import {
+  getMyReservations,
+  PrivateListingsPageSchema,
+} from "@/lib/services/marketplace";
 import { getApiUser } from "@/lib/supabase/api";
-import { respond, unauthorized } from "@/lib/api/respond";
+import { respond, unauthorized, badRequest } from "@/lib/api/respond";
 export async function GET(request: Request) {
   const auth = await getApiUser(request);
   if (!auth) return unauthorized();
-  return respond(await getMyReservations(auth.user.id));
+  const query = Object.fromEntries(new URL(request.url).searchParams);
+  const parsed = PrivateListingsPageSchema.safeParse({
+    ...query,
+    ...(query.limit !== undefined ? { limit: Number(query.limit) } : {}),
+  });
+  return parsed.success
+    ? respond(await getMyReservations(auth.user.id, parsed.data))
+    : badRequest(parsed.error.issues[0].message);
 }

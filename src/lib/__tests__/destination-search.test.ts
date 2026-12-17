@@ -31,3 +31,29 @@ it('returns an actionable provider failure instead of inventing a place', async 
   expect(response.status).toBe(503);
   expect((await response.json()).error).toContain('enter a location manually');
 });
+it('deduplicates repeated identities while retaining and disambiguating distinct same-name places', async () => {
+  const island = { name: 'Algonquin Island', countryCode: 'CA', country: 'Canada', admin1: 'Ontario' };
+  mocks.geocode.mockResolvedValue([
+    { ...island, id: 7870804, latitude: 43.62819, longitude: -79.35966, admin2: 'Toronto' },
+    { ...island, id: 7870804, latitude: 43.62819, longitude: -79.35966, admin2: 'Toronto' },
+    { ...island, id: 5883644, latitude: 43.63341, longitude: -79.3663 },
+    { ...island, id: 5883645, latitude: 45.1834, longitude: -80.09967 },
+  ]);
+  const result = await searchDestinations('Algonquin');
+  expect(result.success).toBe(true);
+  if (!result.success) return;
+  expect(result.data).toHaveLength(3);
+  expect(result.data.map(place => place.id)).toEqual(['place:geonames:7870804', 'place:geonames:5883644', 'place:geonames:5883645']);
+  expect(result.data.map(place => place.location)).toEqual([
+    'Algonquin Island, Toronto, Ontario, Canada',
+    'Algonquin Island, Ontario, Canada · 43.6334, -79.3663',
+    'Algonquin Island, Ontario, Canada · 45.1834, -80.0997',
+  ]);
+  expect(result.data[2]).toMatchObject({ latitude: 45.1834, longitude: -80.09967 });
+});
+it('deduplicates exact fallback names and coordinates without merging nearby places', async () => {
+  const place = { name: 'Park', countryCode: 'CA', latitude: 43, longitude: -79 };
+  mocks.geocode.mockResolvedValue([place, place, { ...place, latitude: 43.0001 }]);
+  const result = await searchDestinations('Park');
+  expect(result.success && result.data).toHaveLength(2);
+});

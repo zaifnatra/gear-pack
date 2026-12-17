@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 
 export async function cleanDatabase() {
@@ -28,7 +29,7 @@ export async function cleanDatabase() {
 }
 
 export async function createTestUser(overrides: Record<string, unknown> = {}) {
-  const uid = Date.now() + Math.random()
+  const uid = randomUUID()
   return prisma.user.create({
     data: {
       email: `test-${uid}@example.com`,

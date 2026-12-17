@@ -621,7 +621,62 @@ export async function openListingConversation(userId: string, id: string) {
     return fail("Unable to open conversation.");
   }
 }
-export async function getMyListings(userId: string) {
+export const PrivateListingsPageSchema = z
+  .object({
+    cursor: z.string().min(1).max(300).optional(),
+    limit: z.number().int().min(1).max(50).optional(),
+  })
+  .strict();
+export type PrivateListingsPageInput = z.infer<
+  typeof PrivateListingsPageSchema
+>;
+type PrivatePageKind = "listings" | "reservations";
+function privatePage(input: PrivateListingsPageInput, kind: PrivatePageKind) {
+  const parsed = PrivateListingsPageSchema.parse(input);
+  const after = parsed.cursor
+    ? z
+        .object({
+          version: z.literal(1),
+          kind: z.literal(kind),
+          id: z.string().uuid(),
+          createdAt: z.string().datetime(),
+        })
+        .strict()
+        .parse(JSON.parse(Buffer.from(parsed.cursor, "base64url").toString()))
+    : undefined;
+  return { limit: parsed.limit ?? 30, after };
+}
+function privateNextCursor(
+  rows: { id: string; createdAt: Date }[],
+  limit: number,
+  kind: PrivatePageKind,
+) {
+  const last = rows.slice(0, limit).at(-1);
+  return rows.length > limit && last
+    ? Buffer.from(
+        JSON.stringify({
+          version: 1,
+          kind,
+          id: last.id,
+          createdAt: last.createdAt.toISOString(),
+        }),
+      ).toString("base64url")
+    : null;
+}
+export async function getMyListings(
+  userId: string,
+  input: PrivateListingsPageInput = {},
+) {
+  let page: ReturnType<typeof privatePage>;
+  try {
+    page = privatePage(input, "listings");
+  } catch {
+    return {
+      ...fail("Invalid listings page.", "BAD_REQUEST"),
+      nextCursor: null,
+    };
+  }
+  const { limit, after } = page;
   try {
     return await prisma.$transaction(
       async (tx) => {
@@ -631,17 +686,33 @@ export async function getMyListings(userId: string) {
             select: { id: true },
           })
         )
-          return fail("This account is being removed.", "FORBIDDEN");
+          return {
+            ...fail("This account is being removed.", "FORBIDDEN"),
+            nextCursor: null,
+          };
         const rows = await tx.marketplaceListing.findMany({
-          where: { sellerId: userId, currency: "CAD" },
+          where: {
+            sellerId: userId,
+            currency: "CAD",
+            ...(after
+              ? {
+                  OR: [
+                    { createdAt: { lt: new Date(after.createdAt) } },
+                    {
+                      createdAt: new Date(after.createdAt),
+                      id: { lt: after.id },
+                    },
+                  ],
+                }
+              : {}),
+          },
           select: {
             ...publicSelect,
             gearId: true,
             reservedBy: { select: identity },
-            conversations: { select: { id: true, marketplaceBuyerId: true } },
           },
-          orderBy: { createdAt: "desc" },
-          take: 100,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: limit + 1,
         });
         const hiddenBuyers = new Set(
           (
@@ -657,9 +728,34 @@ export async function getMyListings(userId: string) {
             })
           ).map((job) => job.userId),
         );
+        const visiblePage = rows.slice(0, limit);
+        const currentBuyers = visiblePage.filter(
+          (row) =>
+            row.status === "RESERVED" &&
+            row.reservedUntil &&
+            row.reservedUntil > new Date() &&
+            row.reservedBy &&
+            !hiddenBuyers.has(row.reservedBy.id),
+        );
+        const conversations = currentBuyers.length
+          ? await tx.conversation.findMany({
+              where: {
+                OR: currentBuyers.map((row) => ({
+                  marketplaceListingId: row.id,
+                  marketplaceBuyerId: row.reservedBy!.id,
+                })),
+              },
+              select: {
+                id: true,
+                marketplaceListingId: true,
+                marketplaceBuyerId: true,
+              },
+            })
+          : [];
         return {
           success: true as const,
-          data: rows.map(({ conversations, ...row }) => {
+          nextCursor: privateNextCursor(rows, limit, "listings"),
+          data: visiblePage.map((row) => {
             const listing = projected(row);
             const reservedBy =
               listing.status === "RESERVED" &&
@@ -680,7 +776,9 @@ export async function getMyListings(userId: string) {
                   : null,
               conversationId: reservedBy
                 ? (conversations.find(
-                    (c) => c.marketplaceBuyerId === reservedBy.id,
+                    (c) =>
+                      c.marketplaceListingId === row.id &&
+                      c.marketplaceBuyerId === reservedBy.id,
                   )?.id ?? null)
                 : null,
             };
@@ -690,10 +788,26 @@ export async function getMyListings(userId: string) {
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
   } catch {
-    return fail("Unable to load your listings.");
+    return {
+      ...fail("Unable to load your listings.", "UNAVAILABLE"),
+      nextCursor: null,
+    };
   }
 }
-export async function getMyReservations(userId: string) {
+export async function getMyReservations(
+  userId: string,
+  input: PrivateListingsPageInput = {},
+) {
+  let page: ReturnType<typeof privatePage>;
+  try {
+    page = privatePage(input, "reservations");
+  } catch {
+    return {
+      ...fail("Invalid reservations page.", "BAD_REQUEST"),
+      nextCursor: null,
+    };
+  }
+  const { limit, after } = page;
   try {
     return await prisma.$transaction(
       async (tx) => {
@@ -703,14 +817,21 @@ export async function getMyReservations(userId: string) {
             select: { id: true },
           })
         )
-          return fail("This account is being removed.", "FORBIDDEN");
+          return {
+            ...fail("This account is being removed.", "FORBIDDEN"),
+            nextCursor: null,
+          };
+        // Apply account privacy before LIMIT to keep every visible page full.
+        const ids = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+          SELECT l."id" FROM "MarketplaceListing" l
+          WHERE l."reservedById" = ${userId} AND l."currency" = 'CAD'
+            AND l."status" = 'RESERVED' AND l."reservedUntil" > ${new Date()}
+            AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" j WHERE j."userId" = l."sellerId")
+            ${after ? Prisma.sql`AND (l."createdAt", l."id") < (${new Date(after.createdAt)}, ${after.id})` : Prisma.empty}
+          ORDER BY l."createdAt" DESC, l."id" DESC LIMIT ${limit + 1}
+        `);
         const rows = await tx.marketplaceListing.findMany({
-          where: {
-            reservedById: userId,
-            currency: "CAD",
-            status: "RESERVED",
-            reservedUntil: { gt: new Date() },
-          },
+          where: { id: { in: ids.map((row) => row.id) } },
           select: {
             ...publicSelect,
             conversations: {
@@ -718,31 +839,24 @@ export async function getMyReservations(userId: string) {
               select: { id: true },
             },
           },
-          orderBy: { updatedAt: "desc" },
-          take: 100,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         });
-        const hidden = new Set(
-          (
-            await tx.accountDeletionJob.findMany({
-              where: { userId: { in: rows.map((row) => row.seller.id) } },
-              select: { userId: true },
-            })
-          ).map((job) => job.userId),
-        );
         return {
           success: true as const,
-          data: rows
-            .filter((row) => !hidden.has(row.seller.id))
-            .map(({ conversations, ...row }) => ({
-              ...row,
-              conversationId: conversations[0]?.id ?? null,
-            })),
+          nextCursor: privateNextCursor(rows, limit, "reservations"),
+          data: rows.slice(0, limit).map(({ conversations, ...row }) => ({
+            ...row,
+            conversationId: conversations[0]?.id ?? null,
+          })),
         };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
   } catch {
-    return fail("Unable to load your reservations.");
+    return {
+      ...fail("Unable to load your reservations.", "UNAVAILABLE"),
+      nextCursor: null,
+    };
   }
 }
 export async function getMyReservation(userId: string, id: string) {
