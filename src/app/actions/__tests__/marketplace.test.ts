@@ -161,14 +161,30 @@ describe("marketplace security and lifecycle", () => {
     expect((await service.cancelReservation(stranger.id, row.id)).success).toBe(
       false,
     );
-    expect((await service.markSold(buyer.id, row.id)).success).toBe(false);
+    expect(
+      (
+        await service.markSold(
+          buyer.id,
+          row.id,
+          (await service.getSaleConfirmation(seller.id, row.id)).data,
+        )
+      ).success,
+    ).toBe(false);
     expect((await service.withdrawListing(buyer.id, row.id)).success).toBe(
       false,
     );
     expect((await service.cancelReservation(buyer.id, row.id)).success).toBe(
       true,
     );
-    expect((await service.markSold(seller.id, row.id)).success).toBe(false);
+    expect(
+      (
+        await service.markSold(
+          seller.id,
+          row.id,
+          (await service.getSaleConfirmation(seller.id, row.id)).data,
+        )
+      ).success,
+    ).toBe(false);
     expect((await service.withdrawListing(seller.id, row.id)).success).toBe(
       true,
     );
@@ -192,9 +208,15 @@ describe("marketplace security and lifecycle", () => {
   it("completes a sale without removing or transferring closet gear", async () => {
     const row = await listing();
     await service.reserveListing(buyer.id, row.id);
-    expect((await service.markSold(seller.id, row.id)).data?.status).toBe(
-      "SOLD",
-    );
+    expect(
+      (
+        await service.markSold(
+          seller.id,
+          row.id,
+          (await service.getSaleConfirmation(seller.id, row.id)).data,
+        )
+      ).data?.status,
+    ).toBe("SOLD");
     expect(
       await prisma.gearItem.findUnique({ where: { id: gear.id } }),
     ).toMatchObject({ userId: seller.id, notes: "private closet note" });
@@ -205,6 +227,219 @@ describe("marketplace security and lifecycle", () => {
       false,
     );
     expect((await service.browseListings()).data).toHaveLength(0);
+  });
+  it("provides the seller's sale snapshot through the authorized mine API", async () => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    vi.mocked(getApiUser).mockResolvedValue({
+      user: { id: seller.id },
+      accessToken: "token",
+    } as Awaited<ReturnType<typeof getApiUser>>);
+    try {
+      const response = await mineRoute.GET(
+        new Request("http://localhost/api/v1/marketplace/mine"),
+      );
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.data[0].saleConfirmation).toEqual(
+        (await service.getSaleConfirmation(seller.id, row.id)).data,
+      );
+      const sold = await soldRoute.POST(
+        new Request(`http://localhost/api/v1/marketplace/${row.id}/sold`, {
+          method: "POST",
+          body: JSON.stringify(body.data[0].saleConfirmation),
+        }),
+        { params: Promise.resolve({ id: row.id }) },
+      );
+      expect(sold.status).toBe(200);
+    } finally {
+      vi.mocked(getApiUser).mockResolvedValue(null);
+    }
+  });
+  it("rejects a stale sale when another buyer replaces the reservation", async () => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    const snapshot = (await service.getSaleConfirmation(seller.id, row.id))
+      .data;
+    await service.cancelReservation(buyer.id, row.id);
+    await service.reserveListing(stranger.id, row.id);
+    const notifications = await prisma.notification.count();
+    expect(await service.markSold(seller.id, row.id, snapshot)).toMatchObject({
+      success: false,
+      code: "CONFLICT",
+    });
+    expect(
+      await prisma.marketplaceListing.findUnique({ where: { id: row.id } }),
+    ).toMatchObject({ status: "RESERVED", reservedById: stranger.id });
+    expect(await prisma.notification.count()).toBe(notifications);
+    expect(
+      (await service.getSaleConfirmation(buyer.id, row.id)).data,
+    ).toBeNull();
+    expect(await service.markSold(seller.id, row.id)).toMatchObject({
+      success: false,
+      code: "BAD_REQUEST",
+    });
+  });
+  it("rejects a stale sale when the same buyer reserves again after expiry", async () => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    const snapshot = (await service.getSaleConfirmation(seller.id, row.id))
+      .data;
+    await prisma.marketplaceListing.update({
+      where: { id: row.id },
+      data: {
+        createdAt: new Date(Date.now() - 172800000),
+        reservedUntil: new Date(Date.now() - 1000),
+      },
+    });
+    await service.reserveListing(buyer.id, row.id);
+    expect(await service.markSold(seller.id, row.id, snapshot)).toMatchObject({
+      success: false,
+      code: "CONFLICT",
+    });
+  });
+  it.each(["PENDING", "RUNNING", "FAILED"] as const)(
+    "hides deleting seller inventory and prevents sale while deletion is %s",
+    async (status) => {
+      const row = await listing();
+      await service.reserveListing(buyer.id, row.id);
+      const snapshot = (await service.getSaleConfirmation(seller.id, row.id))
+        .data;
+      await prisma.accountDeletionJob.create({
+        data: { userId: seller.id, status },
+      });
+      expect((await service.browseListings({ limit: 1 })).data).toEqual([]);
+      expect((await service.getListing(row.id)).data).toBeNull();
+      expect((await service.getMyReservations(buyer.id)).data).toEqual([]);
+      expect(
+        (await service.getMyReservation(buyer.id, row.id)).data,
+      ).toBeNull();
+      expect(await service.getMyListings(seller.id)).toMatchObject({
+        success: false,
+        code: "FORBIDDEN",
+      });
+      expect(await service.markSold(seller.id, row.id, snapshot)).toMatchObject(
+        { success: false, code: "CONFLICT" },
+      );
+    },
+  );
+  it("waits for an in-flight buyer deletion before confirming sale", async () => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    const snapshot = (await service.getSaleConfirmation(seller.id, row.id))
+      .data;
+    const notifications = await prisma.notification.count();
+    const control = new Client({ connectionString: process.env.DATABASE_URL });
+    await control.connect();
+    let sale: ReturnType<typeof service.markSold> | undefined;
+    try {
+      await control.query("BEGIN");
+      await control.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [`account-delete:${buyer.id}`],
+      );
+      await control.query(
+        'INSERT INTO "AccountDeletionJob" (id, "userId") VALUES ($1, $2)',
+        [randomUUID(), buyer.id],
+      );
+      const {
+        rows: [{ pid }],
+      } = await control.query("SELECT pg_backend_pid() AS pid");
+      let settled = false;
+      sale = service.markSold(seller.id, row.id, snapshot).finally(() => {
+        settled = true;
+      });
+      let waiting = false;
+      const deadline = Date.now() + 2000;
+      while (!settled && !waiting && Date.now() < deadline) {
+        const result = await control.query(
+          "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'gearpack' AND $1 = ANY(pg_blocking_pids(pid))) AS waiting",
+          [pid],
+        );
+        waiting = result.rows[0].waiting;
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(waiting).toBe(true);
+      await control.query("COMMIT");
+      expect(await sale).toMatchObject({ success: false, code: "CONFLICT" });
+      expect(
+        await prisma.marketplaceListing.findUnique({ where: { id: row.id } }),
+      ).toMatchObject({ status: "RESERVED", reservedById: buyer.id });
+      expect(await prisma.notification.count()).toBe(notifications);
+    } finally {
+      await control.query("ROLLBACK");
+      await control.end();
+      await sale;
+    }
+  });
+  it("binds marketplace actions to the viewer who opened the page", async () => {
+    vi.mocked(getActionUserId).mockImplementation(async (expected) =>
+      expected === buyer.id ? buyer.id : null,
+    );
+    expect(
+      (await actions.reserveListing(randomUUID(), seller.id)).success,
+    ).toBe(false);
+    expect((await actions.createListing(input(), seller.id)).success).toBe(
+      false,
+    );
+    expect(vi.mocked(getActionUserId)).toHaveBeenCalledWith(seller.id);
+    expect((await actions.reserveListing(randomUUID())).success).toBe(false);
+    expect(await prisma.marketplaceListing.count()).toBe(0);
+  });
+  it("hides a deleting buyer identity while preserving the seller's listing", async () => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    await prisma.accountDeletionJob.create({
+      data: { userId: buyer.id, status: "FAILED" },
+    });
+    expect((await service.getMyListings(seller.id)).data).toMatchObject([
+      {
+        id: row.id,
+        reservedBy: null,
+        conversationId: null,
+        saleConfirmation: null,
+      },
+    ]);
+    expect(
+      (await service.getSaleConfirmation(seller.id, row.id)).data,
+    ).toBeNull();
+    expect(await service.getMyReservations(buyer.id)).toMatchObject({
+      success: false,
+      code: "FORBIDDEN",
+    });
+  });
+  it("filters deleting inventory before pagination and excludes legacy currencies from private reads", async () => {
+    const row = await listing();
+    const otherGear = await prisma.gearItem.create({
+      data: { name: "Pack", categoryId: gear.categoryId, userId: stranger.id },
+    });
+    const other = await service.createListing(stranger.id, {
+      ...input(),
+      gearId: otherGear.id,
+    });
+    await prisma.marketplaceListing.update({
+      where: { id: row.id },
+      data: { createdAt: new Date(Date.now() + 1000) },
+    });
+    await prisma.accountDeletionJob.create({ data: { userId: seller.id } });
+    expect(
+      (await service.browseListings({ limit: 1 })).data?.map((item) => item.id),
+    ).toEqual([other.data!.id]);
+    await service.reserveListing(buyer.id, other.data!.id);
+    await prisma.marketplaceListing.update({
+      where: { id: other.data!.id },
+      data: { currency: "USD" },
+    });
+    expect((await service.getMyListings(stranger.id)).data).toEqual([]);
+    expect((await service.getMyReservations(buyer.id)).data).toEqual([]);
+    expect(
+      (await service.getMyReservation(buyer.id, other.data!.id)).data,
+    ).toBeNull();
+    expect(
+      await prisma.marketplaceListing.findUnique({
+        where: { id: other.data!.id },
+      }),
+    ).toMatchObject({ currency: "USD", priceCents: 12500, status: "RESERVED" });
   });
   it("projects expired holds as available and permits the next buyer", async () => {
     const row = await listing();
@@ -444,7 +679,15 @@ describe("marketplace security and lifecycle", () => {
     await prisma.tripGear.create({
       data: { tripId: trip.id, gearId: gear.id },
     });
-    expect((await service.markSold(seller.id, row.id)).success).toBe(false);
+    expect(
+      (
+        await service.markSold(
+          seller.id,
+          row.id,
+          (await service.getSaleConfirmation(seller.id, row.id)).data,
+        )
+      ).success,
+    ).toBe(false);
   });
   async function upcomingTrip() {
     return prisma.trip.create({
@@ -471,7 +714,11 @@ describe("marketplace security and lifecycle", () => {
       expect((await attempt()).success).toBe(false);
     }
     await service.reserveListing(buyer.id, row.id);
-    await service.markSold(seller.id, row.id);
+    await service.markSold(
+      seller.id,
+      row.id,
+      (await service.getSaleConfirmation(seller.id, row.id)).data,
+    );
     expect((await addGearToTrip(trip.id, gear.id, seller.id)).success).toBe(
       false,
     );
@@ -544,12 +791,28 @@ describe("marketplace security and lifecycle", () => {
       where: { id: loan.id },
       data: { returnedAt: null },
     });
-    expect((await service.markSold(seller.id, row.id)).success).toBe(false);
+    expect(
+      (
+        await service.markSold(
+          seller.id,
+          row.id,
+          (await service.getSaleConfirmation(seller.id, row.id)).data,
+        )
+      ).success,
+    ).toBe(false);
     await prisma.tripGear.update({
       where: { id: loan.id },
       data: { returnedAt: new Date() },
     });
-    expect((await service.markSold(seller.id, row.id)).success).toBe(true);
+    expect(
+      (
+        await service.markSold(
+          seller.id,
+          row.id,
+          (await service.getSaleConfirmation(seller.id, row.id)).data,
+        )
+      ).success,
+    ).toBe(true);
   });
   it("defaults new listings to CAD and preserves legacy USD prices without displaying them", async () => {
     const cadInput = {
@@ -617,6 +880,7 @@ describe("marketplace security and lifecycle", () => {
 vi.mock("@/lib/supabase/api", () => ({
   getApiUser: vi.fn().mockResolvedValue(null),
 }));
+import { getApiUser } from "@/lib/supabase/api";
 import * as listingRoute from "@/app/api/v1/marketplace/route";
 import * as mineRoute from "@/app/api/v1/marketplace/mine/route";
 import * as reservationsRoute from "@/app/api/v1/marketplace/reservations/route";
@@ -646,6 +910,27 @@ describe("marketplace API authorization", () => {
       expect(response.status).toBe(401);
     },
   );
+  it("rejects legacy and malformed sale API requests before mutation", async () => {
+    vi.mocked(getApiUser).mockResolvedValue({
+      user: { id: randomUUID() },
+      accessToken: "token",
+    } as Awaited<ReturnType<typeof getApiUser>>);
+    for (const body of [
+      undefined,
+      {},
+      { buyerId: "invalid", reservedUntil: "invalid", updatedAt: "invalid" },
+    ]) {
+      const response = await soldRoute.POST(
+        new Request("http://localhost/api/v1/marketplace/id/sold", {
+          method: "POST",
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        }),
+        { params: Promise.resolve({ id: randomUUID() }) },
+      );
+      expect(response.status).toBe(400);
+    }
+    vi.mocked(getApiUser).mockResolvedValue(null);
+  });
   it("allows unauthenticated public browsing and rejects malformed queries", async () => {
     expect(
       (

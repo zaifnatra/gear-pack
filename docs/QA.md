@@ -1,3 +1,11 @@
+## Marketplace handoff and closet lifecycle
+
+Sale confirmation requires the seller's reviewed buyer, reservation deadline, and listing revision. The locked mutation rejects a replaced, renewed, expired, or missing reservation snapshot. Buyer identity remains private; public listings exclude deleting sellers before pagination. Private marketplace lists filter CAD and hide deleting counterpart identities.
+
+Marketplace controls bind mutations to the expected signed-in viewer. Listing forms reset on account or selected-gear changes and ignore late publication results. Closet editors reset by account/item; late saves or deletes cannot close a new session. Gear creation/updates acquire account deletion locks before item/upload locks and reject durable deletion intent. Safe removal remains supported.
+
+Regression coverage includes competing buyers, renewed holds, pending deletion, private read boundaries, account handoffs, and real PostgreSQL queued lock ordering. Release-specific integrated, CI, and production verification follows on the pull request. No schema migration is needed.
+
 ## Account handoffs, inbox lifecycle, and forecast sharing
 
 Trip import reviews and persisted choices are scoped to the authenticated account. Create/apply actions also compare the reviewed account with the current server session, so switching accounts in another tab cannot submit an old review under the new account. Login route-prop changes reset the form; late requests from unmounted forms are ignored. Transient trip-import failures use the dashboard retry path without losing the URL.

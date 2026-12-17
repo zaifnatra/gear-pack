@@ -12,14 +12,27 @@ export function parseListingPrice(value: string): number | null {
   const cents = Number(whole) * 100 + Number(decimal.padEnd(2, "0"));
   return cents >= 0 && cents <= 10000000 ? cents : null;
 }
-export function ListingForm({
-  items,
-  initialGearId = "",
-}: {
+type ListingFormProps = {
   items: ClosetItem[];
   initialGearId?: string;
-}) {
-  const initialItem = items.find((item) => item.id === initialGearId) || (items.length === 1 ? items[0] : undefined);
+  actorId: string;
+};
+export function ListingForm(props: ListingFormProps) {
+  return (
+    <ListingFormSession
+      key={JSON.stringify([props.actorId, props.initialGearId])}
+      {...props}
+    />
+  );
+}
+function ListingFormSession({
+  items,
+  initialGearId = "",
+  actorId,
+}: ListingFormProps) {
+  const initialItem =
+    items.find((item) => item.id === initialGearId) ||
+    (items.length === 1 ? items[0] : undefined);
   const [gearId, setGearId] = useState(initialItem?.id || "");
   const [title, setTitle] = useState(initialItem?.name || "");
   const [description, setDescription] = useState("");
@@ -31,14 +44,19 @@ export function ListingForm({
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
+    return () => {
+      active.current = false;
+    };
   }, []);
   const router = useRouter();
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy.current) return;
     const cents = parseListingPrice(price);
-    const listingTitle = title.trim() || items.find(item => item.id === gearId)?.name.slice(0, 120) || "";
+    const listingTitle =
+      title.trim() ||
+      items.find((item) => item.id === gearId)?.name.slice(0, 120) ||
+      "";
     if (
       !gearId ||
       !listingTitle ||
@@ -55,14 +73,17 @@ export function ListingForm({
     setPending(true);
     setError("");
     try {
-      const result = await createListing({
-        gearId,
-        title: listingTitle,
-        description: description.trim(),
-        priceCents: cents,
-        currency: "CAD",
-        pickupArea: pickupArea.trim(),
-      });
+      const result = await createListing(
+        {
+          gearId,
+          title: listingTitle,
+          description: description.trim(),
+          priceCents: cents,
+          currency: "CAD",
+          pickupArea: pickupArea.trim(),
+        },
+        actorId,
+      );
       if (!active.current) return;
       if (!result.success || !result.data) {
         setError(
@@ -74,9 +95,10 @@ export function ListingForm({
       router.push(`/marketplace/${result.data.id}`);
       router.refresh();
     } catch {
-      if (active.current) setError(
-        "Connection interrupted. Your listing could not be confirmed. Check My listings before trying again.",
-      );
+      if (active.current)
+        setError(
+          "Connection interrupted. Your listing could not be confirmed. Check My listings before trying again.",
+        );
     } finally {
       busy.current = false;
       if (active.current) setPending(false);
@@ -143,7 +165,15 @@ export function ListingForm({
         </label>
         <label className="block text-sm font-medium">
           Price (CAD)
-          <input required inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="45.00" className="field mt-1" aria-describedby="price-help" />
+          <input
+            required
+            inputMode="decimal"
+            value={price}
+            onChange={(event) => setPrice(event.target.value)}
+            placeholder="45.00"
+            className="field mt-1"
+            aria-describedby="price-help"
+          />
         </label>
         <p id="price-help" className="text-xs text-neutral-500">
           Use 0 for free gear.
@@ -160,23 +190,40 @@ export function ListingForm({
             className="field mt-1"
           />
         </label>
-        <p className="text-xs text-neutral-500">Keep exact addresses for private chat.</p>
-        <details className="border-t border-neutral-200 pt-4 dark:border-neutral-800"><summary className="cursor-pointer text-sm text-neutral-500">Customize title</summary><div className="pt-3">        <label className="block text-sm font-medium">
-          Listing title
-          <input
-            maxLength={120}
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            className="field mt-1"
-          />
-        </label>
-</div></details>
+        <p className="text-xs text-neutral-500">
+          Keep exact addresses for private chat.
+        </p>
+        <details className="border-t border-neutral-200 pt-4 dark:border-neutral-800">
+          <summary className="cursor-pointer text-sm text-neutral-500">
+            Customize title
+          </summary>
+          <div className="pt-3">
+            {" "}
+            <label className="block text-sm font-medium">
+              Listing title
+              <input
+                maxLength={120}
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                className="field mt-1"
+              />
+            </label>
+          </div>
+        </details>
       </fieldset>
       <div className="flex flex-wrap items-center gap-4 border-t border-neutral-200 pt-5 dark:border-neutral-800">
         <button disabled={pending} className="primary-button">
           {pending ? "Publishing…" : "Publish listing"}
         </button>
-        <Link href="/dashboard/marketplace" aria-disabled={pending || undefined} tabIndex={pending ? -1 : undefined} onClick={event => { if (busy.current) event.preventDefault(); }} className="text-sm text-neutral-500 hover:text-neutral-900 aria-disabled:opacity-50">
+        <Link
+          href="/dashboard/marketplace"
+          aria-disabled={pending || undefined}
+          tabIndex={pending ? -1 : undefined}
+          onClick={(event) => {
+            if (busy.current) event.preventDefault();
+          }}
+          className="text-sm text-neutral-500 hover:text-neutral-900 aria-disabled:opacity-50"
+        >
           Cancel
         </Link>
       </div>

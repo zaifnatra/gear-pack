@@ -63,7 +63,10 @@ export const BrowseListingsSchema = z
   );
 export type BrowseListingsInput = z.infer<typeof BrowseListingsSchema>;
 const idSchema = z.string().uuid();
-const fail = (error: string, code?: "UNAVAILABLE") => ({
+const fail = (
+  error: string,
+  code?: "UNAVAILABLE" | "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN",
+) => ({
   success: false as const,
   data: undefined,
   error,
@@ -96,7 +99,8 @@ async function accountsActive(tx: Tx, ids: string[]) {
   for (const userId of [...new Set(ids)].sort())
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
   return !(await tx.accountDeletionJob.findFirst({
-    where: { userId: { in: ids } }, select: { id: true },
+    where: { userId: { in: ids } },
+    select: { id: true },
   }));
 }
 async function tripConflict(tx: Tx, gearId: string, sellerId: string) {
@@ -105,26 +109,31 @@ async function tripConflict(tx: Tx, gearId: string, sellerId: string) {
   return !!(await tx.tripGear.findFirst({
     where: {
       gearId,
-      OR: [{ handedOverAt: { not: null }, returnedAt: null }, { trip: {
-        AND: [
-          {
-            OR: [
-              { endDate: { gte: now } },
-              { endDate: null, startDate: { gte: now } },
-            ],
-          },
-          {
-            OR: [
-              { organizerId: sellerId },
+      OR: [
+        { handedOverAt: { not: null }, returnedAt: null },
+        {
+          trip: {
+            AND: [
               {
-                participants: {
-                  some: { userId: sellerId, status: "ACCEPTED" },
-                },
+                OR: [
+                  { endDate: { gte: now } },
+                  { endDate: null, startDate: { gte: now } },
+                ],
+              },
+              {
+                OR: [
+                  { organizerId: sellerId },
+                  {
+                    participants: {
+                      some: { userId: sellerId, status: "ACCEPTED" },
+                    },
+                  },
+                ],
               },
             ],
           },
-        ],
-      } }],
+        },
+      ],
     },
     select: { id: true },
   }));
@@ -197,41 +206,37 @@ export async function browseListings(input: BrowseListingsInput = {}) {
     return { ...fail(parsed.error.issues[0].message), nextCursor: null };
   try {
     const d = parsed.data;
-    let cursorFilter: Prisma.MarketplaceListingWhereInput = {};
+    let after: { id: string; createdAt: string } | undefined;
     if (d.cursor) {
-      const cursor = z
+      after = z
         .object({ id: z.string().uuid(), createdAt: z.string().datetime() })
+        .strict()
         .parse(JSON.parse(Buffer.from(d.cursor, "base64url").toString()));
-      const createdAt = new Date(cursor.createdAt);
-      cursorFilter = {
-        OR: [
-          { createdAt: { lt: createdAt } },
-          { createdAt, id: { lt: cursor.id } },
-        ],
-      };
     }
     const limit = d.limit ?? 24;
-    const rows = await prisma.marketplaceListing.findMany({
-      where: {
-        status: { in: ["ACTIVE", "RESERVED"] },
-        gearId: { not: null },
-        currency: "CAD",
-        ...(d.category ? { categoryName: d.category } : {}),
-        ...(d.query
-          ? {
-              OR: [
-                { title: { contains: d.query, mode: "insensitive" } },
-                { brand: { contains: d.query, mode: "insensitive" } },
-              ],
-            }
-          : {}),
-        priceCents: { gte: d.minPriceCents, lte: d.maxPriceCents },
-        AND: [cursorFilter],
+    const rows = await prisma.$transaction(
+      async (tx) => {
+        // Filter deleting sellers before the page limit so they cannot crowd out inventory.
+        const ids = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT l."id" FROM "MarketplaceListing" l
+        WHERE l."status" IN ('ACTIVE', 'RESERVED') AND l."gearId" IS NOT NULL
+          AND l."currency" = 'CAD'
+          AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" j WHERE j."userId" = l."sellerId")
+          ${d.category ? Prisma.sql`AND l."categoryName" = ${d.category}` : Prisma.empty}
+          ${d.query ? Prisma.sql`AND (l."title" ILIKE ${`%${d.query.replace(/[\\%_]/g, "\\$&")}%`} OR l."brand" ILIKE ${`%${d.query.replace(/[\\%_]/g, "\\$&")}%`})` : Prisma.empty}
+          ${d.minPriceCents !== undefined ? Prisma.sql`AND l."priceCents" >= ${d.minPriceCents}` : Prisma.empty}
+          ${d.maxPriceCents !== undefined ? Prisma.sql`AND l."priceCents" <= ${d.maxPriceCents}` : Prisma.empty}
+          ${after ? Prisma.sql`AND (l."createdAt", l."id") < (${new Date(after.createdAt)}, ${after.id})` : Prisma.empty}
+        ORDER BY l."createdAt" DESC, l."id" DESC LIMIT ${limit + 1}
+      `);
+        return tx.marketplaceListing.findMany({
+          where: { id: { in: ids.map((row) => row.id) } },
+          select: publicSelect,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        });
       },
-      select: publicSelect,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
-    });
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
     const page = rows.slice(0, limit);
     const last = page.at(-1);
     return {
@@ -254,28 +259,52 @@ export async function browseListings(input: BrowseListingsInput = {}) {
 export async function getListing(id: string) {
   if (!idSchema.safeParse(id).success) return fail("Listing not found.");
   try {
-    const listing = await prisma.marketplaceListing.findUnique({
-      where: { id },
-      select: publicSelect,
-    });
+    const listing = await prisma.$transaction(
+      async (tx) => {
+        const row = await tx.marketplaceListing.findUnique({
+          where: { id },
+          select: publicSelect,
+        });
+        if (
+          !row ||
+          (await tx.accountDeletionJob.findUnique({
+            where: { userId: row.seller.id },
+            select: { id: true },
+          }))
+        )
+          return null;
+        return row;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
     return {
       success: true as const,
       data:
-        listing && listing.currency === "CAD" && listing.status !== "WITHDRAWN" ? projected(listing) : null,
+        listing && listing.currency === "CAD" && listing.status !== "WITHDRAWN"
+          ? projected(listing)
+          : null,
     };
   } catch {
     return fail("Unable to load listing.");
   }
 }
 export async function createListing(userId: string, input: CreateListingInput) {
-  if (!(await checkRateLimit(`listing-write:${userId}`, 30, 60 * 60 * 1000)).allowed) return fail("You are publishing listings too quickly. Please try again later.");
+  if (
+    !(await checkRateLimit(`listing-write:${userId}`, 30, 60 * 60 * 1000))
+      .allowed
+  )
+    return fail(
+      "You are publishing listings too quickly. Please try again later.",
+    );
   const parsed = CreateListingSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   try {
     return await prisma.$transaction(async (tx) => {
       const d = parsed.data;
       if (!(await accountsActive(tx, [userId])))
-        return fail("Your account is being removed. New listings are unavailable.");
+        return fail(
+          "Your account is being removed. New listings are unavailable.",
+        );
       await lock(tx, `gear:${d.gearId}`);
       const gear = await tx.gearItem.findFirst({
         where: { id: d.gearId, userId },
@@ -326,16 +355,26 @@ export async function createListing(userId: string, input: CreateListingInput) {
   }
 }
 export async function reserveListing(userId: string, id: string) {
-  if (!(await checkRateLimit(`listing-reserve:${userId}`, 30, 60 * 60 * 1000)).allowed) return fail("You are reserving gear too quickly. Please try again later.");
+  if (
+    !(await checkRateLimit(`listing-reserve:${userId}`, 30, 60 * 60 * 1000))
+      .allowed
+  )
+    return fail("You are reserving gear too quickly. Please try again later.");
   if (!idSchema.safeParse(id).success) return fail("Listing not found.");
   try {
     return await prisma.$transaction(async (tx) => {
-      const reference = await tx.marketplaceListing.findUnique({ where: { id }, select: { sellerId: true } });
+      const reference = await tx.marketplaceListing.findUnique({
+        where: { id },
+        select: { sellerId: true },
+      });
       if (!reference) return fail("Listing not found.");
       if (!(await accountsActive(tx, [userId, reference.sellerId])))
-        return fail("An account in this reservation is being removed. This item cannot be reserved.");
+        return fail(
+          "An account in this reservation is being removed. This item cannot be reserved.",
+        );
       const listing = await current(tx, id);
-      if (!listing || listing.currency !== "CAD") return fail("Listing not found.");
+      if (!listing || listing.currency !== "CAD")
+        return fail("Listing not found.");
       if (listing.sellerId === userId)
         return fail("You cannot reserve your own gear.");
       if (await blocked(tx, userId, listing.sellerId))
@@ -376,16 +415,87 @@ export async function reserveListing(userId: string, id: string) {
     return fail("Unable to reserve listing. Please try again.");
   }
 }
+export const SaleConfirmationSchema = z
+  .object({
+    buyerId: z.string().uuid(),
+    reservedUntil: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .strict();
+export type SaleConfirmation = z.infer<typeof SaleConfirmationSchema>;
+
+/** Only the seller can read the reservation identity used to confirm a handoff. */
+export async function getSaleConfirmation(userId: string, id: string) {
+  if (!idSchema.safeParse(id).success) return fail("Listing not found.");
+  try {
+    return await prisma.$transaction(
+      async (tx) => {
+        const row = await tx.marketplaceListing.findFirst({
+          where: {
+            id,
+            sellerId: userId,
+            currency: "CAD",
+            status: "RESERVED",
+            reservedUntil: { gt: new Date() },
+          },
+          select: {
+            sellerId: true,
+            reservedById: true,
+            reservedUntil: true,
+            updatedAt: true,
+          },
+        });
+        if (
+          !row ||
+          (await tx.accountDeletionJob.findFirst({
+            where: { userId: { in: [userId, row.reservedById!] } },
+            select: { id: true },
+          }))
+        )
+          return { success: true as const, data: null };
+        return {
+          success: true as const,
+          data: {
+            buyerId: row.reservedById!,
+            reservedUntil: row.reservedUntil!.toISOString(),
+            updatedAt: row.updatedAt.toISOString(),
+          },
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  } catch {
+    return fail("Unable to load sale confirmation.", "UNAVAILABLE");
+  }
+}
+
 async function transition(
   userId: string,
   id: string,
   operation: "cancel" | "withdraw" | "sold",
+  confirmation?: SaleConfirmation,
 ) {
   if (!idSchema.safeParse(id).success) return fail("Listing not found.");
   try {
     return await prisma.$transaction(async (tx) => {
+      if (operation === "sold") {
+        const reference = await tx.marketplaceListing.findUnique({
+          where: { id },
+          select: { sellerId: true },
+        });
+        if (!reference) return fail("Listing not found.");
+        if (
+          !(await accountsActive(tx, [
+            userId,
+            reference.sellerId,
+            confirmation!.buyerId,
+          ]))
+        )
+          return fail("An account in this sale is being removed.", "CONFLICT");
+      }
       const listing = await current(tx, id);
-      if (!listing || (operation === "sold" && listing.currency !== "CAD")) return fail("Listing not found.");
+      if (!listing || (operation === "sold" && listing.currency !== "CAD"))
+        return fail("Listing not found.");
       if (
         operation === "cancel"
           ? listing.reservedById !== userId
@@ -394,8 +504,18 @@ async function transition(
         return fail("Unauthorized to change this listing.");
       if (operation === "cancel" && listing.status !== "RESERVED")
         return fail("There is no active reservation.");
-      if (operation === "sold" && listing.status !== "RESERVED")
-        return fail("Reserve this item with a buyer before marking it sold.");
+      if (
+        operation === "sold" &&
+        (listing.status !== "RESERVED" ||
+          listing.reservedById !== confirmation!.buyerId ||
+          listing.reservedUntil?.toISOString() !==
+            confirmation!.reservedUntil ||
+          listing.updatedAt.toISOString() !== confirmation!.updatedAt)
+      )
+        return fail(
+          "The reservation changed. Refresh before confirming the sale.",
+          "CONFLICT",
+        );
       if (
         operation === "withdraw" &&
         !["ACTIVE", "RESERVED"].includes(listing.status)
@@ -447,22 +567,41 @@ export const cancelReservation = (userId: string, id: string) =>
   transition(userId, id, "cancel");
 export const withdrawListing = (userId: string, id: string) =>
   transition(userId, id, "withdraw");
-export const markSold = (userId: string, id: string) =>
-  transition(userId, id, "sold");
+export async function markSold(userId: string, id: string, input?: unknown) {
+  const parsed = SaleConfirmationSchema.safeParse(input);
+  if (!parsed.success)
+    return fail(
+      "Refresh the listing and confirm the current reservation before marking sold.",
+      "BAD_REQUEST",
+    );
+  return transition(userId, id, "sold", parsed.data);
+}
 export async function openListingConversation(userId: string, id: string) {
   if (!idSchema.safeParse(id).success) return fail("Listing not found.");
   try {
     return await prisma.$transaction(async (tx) => {
-      const reference = await tx.marketplaceListing.findUnique({ where: { id }, select: { sellerId: true, reservedById: true } });
+      const reference = await tx.marketplaceListing.findUnique({
+        where: { id },
+        select: { sellerId: true, reservedById: true },
+      });
       if (!reference) return fail("Listing not found.");
       const accountIds = [userId, reference.sellerId];
-      if (userId === reference.sellerId && reference.reservedById) accountIds.push(reference.reservedById);
+      if (userId === reference.sellerId && reference.reservedById)
+        accountIds.push(reference.reservedById);
       if (!(await accountsActive(tx, accountIds)))
-        return fail("An account in this conversation is being removed. Chat is unavailable.");
+        return fail(
+          "An account in this conversation is being removed. Chat is unavailable.",
+        );
       const listing = await current(tx, id);
-      if (!listing || listing.currency !== "CAD") return fail("Listing not found.");
-      if (userId === listing.sellerId && listing.reservedById !== reference.reservedById)
-        return fail("The reservation changed. Refresh the listing before opening chat.");
+      if (!listing || listing.currency !== "CAD")
+        return fail("Listing not found.");
+      if (
+        userId === listing.sellerId &&
+        listing.reservedById !== reference.reservedById
+      )
+        return fail(
+          "The reservation changed. Refresh the listing before opening chat.",
+        );
       const buyerId =
         userId === listing.sellerId ? listing.reservedById : userId;
       if (!buyerId) return fail("No buyer has reserved this item yet.");
@@ -484,60 +623,124 @@ export async function openListingConversation(userId: string, id: string) {
 }
 export async function getMyListings(userId: string) {
   try {
-    const rows = await prisma.marketplaceListing.findMany({
-      where: { sellerId: userId },
-      select: {
-        ...publicSelect,
-        gearId: true,
-        reservedBy: { select: identity },
-        conversations: { select: { id: true, marketplaceBuyerId: true } },
-      },
-      orderBy: { createdAt: "desc" },
-      take: 100,
-    });
-    return {
-      success: true as const,
-      data: rows.map(({ conversations, ...row }) => {
-        const listing = projected(row);
-        const reservedBy = listing.status === "RESERVED" ? row.reservedBy : null;
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return fail("This account is being removed.", "FORBIDDEN");
+        const rows = await tx.marketplaceListing.findMany({
+          where: { sellerId: userId, currency: "CAD" },
+          select: {
+            ...publicSelect,
+            gearId: true,
+            reservedBy: { select: identity },
+            conversations: { select: { id: true, marketplaceBuyerId: true } },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 100,
+        });
+        const hiddenBuyers = new Set(
+          (
+            await tx.accountDeletionJob.findMany({
+              where: {
+                userId: {
+                  in: rows.flatMap((row) =>
+                    row.reservedBy ? [row.reservedBy.id] : [],
+                  ),
+                },
+              },
+              select: { userId: true },
+            })
+          ).map((job) => job.userId),
+        );
         return {
-          ...listing,
-          reservedBy,
-          conversationId: reservedBy
-            ? conversations.find((c) => c.marketplaceBuyerId === reservedBy.id)?.id ?? null
-            : null,
+          success: true as const,
+          data: rows.map(({ conversations, ...row }) => {
+            const listing = projected(row);
+            const reservedBy =
+              listing.status === "RESERVED" &&
+              row.reservedBy &&
+              !hiddenBuyers.has(row.reservedBy.id)
+                ? row.reservedBy
+                : null;
+            return {
+              ...listing,
+              reservedBy,
+              saleConfirmation:
+                reservedBy && listing.reservedUntil
+                  ? {
+                      buyerId: reservedBy.id,
+                      reservedUntil: listing.reservedUntil.toISOString(),
+                      updatedAt: listing.updatedAt.toISOString(),
+                    }
+                  : null,
+              conversationId: reservedBy
+                ? (conversations.find(
+                    (c) => c.marketplaceBuyerId === reservedBy.id,
+                  )?.id ?? null)
+                : null,
+            };
+          }),
         };
-      }),
-    };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   } catch {
     return fail("Unable to load your listings.");
   }
 }
 export async function getMyReservations(userId: string) {
   try {
-    const rows = await prisma.marketplaceListing.findMany({
-      where: {
-        reservedById: userId,
-        status: "RESERVED",
-        reservedUntil: { gt: new Date() },
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return fail("This account is being removed.", "FORBIDDEN");
+        const rows = await tx.marketplaceListing.findMany({
+          where: {
+            reservedById: userId,
+            currency: "CAD",
+            status: "RESERVED",
+            reservedUntil: { gt: new Date() },
+          },
+          select: {
+            ...publicSelect,
+            conversations: {
+              where: { marketplaceBuyerId: userId },
+              select: { id: true },
+            },
+          },
+          orderBy: { updatedAt: "desc" },
+          take: 100,
+        });
+        const hidden = new Set(
+          (
+            await tx.accountDeletionJob.findMany({
+              where: { userId: { in: rows.map((row) => row.seller.id) } },
+              select: { userId: true },
+            })
+          ).map((job) => job.userId),
+        );
+        return {
+          success: true as const,
+          data: rows
+            .filter((row) => !hidden.has(row.seller.id))
+            .map(({ conversations, ...row }) => ({
+              ...row,
+              conversationId: conversations[0]?.id ?? null,
+            })),
+        };
       },
-      select: {
-        ...publicSelect,
-        conversations: {
-          where: { marketplaceBuyerId: userId },
-          select: { id: true },
-        },
-      },
-      orderBy: { updatedAt: "desc" },
-      take: 100,
-    });
-    return {
-      success: true as const,
-      data: rows.map(({ conversations, ...row }) => ({
-        ...row,
-        conversationId: conversations[0]?.id ?? null,
-      })),
-    };
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   } catch {
     return fail("Unable to load your reservations.");
   }
@@ -545,31 +748,51 @@ export async function getMyReservations(userId: string) {
 export async function getMyReservation(userId: string, id: string) {
   if (!idSchema.safeParse(id).success) return fail("Listing not found.");
   try {
-    const row = await prisma.marketplaceListing.findFirst({
-      where: {
-        id,
-        reservedById: userId,
-        status: "RESERVED",
-        reservedUntil: { gt: new Date() },
-      },
-      select: {
-        reservedUntil: true,
-        conversations: {
-          where: { marketplaceBuyerId: userId },
-          select: { id: true },
-        },
-      },
-    });
-    return {
-      success: true as const,
-      data: row
-        ? {
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return fail("This account is being removed.", "FORBIDDEN");
+        const row = await tx.marketplaceListing.findFirst({
+          where: {
+            id,
+            currency: "CAD",
+            reservedById: userId,
+            status: "RESERVED",
+            reservedUntil: { gt: new Date() },
+          },
+          select: {
+            sellerId: true,
+            reservedUntil: true,
+            conversations: {
+              where: { marketplaceBuyerId: userId },
+              select: { id: true },
+            },
+          },
+        });
+        if (
+          !row ||
+          (await tx.accountDeletionJob.findUnique({
+            where: { userId: row.sellerId },
+            select: { id: true },
+          }))
+        )
+          return { success: true as const, data: null };
+        return {
+          success: true as const,
+          data: {
             reservedUntil: row.reservedUntil,
             conversationId: row.conversations[0]?.id ?? null,
-          }
-        : null,
-    };
+          },
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   } catch {
-    return fail("Unable to load reservation.");
+    return fail("Unable to load reservation.", "UNAVAILABLE");
   }
 }

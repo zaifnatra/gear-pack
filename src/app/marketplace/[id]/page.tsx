@@ -1,12 +1,14 @@
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getListing, getMyReservation } from "@/app/actions/marketplace";
+import {
+  getListing,
+  getMyReservation,
+  getSaleConfirmation,
+} from "@/app/actions/marketplace";
 import { getActionUserId } from "@/lib/action-auth";
 import { ListingControls } from "@/components/marketplace/ListingControls";
-import {
-  listingPrice,
-} from "@/components/marketplace/ListingCard";
+import { listingPrice } from "@/components/marketplace/ListingCard";
 import { canOptimizeImage } from "@/lib/images";
 import { ReportButton } from "@/components/safety/ReportDialog";
 export const dynamic = "force-dynamic";
@@ -38,6 +40,14 @@ export default async function ListingPage({
   const ownReservation =
     viewerId && viewerId !== listing.seller.id
       ? await getMyReservation(id)
+      : null;
+  const sale =
+    viewerId === listing.seller.id ? await getSaleConfirmation(id) : null;
+  const saleConfirmation =
+    sale?.data &&
+    sale.data.updatedAt === listing.updatedAt.toISOString() &&
+    sale.data.reservedUntil === listing.reservedUntil?.toISOString()
+      ? sale.data
       : null;
   const image = listing.imageUrl;
   return (
@@ -71,7 +81,14 @@ export default async function ListingPage({
             <h1 className="mt-2 font-heading text-3xl font-semibold">
               {listing.title}
             </h1>
-            {viewerId && viewerId !== listing.seller.id && <ReportButton targetType="MARKETPLACE_LISTING" targetId={id} targetLabel="this listing" label="Report listing" />}
+            {viewerId && viewerId !== listing.seller.id && (
+              <ReportButton
+                targetType="MARKETPLACE_LISTING"
+                targetId={id}
+                targetLabel="this listing"
+                label="Report listing"
+              />
+            )}
             <p className="mt-4 text-2xl font-semibold">
               {listingPrice(listing.priceCents, listing.currency)}{" "}
               <span className="text-sm font-normal text-neutral-500">
@@ -110,6 +127,7 @@ export default async function ListingPage({
                 listing={listing}
                 viewerId={viewerId}
                 reservation={ownReservation?.data || null}
+                saleConfirmation={saleConfirmation}
               />
             )}
           </div>
