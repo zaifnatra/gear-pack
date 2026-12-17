@@ -720,6 +720,7 @@ function ConversationPane({
         }
         const savedReply = composeBeforeEdit.current?.reply;
         if (savedReply && targetDeleted(savedReply)) composeBeforeEdit.current!.reply = null;
+        else if (savedReply && changed.has(savedReply.id)) composeBeforeEdit.current!.reply = changed.get(savedReply.id)!;
         const currentEdit = composer.current.editing;
         if (currentEdit && targetDeleted(currentEdit)) {
           unavailableEdit.current = true;
@@ -816,6 +817,11 @@ function ConversationPane({
       if (!mounted.current || denied.current || generation !== operationGeneration.current || sendOperation.current?.token !== token) return;
       if (!result.success) {
         if (delivery && pendingSendRef.read() !== delivery) return;
+        if (editing && "code" in result && result.code === "CONFLICT") {
+          unavailableEdit.current = true;
+          setEditUnavailable(true);
+          setComposerNotice("This message was deleted. Your edit text is kept. Cancel the edit to return to your previous draft.");
+        }
         if (delivery?.replyId && "code" in result && result.code === "BAD_REQUEST") {
           pendingSendRef.write({ ...delivery, rejected: true });
           deliveryBlocked.current = true;
