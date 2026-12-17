@@ -13,7 +13,7 @@ export interface TripSummary {
   organizerId: string
   imageUrl?: string | null
   participants: { user: { id: string; fullName: string | null; avatarUrl: string | null } }[]
-  _count: { gearList: number }
+  _count: { gearList: number; participants?: number }
 }
 
 export type TripFilter = 'upcoming' | 'past' | 'all'

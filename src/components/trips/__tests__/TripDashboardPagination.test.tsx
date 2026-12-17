@@ -1,0 +1,63 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, it, vi } from "vitest";
+import { TripDashboardView } from "../TripDashboardView";
+import type { TripSummary } from "@/lib/trips";
+const mocks = vi.hoisted(() => ({ page: vi.fn(), invites: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }) }));
+vi.mock("@/app/actions/trips", () => ({ getTripPage: mocks.page, getTripInvitePage: mocks.invites, respondToTripInvite: vi.fn() }));
+vi.mock("../TripCard", () => ({ TripCard: ({ trip }: { trip: TripSummary }) => <div>{trip.name}</div> }));
+vi.mock("../CreateTripModal", () => ({ CreateTripModal: () => null }));
+const trip = (id: string) => ({ id, name: id, location: null, type: "DAY_HIKE", difficulty: "EASY", distance: null, elevationGain: null, organizerId: "owner", startDate: "2099-01-01", endDate: null, participants: [], _count: { gearList: 0 } }) as TripSummary;
+const props = { userId: "owner", initialTrips: [trip("first")], invites: [], counts: { all: 75, upcoming: 60, past: 15 }, nextCursor: "next", initialFilter: "upcoming" as const };
+beforeEach(() => { vi.clearAllMocks(); window.history.replaceState(null, "", "/dashboard/trips?create=true&friend=alex"); });
+it("shows full counts and appends bounded pages without duplicate cards", async () => {
+  mocks.page.mockResolvedValue({ success: true, data: [trip("first"), trip("second")], nextCursor: null });
+  render(<TripDashboardView {...props} />);
+  expect(screen.getByRole("button", { name: /past 15/i })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Load more trips" }));
+  expect(mocks.page).toHaveBeenCalledWith("owner", { filter: "upcoming", query: "", cursor: "next", limit: 30 });
+  expect(await screen.findByText("second")).toBeInTheDocument();
+  expect(screen.getAllByText("first")).toHaveLength(1);
+});
+it("retains cards and cursor on transient failure and permits retry", async () => {
+  mocks.page.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ success: true, data: [trip("second")], nextCursor: null });
+  render(<TripDashboardView {...props} />);
+  await userEvent.click(screen.getByRole("button", { name: "Load more trips" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Retry loading trips" }));
+  expect(await screen.findByText("second")).toBeInTheDocument();
+  expect(screen.getByText("first")).toBeInTheDocument();
+});
+it("preserves search focus and creation parameters while searching every page", async () => {
+  const view = render(<TripDashboardView {...props} />);
+  const input = screen.getByLabelText("Search trips");
+  await userEvent.type(input, "lake");
+  await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+  const url = new URL(mocks.push.mock.calls.at(-1)![0], "https://example.com");
+  expect(url.searchParams.get("q")).toBe("lake");
+  expect(url.searchParams.get("friend")).toBe("alex");
+  expect(url.searchParams.get("create")).toBe("true");
+  view.rerender(<TripDashboardView {...props} initialQuery="lake" initialTrips={[trip("Lake trip")]} />);
+  expect(input).toHaveFocus();
+  expect(screen.getByText("Lake trip")).toBeInTheDocument();
+});
+it.each(["account", "search"])("ignores an old page after %s changes", async change => {
+  let finish!: (value: unknown) => void;
+  mocks.page.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const view = render(<TripDashboardView {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "Load more trips" }));
+  view.rerender(<TripDashboardView {...props} userId={change === "account" ? "other" : "owner"} initialQuery={change === "search" ? "new" : ""} initialTrips={[trip("New results")]} />);
+  await act(async () => finish({ success: true, data: [trip("Private old result")], nextCursor: null }));
+  expect(screen.queryByText("Private old result")).not.toBeInTheDocument();
+  expect(screen.getByText("New results")).toBeInTheDocument();
+});
+it("loads invitations separately and clears both feeds on account denial", async () => {
+  const invite = { id: "invite", name: "Invite trip", organizer: { username: "alex", fullName: null, avatarUrl: null } };
+  mocks.invites.mockResolvedValue({ success: false, code: "FORBIDDEN" });
+  render(<TripDashboardView {...props} invites={[invite]} inviteCursor="invite-next" inviteTotal={40} />);
+  await userEvent.click(screen.getByRole("button", { name: "Load more invitations" }));
+  expect(mocks.invites).toHaveBeenCalledWith("owner", { cursor: "invite-next", limit: 30 });
+  expect(await screen.findByRole("alert")).toHaveTextContent("unavailable for this account");
+  expect(screen.queryByText("first")).not.toBeInTheDocument();
+  expect(screen.queryByText("Invite trip")).not.toBeInTheDocument();
+});
