@@ -104,7 +104,6 @@ async function accountsActive(tx: Prisma.TransactionClient, ids: string[]) {
   return !(await tx.accountDeletionJob.findFirst({
     where: {
       userId: { in: [...new Set(ids)] },
-      status: { in: ["PENDING", "RUNNING", "FAILED"] },
     },
     select: { userId: true },
   }));
@@ -236,14 +235,14 @@ async function lockedRow(
     include: detailInclude,
   });
   if (!row || !(await fullyJoined(tx, row.tripId, [actorId]))) return null;
-  if (
-    !(await accountsActive(tx, [
-      row.trip.organizerId,
-      row.gear.userId,
-      row.carriedById ?? row.gear.userId,
-    ]))
-  )
-    return null;
+  if (!(await accountsActive(tx, [actorId]))) return null;
+  const physicalReturn = returning && row.handedOverAt && !row.returnedAt &&
+    [row.gear.userId, row.carriedById ?? row.gear.userId].includes(actorId);
+  // A completed owner confirmation is read-only and remains safe to retry.
+  const completedReturnRetry = returning && row.returnedAt && actorId === row.gear.userId;
+  if (!physicalReturn && !completedReturnRetry && !(await accountsActive(tx, [
+    row.trip.organizerId, row.gear.userId, row.carriedById ?? row.gear.userId,
+  ]))) return null;
   if (
     ![row.trip.organizerId, row.gear.userId, row.carriedById].includes(actorId)
   )
