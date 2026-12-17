@@ -30,6 +30,7 @@ function tripForViewer<T extends { organizerId: string }>(
 }
 
 export type TripInput = {
+  createKey?: string;
   name: string;
   location?: string;
   latitude?: number;
@@ -65,20 +66,6 @@ export async function createTrip(userId: string, data: TripInput) {
         error: parsed.error.issues[0].message,
       };
     data = parsed.data;
-    const { allowed } = await checkRateLimit(
-      `trip:${userId}`,
-      10,
-      60 * 60 * 1000,
-    );
-    if (!allowed) {
-      return {
-        success: false,
-        data: undefined,
-        error:
-          "You have created too many trips recently. Please wait before creating another.",
-      };
-    }
-
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
       if (
@@ -93,22 +80,41 @@ export async function createTrip(userId: string, data: TripInput) {
           error: "This account is being removed.",
           code: "FORBIDDEN" as const,
         };
+      const fields = {
+        name: data.name,
+        location: data.location || null,
+        latitude: data.latitude ?? null,
+        longitude: data.longitude ?? null,
+        startDate: new Date(data.startDate),
+        endDate: data.endDate ? new Date(data.endDate) : null,
+        type: data.type,
+        difficulty: data.difficulty,
+        distance: data.distance ?? null,
+        elevationGain: data.elevationGain ?? null,
+        description: data.description || null,
+        externalUrl: data.externalUrl || null,
+        visibility: data.visibility || TripVisibility.FRIENDS_ONLY,
+      };
+      const importKey = data.createKey ? `create:${data.createKey.toLowerCase()}` : null;
+      if (importKey) {
+        const existing = await tx.trip.findUnique({ where: { organizerId_importKey: { organizerId: userId, importKey } } });
+        if (existing) {
+          const same = Object.entries(fields).every(([key, value]) => {
+            const saved = existing[key as keyof typeof existing];
+            return value instanceof Date ? saved instanceof Date && value.getTime() === saved.getTime() : saved === value;
+          });
+          return same ? { success: true as const, data: existing } : {
+            success: false as const, data: undefined, error: "This creation key was already used for different trip details.", code: "CONFLICT" as const,
+          };
+        }
+      }
+      if (!(await checkRateLimit(`trip:${userId}`, 10, 60 * 60 * 1000, tx)).allowed)
+        return { success: false as const, data: undefined, error: "You have created too many trips recently. Please wait before creating another.", code: "RATE_LIMITED" as const };
       const trip = await tx.trip.create({
         data: {
           organizer: { connect: { id: userId } },
-          name: data.name,
-          location: data.location || null,
-          latitude: parsed.data.latitude ?? null,
-          longitude: parsed.data.longitude ?? null,
-          startDate: new Date(data.startDate),
-          endDate: data.endDate ? new Date(data.endDate) : null,
-          type: data.type,
-          difficulty: data.difficulty,
-          distance: data.distance ?? null,
-          elevationGain: data.elevationGain ?? null,
-          description: data.description || null,
-          externalUrl: data.externalUrl || null,
-          visibility: data.visibility || "FRIENDS_ONLY",
+          ...fields,
+          importKey,
 
           // Add organizer as a participant automatically
           participants: {

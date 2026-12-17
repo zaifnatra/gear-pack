@@ -23,7 +23,11 @@ const kitSchema = z
 export const ReviewedTripSchema = z
   .object({
     importKey: id,
-    trip: TripSchema,
+    trip: TripSchema.transform(value => {
+      const trip = { ...value };
+      delete trip.createKey;
+      return trip;
+    }),
     friendIds: z.array(id).max(50).default([]),
     gearIds: z.array(id).max(100).default([]),
     sourceTripId: id.optional(),

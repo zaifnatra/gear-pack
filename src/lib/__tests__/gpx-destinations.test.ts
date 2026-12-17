@@ -107,3 +107,9 @@ it.each([
     expect(allTrailsSource(source)).toBe("https://www.alltrails.com/trail/a");
   else expect(allTrailsSource(source)).toBeUndefined();
 });
+
+it('uses a nonempty fallback for a whitespace-only GPX filename', () => {
+  const raw = '<gpx><rte><rtept lat="43" lon="-79"/><rtept lat="43.01" lon="-79"/></rte></gpx>';
+  expect(parseGpxRoute(raw, '   .gpx')).toMatchObject({ name: 'Imported hike', latitude: 43, longitude: -79 });
+  expect(parseGpxRoute(raw, '  Trail loop .gpx')).toMatchObject({ name: 'Trail loop' });
+});
