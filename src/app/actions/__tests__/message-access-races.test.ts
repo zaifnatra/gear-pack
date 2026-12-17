@@ -316,3 +316,55 @@ it.each(['caller', 'organizer', 'member'] as const)('rechecks %s deletion intent
     expect((await prisma.conversationParticipant.findMany({ where: { conversationId: result.conversationId }, select: { userId: true } })).map(person => person.userId).sort()).toEqual([owner.id, friend.id].sort())
   }
 })
+
+it.each(["read", "archive", "retry"] as const)("rechecks %s access after a block before its transaction", async operation => {
+  const sent = (await chat.sendMessage(id, owner.id, "Private retry", undefined, "retry-key")).data!;
+  const unread = operation === "read" ? (await chat.sendMessage(id, friend.id, "Unread marker")).data! : sent;
+  const marker = await prisma.conversationParticipant.findUniqueOrThrow({ where: { userId_conversationId: { userId: owner.id, conversationId: id } } });
+  const original = prisma.$transaction.bind(prisma);
+  vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+    await blockUser(friend.id, owner.id);
+    return original(callback);
+  }) as never);
+  const result = operation === "read" ? await chat.markAsRead(id, owner.id, unread.id)
+    : operation === "archive" ? await chat.archiveConversation(id, owner.id)
+    : await chat.sendMessage(id, owner.id, "Private retry", undefined, "retry-key");
+  expect(result).toMatchObject({ success: false, code: "FORBIDDEN" });
+  expect(result).not.toHaveProperty("data");
+  expect(await prisma.conversationParticipant.findUniqueOrThrow({ where: { id: marker.id } })).toMatchObject({ lastReadSequence: marker.lastReadSequence, isArchived: false });
+});
+it.each(["PENDING", "RUNNING", "FAILED", "COMPLETE"] as const)("denies read and archive mutations for %s lifecycle callers", async status => {
+  const sent = (await chat.sendMessage(id, friend.id, "Unread")).data!;
+  await prisma.accountDeletionJob.create({ data: { userId: owner.id, status } });
+  expect(await chat.markAsRead(id, owner.id, sent.id)).toMatchObject({ code: "FORBIDDEN" });
+  expect(await chat.archiveConversation(id, owner.id)).toMatchObject({ code: "FORBIDDEN" });
+  expect(await prisma.conversationParticipant.findUniqueOrThrow({ where: { userId_conversationId: { userId: owner.id, conversationId: id } } })).toMatchObject({ lastReadSequence: 0, isArchived: false });
+});
+it("returns idempotent retries without charging the send limit or duplicating delivery", async () => {
+  const sent = await chat.sendMessage(id, owner.id, "Retry me", undefined, "same-id");
+  gate.mockClear();
+  gate.mockResolvedValue({ allowed: false });
+  expect(await chat.sendMessage(id, owner.id, "Retry me", undefined, "same-id")).toMatchObject({ success: true, data: { id: sent.data!.id } });
+  expect(gate).not.toHaveBeenCalled();
+  expect(await chat.sendMessage(id, owner.id, "Changed payload", undefined, "same-id")).toMatchObject({ success: false, error: "Message identifier already used.", code: "CONFLICT" });
+  expect(await prisma.message.count()).toBe(1);
+});
+it.each(["archive-first", "send-first"])("orders archive and reopening by the messages lock: %s", async order => {
+  let locked!: () => void, release!: () => void;
+  const acquired = new Promise<void>(resolve => { locked = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const original = prisma.$transaction.bind(prisma);
+  vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => original(async tx => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`messages:${id}`}, 0))::text AS locked`;
+    locked();
+    await held;
+    return callback(tx);
+  })) as never);
+  const first = order === "archive-first" ? chat.archiveConversation(id, owner.id) : chat.sendMessage(id, friend.id, "Reopen");
+  await acquired;
+  const second = order === "archive-first" ? chat.sendMessage(id, friend.id, "Reopen") : chat.archiveConversation(id, owner.id);
+  release();
+  expect((await first).success).toBe(true);
+  expect((await second).success).toBe(true);
+  expect(await prisma.conversationParticipant.findUniqueOrThrow({ where: { userId_conversationId: { userId: owner.id, conversationId: id } } })).toMatchObject({ isArchived: order === "send-first" });
+});

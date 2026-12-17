@@ -630,6 +630,50 @@ describe("chat controls", () => {
     );
     expect(screen.getByText("Older history")).toBeInTheDocument();
   });
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("clears private content and drafts on read marker %s", async code => {
+    let finish!: (value: unknown) => void;
+    mocks.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mocks.messages.mockResolvedValue({ success: true, data: [{ id: "private-read", content: "Private read text", senderId: "friend", sender: { id: "friend", username: "friend", fullName: null, avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), reactions: [] }], nextCursor: "older" });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await screen.findByText("Private read text");
+    await waitFor(() => expect(finish).toBeTruthy());
+    await userEvent.type(screen.getByLabelText("Message"), "Private read draft");
+    await act(async () => finish({ success: false, code, error: "Read access unavailable" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Read access unavailable");
+    expect(screen.queryByText("Private read text")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toHaveValue("");
+    expect(screen.getByLabelText("Message")).toBeDisabled();
+  });
+  it("ignores a late read success after another operation denies access", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mocks.messages.mockResolvedValue({ success: true, data: [{ id: "private-read", content: "Private read text", senderId: "friend", sender: { id: "friend", username: "friend", fullName: null, avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), reactions: [] }] });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await screen.findByText("Private read text");
+    await waitFor(() => expect(finish).toBeTruthy());
+    mocks.send.mockResolvedValueOnce({ success: false, code: "FORBIDDEN", error: "Send access unavailable" });
+    await userEvent.type(screen.getByLabelText("Message"), "Draft");
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByRole("alert");
+    const count = mocks.conversations.mock.calls.length;
+    await act(async () => finish({ success: true }));
+    expect(mocks.conversations).toHaveBeenCalledTimes(count);
+    expect(screen.getByLabelText("Message")).toBeDisabled();
+  });
+  it("ignores a late read success after switching chats", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mocks.conversations.mockResolvedValue({ success: true, data: [conversation, { ...conversation, id: "second-read", name: "Other crew" }] });
+    mocks.messages.mockResolvedValue({ success: true, data: [{ id: "private-read", content: "Private read text", senderId: "friend", sender: { id: "friend", username: "friend", fullName: null, avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), reactions: [] }] });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await screen.findByText("Private read text");
+    await waitFor(() => expect(finish).toBeTruthy());
+    await userEvent.click(screen.getByRole("button", { name: "Open Other crew" }));
+    await screen.findByRole("region", { name: "Chat with Other crew" });
+    const count = mocks.conversations.mock.calls.length;
+    await act(async () => finish({ success: true }));
+    expect(mocks.conversations).toHaveBeenCalledTimes(count);
+  });
   it("marks newly fetched messages read while the conversation remains open", async () => {
     const message = (id: string) => ({
       id,
