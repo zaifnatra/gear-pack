@@ -2,6 +2,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 import { Prisma, type MarketplaceListing } from "@prisma/client";
 import { z } from "zod";
+import { lockFriendshipPair } from "./friendship-lock";
 
 const identity = {
   id: true,
@@ -78,6 +79,7 @@ function projected<T extends { status: string; reservedUntil: Date | null }>(
     : listing;
 }
 async function blocked(tx: Tx, a: string, b: string) {
+  await lockFriendshipPair(tx, a, b);
   return !!(await tx.friendship.findFirst({
     where: {
       status: "BLOCKED",
@@ -87,6 +89,14 @@ async function blocked(tx: Tx, a: string, b: string) {
       ],
     },
     select: { id: true },
+  }));
+}
+async function accountsActive(tx: Tx, ids: string[]) {
+  // Match account deletion's lock order: accounts before closet gear/listings.
+  for (const userId of [...new Set(ids)].sort())
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+  return !(await tx.accountDeletionJob.findFirst({
+    where: { userId: { in: ids } }, select: { id: true },
   }));
 }
 async function tripConflict(tx: Tx, gearId: string, sellerId: string) {
@@ -264,6 +274,8 @@ export async function createListing(userId: string, input: CreateListingInput) {
   try {
     return await prisma.$transaction(async (tx) => {
       const d = parsed.data;
+      if (!(await accountsActive(tx, [userId])))
+        return fail("Your account is being removed. New listings are unavailable.");
       await lock(tx, `gear:${d.gearId}`);
       const gear = await tx.gearItem.findFirst({
         where: { id: d.gearId, userId },
@@ -318,6 +330,10 @@ export async function reserveListing(userId: string, id: string) {
   if (!idSchema.safeParse(id).success) return fail("Listing not found.");
   try {
     return await prisma.$transaction(async (tx) => {
+      const reference = await tx.marketplaceListing.findUnique({ where: { id }, select: { sellerId: true } });
+      if (!reference) return fail("Listing not found.");
+      if (!(await accountsActive(tx, [userId, reference.sellerId])))
+        return fail("An account in this reservation is being removed. This item cannot be reserved.");
       const listing = await current(tx, id);
       if (!listing || listing.currency !== "CAD") return fail("Listing not found.");
       if (listing.sellerId === userId)
@@ -437,8 +453,16 @@ export async function openListingConversation(userId: string, id: string) {
   if (!idSchema.safeParse(id).success) return fail("Listing not found.");
   try {
     return await prisma.$transaction(async (tx) => {
+      const reference = await tx.marketplaceListing.findUnique({ where: { id }, select: { sellerId: true, reservedById: true } });
+      if (!reference) return fail("Listing not found.");
+      const accountIds = [userId, reference.sellerId];
+      if (userId === reference.sellerId && reference.reservedById) accountIds.push(reference.reservedById);
+      if (!(await accountsActive(tx, accountIds)))
+        return fail("An account in this conversation is being removed. Chat is unavailable.");
       const listing = await current(tx, id);
       if (!listing || listing.currency !== "CAD") return fail("Listing not found.");
+      if (userId === listing.sellerId && listing.reservedById !== reference.reservedById)
+        return fail("The reservation changed. Refresh the listing before opening chat.");
       const buyerId =
         userId === listing.sellerId ? listing.reservedById : userId;
       if (!buyerId) return fail("No buyer has reserved this item yet.");
@@ -473,16 +497,17 @@ export async function getMyListings(userId: string) {
     });
     return {
       success: true as const,
-      data: rows.map(({ conversations, ...row }) => ({
-        ...projected(row),
-        reservedBy:
-          row.reservedUntil && row.reservedUntil <= new Date()
-            ? null
-            : row.reservedBy,
-        conversationId:
-          conversations.find((c) => c.marketplaceBuyerId === row.reservedBy?.id)
-            ?.id ?? null,
-      })),
+      data: rows.map(({ conversations, ...row }) => {
+        const listing = projected(row);
+        const reservedBy = listing.status === "RESERVED" ? row.reservedBy : null;
+        return {
+          ...listing,
+          reservedBy,
+          conversationId: reservedBy
+            ? conversations.find((c) => c.marketplaceBuyerId === reservedBy.id)?.id ?? null
+            : null,
+        };
+      }),
     };
   } catch {
     return fail("Unable to load your listings.");

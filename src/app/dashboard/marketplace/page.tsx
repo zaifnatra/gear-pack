@@ -9,6 +9,7 @@ import {
 } from "@/components/marketplace/ListingCard";
 import { canOptimizeImage } from "@/lib/images";
 import type { PublicListing } from "@/lib/services/marketplace";
+import { ReservationDeadline } from "@/components/marketplace/ReservationDeadline";
 function ListingRow({
   listing,
   href,
@@ -16,15 +17,12 @@ function ListingRow({
   buyer,
 }: {
   listing: PublicListing;
-  href: string;
+  href?: string;
   action: string;
   buyer?: string;
 }) {
-  return (
-    <Link
-      href={href}
-      className="flex items-center gap-4 border-b border-neutral-100 py-4 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900"
-    >
+  const content = (
+    <>
       {listing.imageUrl && (
         <Image
           src={listing.imageUrl}
@@ -40,23 +38,28 @@ function ListingRow({
         <p className="mt-1 text-xs text-neutral-500">
           {listingStatus(listing.status)} · {listing.pickupArea}
         </p>
-        {buyer && (
-          <p className="mt-1 text-xs text-neutral-500">Reserved by {buyer}</p>
+        {buyer && <p className="mt-1 text-xs text-neutral-500">Reserved by {buyer}</p>}
+        {listing.status === "RESERVED" && listing.reservedUntil && (
+          <div className="mt-1"><ReservationDeadline until={listing.reservedUntil} /></div>
         )}
       </div>
       <div className="shrink-0 text-right">
         <p className="text-sm font-medium">
           {listingPrice(listing.priceCents, listing.currency)}
           {listing.priceCents > 0 && (
-            <span className="ml-1 text-xs font-normal text-neutral-500">
-              {listing.currency}
-            </span>
+            <span className="ml-1 text-xs font-normal text-neutral-500">{listing.currency}</span>
           )}
         </p>
-        <p className="mt-1 text-xs text-emerald-700">{action}</p>
+        <p className={`mt-1 text-xs ${href ? "text-emerald-700" : "text-neutral-500"}`}>{action}</p>
       </div>
-    </Link>
+    </>
   );
+  const className = "flex items-center gap-4 border-b border-neutral-100 py-4 dark:border-neutral-800";
+  return href ? (
+    <Link href={href} className={`${className} transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-900`}>
+      {content}
+    </Link>
+  ) : <div className={className}>{content}</div>;
 }
 export default async function MyMarketplacePage() {
   const userId = await getActionUserId();
@@ -95,7 +98,7 @@ export default async function MyMarketplacePage() {
             Reservations could not be loaded. Please refresh.
           </p>
         ) : reservations.data?.length ? (
-          reservations.data.map((listing) => (
+          [...reservations.data].sort((a, b) => (a.reservedUntil?.getTime() || 0) - (b.reservedUntil?.getTime() || 0)).map((listing) => (
             <ListingRow
               key={listing.id}
               listing={listing}
@@ -121,19 +124,22 @@ export default async function MyMarketplacePage() {
             Listings could not be loaded. Please refresh.
           </p>
         ) : listings.data?.length ? (
-          listings.data.map((listing) => (
+          [...listings.data].sort((a, b) => {
+            const priority = { RESERVED: 0, ACTIVE: 1, SOLD: 2, WITHDRAWN: 3 };
+            return priority[a.status] - priority[b.status];
+          }).map((listing) => (
             <ListingRow
               key={listing.id}
               listing={listing}
               href={
                 listing.status === "WITHDRAWN"
-                  ? `/dashboard/marketplace/new?gear=${encodeURIComponent(listing.gearId || "")}`
+                  ? listing.gearId ? `/dashboard/marketplace/new?gear=${encodeURIComponent(listing.gearId)}` : undefined
                   : `/marketplace/${listing.id}`
               }
               action={
                 listing.status === "WITHDRAWN"
-                  ? "Republish item"
-                  : "Manage listing"
+                  ? listing.gearId ? "Republish item" : "Closet item removed"
+                  : listing.status === "RESERVED" ? "Arrange pickup" : listing.status === "SOLD" ? "View sale" : "View listing"
               }
               buyer={
                 listing.reservedBy?.fullName || listing.reservedBy?.username

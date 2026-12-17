@@ -2,6 +2,8 @@
 
 In **New trip**, choose friends, continue to trip details, then search for a Canadian place or expand **Import a GPX route**. Select an authorized `.gpx` file under 2 MB. Review the suggested name, location, distance, and elevation before saving. Gear selection still uses the crew's closets.
 
+Without an account, create a trip from the demo crew's closets and choose **Add a destination** on its trip page. Search or import the route there. The destination stays with the demo when packing, navigating, or reloading the tab. Account creation leads to a review of that destination, a fresh trip date, and real gear/friends; sample assignments are never silently copied into an account.
+
 ## Data handling
 
 The browser parses GPX locally; it never uploads the file or stores the track. It saves the name, starting coordinates, calculated distance and elevation gain in existing trip fields. A valid embedded HTTPS AllTrails trail link becomes the optional route source. The link is attribution from the file, not independent verification of the trail. No database migration is needed.

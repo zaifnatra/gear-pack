@@ -69,6 +69,8 @@ sequenceDiagram
 
 Borrowing tracks consent and possession separately. Owners approve lending, carriers accept carrying, and the owner confirms pickup. The carrier requests return; the owner confirms receipt. Outstanding physical loans prevent overlapping use or deletion of the gear, trip, or affected account.
 
+Each trip shows a next action based on the current user's role and recorded gear state. Its link opens the correct packing view and focuses the relevant item. After a trip, recorded returns take priority. Crew details remain available behind a disclosure; progress describes the listed gear rather than a trail-readiness score.
+
 ## Hikes and places
 
 Choose friends first, then search for a Canadian place or import an authorized GPX route in the trip form. A selected place supplies coordinates; GPX supplies the route name, starting point, calculated distance, and elevation gain when every point has elevation. Manual entry remains available. Changing the location clears stale route coordinates and derived measurements. The trip forecast uses its saved coordinates.
@@ -85,6 +87,8 @@ flowchart LR
 ```
 
 GPX track points stay on the device; only trip details are saved. Separate track segments remain separate when measuring distance and gain. Place search uses GeoNames via Open-Meteo, not an AllTrails trail catalog. GPX measurements are estimates; difficulty, walking time, closures, and access conditions are not inferred. See [hike import setup](docs/HIKE_PLANNING.md) for the pinned Scrapling importer and data-source limits.
+
+Guests can also add a destination to their demo trip. Route details survive packing changes and appear in the account import review, alongside a fresh date and explicit mapping to real friends and gear. Review retry identifiers and choices stay available in memory when browser storage writes fail.
 
 ```mermaid
 stateDiagram-v2
@@ -138,6 +142,8 @@ stateDiagram-v2
 ```
 
 Transactions serialize changes per item, and database constraints protect price, ownership references, and reservation state. Public responses exclude private closet notes and buyer identity. Selling and packing use shared locks to avoid conflicting assignments. See [database security](docs/DATABASE_SECURITY.md) for RLS, Storage setup, connection limits, and deployment checks.
+
+Pickup screens show the next action and reservation deadline in the viewer's time zone. Open pickup lists refresh when a hold expires, and seller lists put active pickups first. New listings, reservations, and buyer–seller chats coordinate with account deletion and blocking under database locks. Expired reservations no longer expose the former buyer's conversation in the seller's active listing data.
 
 ## Run locally
 

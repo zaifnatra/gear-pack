@@ -3,6 +3,14 @@ import { getDemoTripSnapshot, readDemoTrip, saveDemoTrip } from "../demo-trip";
 const trip = { friends: ["Alex"], items: [{ id: "tent", carrier: "You", packed: true }] };
 afterEach(() => { vi.unstubAllGlobals(); saveDemoTrip(null); });
 describe("demo trip retention", () => {
+  const destination = { id: 'test-route', kind: 'hike', name: 'Ravine loop', location: '43, -79', latitude: 43, longitude: -79, distanceKm: 2.5, elevationGainMeters: 30, source: 'GPX file' };
+  it('keeps validated destination metadata while excluding raw tracks', () => {
+    saveDemoTrip({ ...trip, destination: { ...destination, trackPoints: [1, 2, 3] } });
+    expect(readDemoTrip(getDemoTripSnapshot())).toEqual({ ...trip, destination });
+  });
+  it.each([{ ...destination, latitude: 91 }, { ...destination, sourceUrl: 'javascript:alert(1)' }])('discards corrupt destination data without losing the crew packing plan', invalid => {
+    expect(readDemoTrip(JSON.stringify({ ...trip, destination: invalid }))).toEqual(trip);
+  });
   it("retains only validated demo data", () => {
     saveDemoTrip(trip);
     expect(readDemoTrip(getDemoTripSnapshot())).toEqual(trip);

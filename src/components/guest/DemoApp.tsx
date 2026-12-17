@@ -19,6 +19,7 @@ import { publicAsset } from "@/lib/public-assets";
 import { DemoMarketplace } from "./DemoMarketplace";
 import { closetGear, DemoClosets, DemoTripBuilder } from "./DemoClosets";
 import { getDemoTripSnapshot, getServerDemoTripSnapshot, readDemoTrip, saveDemoTrip, subscribeDemoTrip } from "@/lib/demo-trip";
+import { DemoDestination } from "./DemoDestination";
 
 type View =
   | "Basecamp"
@@ -175,7 +176,7 @@ export function DemoApp({
   const setCustomGear = (update: Item[] | ((items: Item[]) => Item[])) => {
     const items = typeof update === "function" ? update(customGear) : update;
     if (!items.length) { saveDemoTrip(null); return; }
-    saveDemoTrip({ friends: customFriends, items });
+    saveDemoTrip({ ...storedTrip, friends: customFriends, items });
   };
   const activeGear = selected === "custom" ? customGear : gear;
   const beginTrip = (friends: string[] = []) => {
@@ -237,8 +238,8 @@ export function DemoApp({
   };
   const customTrip = {
     id: "custom",
-    name: "Weekend with the crew",
-    location: customFriends.join(", "),
+    name: storedTrip?.destination?.name || "Weekend with the crew",
+    location: storedTrip?.destination?.location || customFriends.join(", "),
     date: "Dates to decide",
     image: "/header4.jpg",
     crew: [...customFriends, "you"].join(", "),
@@ -657,6 +658,10 @@ export function DemoApp({
                     )}
                   </section>
                   <aside>
+                    {selected === "custom" && storedTrip && <DemoDestination
+                      destination={storedTrip.destination}
+                      onSelect={destination => saveDemoTrip({ ...storedTrip, destination })}
+                    />}
                     {selected === "custom" && (
                       <div className="mb-6 border-b border-neutral-200 pb-6 dark:border-neutral-800">
                         <p className="mb-3 text-sm">Your demo trip is ready. Plan with your real friends next.</p>

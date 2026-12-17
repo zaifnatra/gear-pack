@@ -4,13 +4,22 @@ import {
   type CrewGear,
   type CrewMember,
 } from "@/lib/crew-check";
+import { TripNextStep } from "./TripNextStep";
 
 export function CrewCheck({
   members,
   gear,
+  currentUserId,
+  organizerId,
+  tripEnded,
+  tripId,
 }: {
   members: CrewMember[];
   gear: CrewGear[];
+  currentUserId?: string;
+  organizerId?: string;
+  tripEnded?: boolean;
+  tripId?: string;
 }) {
   const check = checkCrewPacking(members, gear);
   const maxWeight = Math.max(
@@ -34,15 +43,15 @@ export function CrewCheck({
           </h2>
           <p className="mt-1 text-sm text-neutral-500">
             {members.length} joined · {check.packedEntries} of{" "}
-            {check.totalEntries} gear entries packed
+            {check.totalEntries - check.returned.length} active gear entries packed
             {check.returned.length > 0 && ` · ${check.returned.length} returned`}
           </p>
         </div>
         {gear.length > 0 && (
           <span className="text-sm font-medium">
-            {check.pendingCommitments.length ? `${check.pendingCommitments.length} need confirmation`
+            {check.returnsRequested.length ? `${check.returnsRequested.length} ready to return`
+              : check.pendingCommitments.length ? `${check.pendingCommitments.length} ${check.pendingCommitments.length === 1 ? "needs" : "need"} confirmation`
               : check.pickupsToConfirm.length ? `${check.pickupsToConfirm.length} awaiting pickup`
-              : check.returnsRequested.length ? `${check.returnsRequested.length} ready to return`
               : check.returned.length === gear.length ? "Listed gear returned"
               : check.unpacked.length
               ? `${check.unpacked.length} still to pack`
@@ -50,13 +59,16 @@ export function CrewCheck({
           </span>
         )}
       </div>
+      {currentUserId && <TripNextStep members={members} gear={gear} currentUserId={currentUserId} organizerId={organizerId} tripEnded={tripEnded} tripId={tripId} />}
       {gear.length === 0 ? (
         <p className="mt-4 text-sm text-neutral-500">
           Add gear to the trip to see assignments and listed weights.
         </p>
       ) : (
         <>
-          <ul className="mt-4 space-y-3 text-sm">
+          <details className="mt-4">
+          <summary className="cursor-pointer text-sm font-medium">Crew details</summary>
+          <ul className="mt-3 space-y-3 text-sm">
             {check.ownerConfirmations.length > 0 && <li><strong>Owner approval needed.</strong> {check.ownerConfirmations.map(item => item.name).join(", ")}. Owners can approve or decline in the packing list.</li>}
             {check.carrierConfirmations.length > 0 && <li><strong>Carrier confirmation needed.</strong> {check.carrierConfirmations.map(item => item.name).join(", ")}. Each carrier confirms what they will carry.</li>}
             {check.pickupsToConfirm.length > 0 && <li><strong>Confirm pickup.</strong> {check.pickupsToConfirm.map(item => item.name).join(", ")}. The owner confirms after handing the gear to its carrier.</li>}
@@ -123,6 +135,7 @@ export function CrewCheck({
                 </li>
               )}
           </ul>
+          </details>
           <details className="mt-5 border-t border-neutral-200 pt-4 dark:border-neutral-800">
             <summary className="cursor-pointer text-sm font-medium">
               Listed weights by person

@@ -1,11 +1,27 @@
 import { z } from "zod";
 import { closetGear } from "./demo-closets";
+import { allTrailsSource } from "./destinations";
+
+const destinationSchema = z.object({
+  id: z.string().min(1).max(300),
+  kind: z.enum(["hike", "place"]),
+  name: z.string().trim().min(1).max(120),
+  location: z.string().max(200),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  distanceKm: z.number().min(0).max(10000).optional(),
+  elevationGainMeters: z.number().min(0).max(100000).optional(),
+  source: z.enum(["GeoNames via Open-Meteo", "AllTrails GPX export", "GPX file"]),
+  sourceUrl: z.string().max(2048).refine(value => !!allTrailsSource(value)).transform(value => allTrailsSource(value)!).optional(),
+  pointCount: z.number().int().min(2).max(50000).optional(),
+});
 
 const key = "gearpack-demo-trip-v1";
 const listeners = new Set<() => void>();
 let fallback: string | null = null;
 let memoryOnly = false;
 const schema = z.object({
+  destination: destinationSchema.optional().catch(undefined),
   friends: z.array(z.enum(["Alex", "Sam"])).min(1).max(2),
   items: z.array(z.object({
     id: z.enum(["tent", "headlamp", "mug", "stove", "filter", "pack"]),
