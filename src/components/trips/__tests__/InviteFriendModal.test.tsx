@@ -17,6 +17,49 @@ beforeEach(() => {
 })
 
 describe('friend invitations', () => {
+  it.each(['FORBIDDEN', 'CONFLICT'])('hides cached friends while refreshing after %s and removes unavailable targets', async (code) => {
+    let finish!: (value: unknown) => void
+    mocks.friends.mockResolvedValueOnce({ success: true, data: [{ id: 'friend', fullName: 'Maya', username: 'maya', avatarUrl: null }] })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    mocks.invite.mockResolvedValueOnce({ success: false, code, error: 'This invitation is unavailable.' })
+    render(<InviteFriendModal {...props} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Invite Maya' }))
+    expect(screen.queryByRole('button', { name: 'Invite Maya' })).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Loading friends')
+    await act(async () => finish({ success: true, data: [] }))
+    expect(screen.getByText(/No friends to invite/)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('This invitation is unavailable.')
+    expect(mocks.invite).toHaveBeenCalledTimes(1)
+  })
+  it('keeps a denied target disabled when fresh friendship still exists', async () => {
+    mocks.invite.mockResolvedValueOnce({ success: false, code: 'FORBIDDEN', error: 'Blocked by the trip organizer.' })
+    render(<InviteFriendModal {...props} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Invite Maya' }))
+    await waitFor(() => expect(mocks.friends).toHaveBeenCalledTimes(2))
+    const invite = await screen.findByRole('button', { name: 'Invite Maya' })
+    expect(invite).toBeDisabled()
+    await userEvent.click(invite)
+    expect(mocks.invite).toHaveBeenCalledTimes(1)
+  })
+  it('keeps cached actions hidden after a refresh outage and preserves denial on load retry', async () => {
+    mocks.friends.mockResolvedValueOnce({ success: true, data: [{ id: 'friend', fullName: 'Maya', username: 'maya', avatarUrl: null }] })
+      .mockRejectedValueOnce(new Error('offline'))
+    mocks.invite.mockResolvedValueOnce({ success: false, code: 'CONFLICT', error: 'Participant no longer invited.' })
+    render(<InviteFriendModal {...props} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Invite Maya' }))
+    await screen.findByRole('button', { name: 'Retry loading friends' })
+    expect(screen.queryByRole('button', { name: 'Invite Maya' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry loading friends' }))
+    expect(await screen.findByRole('button', { name: 'Invite Maya' })).toBeDisabled()
+  })
+  it.each(['UNAUTHENTICATED', 'NOT_FOUND'])('clears all invitation actions on %s', async (code) => {
+    mocks.invite.mockResolvedValueOnce({ success: false, code, error: 'Invitation access unavailable.' })
+    render(<InviteFriendModal {...props} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Invite Maya' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invitation access unavailable.')
+    expect(screen.queryByRole('button', { name: 'Invite Maya' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/No friends to invite/)).not.toBeInTheDocument()
+  })
   it('keeps an invitation dialog open while sending and retains failures for retry', async () => {
     let finish!: (value: { success: false; error: string }) => void
     mocks.invite.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))

@@ -39,6 +39,9 @@ function InviteFriendSession({
   const [retry, setRetry] = useState(0);
   const [sentInvitations, setSentInvitations] = useState<string[]>([]);
   const [inviteErrors, setInviteErrors] = useState<Record<string, string>>({});
+  const [deniedInvitations, setDeniedInvitations] = useState<string[]>([]);
+  const [accessError, setAccessError] = useState("");
+  const [unavailable, setUnavailable] = useState(false);
   const router = useRouter();
   const busy = useRef(false);
   const mounted = useRef(true);
@@ -82,7 +85,10 @@ function InviteFriendSession({
   }, [isOpen, currentUserId, retry]);
 
   async function handleInvite(friendId: string) {
-    if (busy.current || sentInvitations.includes(invitationKey(friendId)))
+    if (busy.current || loading || loadError || unavailable ||
+      deniedInvitations.includes(invitationKey(friendId)) ||
+      !friends.some((friend) => friend.id === friendId) ||
+      sentInvitations.includes(invitationKey(friendId)))
       return;
     busy.current = true;
     setInviting(friendId);
@@ -95,10 +101,23 @@ function InviteFriendSession({
         toast.success("Invitation sent");
         router.refresh();
       } else {
+        const message = res.error || "Could not send this invitation.";
+        const code = "code" in res ? String(res.code) : "";
+        if (["UNAUTHENTICATED", "NOT_FOUND"].includes(code)) {
+          setUnavailable(true);
+          setFriends([]);
+          setAccessError(message);
+        } else if (["FORBIDDEN", "CONFLICT"].includes(code)) {
+          setDeniedInvitations((ids) => [...ids, invitationKey(friendId)]);
+          setAccessError(message);
+          setLoading(true);
+          setLoadError("");
+          setRetry((value) => value + 1);
+        }
         setInviteErrors((errors) => ({
           ...errors,
           [invitationKey(friendId)]:
-            res.error || "Could not send this invitation.",
+            message,
         }));
       }
     } catch {
@@ -127,7 +146,8 @@ function InviteFriendSession({
           Invite friends to plan the trip together. They can accept from their
           trips or notifications.
         </p>
-        {loading ? (
+        {accessError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{accessError}</p>}
+        {unavailable ? null : loading ? (
           <div role="status" className="text-center text-sm text-neutral-500">
             Loading friends…
           </div>
@@ -188,6 +208,7 @@ function InviteFriendSession({
                     onClick={() => handleInvite(friend.id)}
                     disabled={
                       !!inviting ||
+                      deniedInvitations.includes(invitationKey(friend.id)) ||
                       sentInvitations.includes(invitationKey(friend.id))
                     }
                     className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
