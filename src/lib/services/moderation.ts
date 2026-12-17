@@ -79,12 +79,10 @@ async function canReportTarget(tx: ModerationDb, reporterId: string, input: Repo
   }
 }
 
-export async function createReport(reporterId: string, input: ReportInput): Promise<{success:boolean;code?:"UNAVAILABLE"|"FORBIDDEN";error?:string;data?:{id:string}}> {
+export async function createReport(reporterId: string, input: ReportInput): Promise<{success:boolean;code?:"UNAVAILABLE"|"FORBIDDEN"|"RATE_LIMITED";error?:string;data?:{id:string}}> {
   const parsed = ReportInputSchema.safeParse(input)
   if (!parsed.success) return { success: false, error: 'Choose an accessible item and describe the issue in 500 characters or fewer.' }
   try {
-    const { allowed } = await checkRateLimit(`report:${reporterId}`, 10, 24 * 60 * 60 * 1000)
-    if (!allowed) return { success: false, error: 'You have submitted too many reports recently. Please try again later.' }
     return await prisma.$transaction(async tx => {
       await lockAccounts(tx, [reporterId])
       if (!(await accountActive(tx, reporterId))) return { success: false, error: 'This account is unavailable.', code: 'FORBIDDEN' as const }
@@ -92,6 +90,8 @@ export async function createReport(reporterId: string, input: ReportInput): Prom
       if (!(await canReportTarget(tx, reporterId, parsed.data))) return { success: false, error: 'This content is unavailable or cannot be reported from your account.', code: 'FORBIDDEN' as const }
       const existing = await tx.report.findFirst({ where: { reporterId, targetType: parsed.data.targetType, targetId: parsed.data.targetId, status: 'OPEN' }, select: { id: true } })
       if (existing) return { success: true, data: existing }
+      const { allowed } = await checkRateLimit(`report:${reporterId}`, 10, 24 * 60 * 60 * 1000, tx)
+      if (!allowed) return { success: false, error: 'You have submitted too many reports recently. Please try again later.', code: 'RATE_LIMITED' as const }
       const report = await tx.report.create({ data: { reporterId, ...parsed.data }, select: { id: true } })
       return { success: true, data: report }
     })

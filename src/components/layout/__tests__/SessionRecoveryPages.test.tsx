@@ -8,7 +8,10 @@ vi.mock('@/lib/server-session', () => ({ getCurrentUser: mocks.user }))
 vi.mock('@/components/layout/AppHeader', () => ({ AppHeader: () => <div>Header</div> }))
 vi.mock('@/components/layout/Sidebar', () => ({ Sidebar: () => <div>Sidebar</div> }))
 vi.mock('@/components/layout/BottomNav', () => ({ BottomNav: () => <div>Navigation</div> }))
-vi.mock('next/navigation', () => ({ redirect: (path: string) => { throw new Error(`redirect:${path}`) } }))
+vi.mock('next/navigation', async () => ({
+  ...await vi.importActual<typeof import('next/navigation')>('next/navigation'),
+  redirect: (path: string) => { throw new Error(`redirect:${path}`) },
+}))
 beforeEach(() => vi.clearAllMocks())
 it('lets session outages reach the parent retry boundary from the dashboard layout', async () => {
   mocks.user.mockRejectedValue(new Error('Authentication is temporarily unavailable. Please try again.'))
@@ -31,6 +34,14 @@ it('keeps public marketplace content available when session verification fails',
   expect(screen.getByText('Public gear')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Account' })).toHaveAttribute('href', '/dashboard')
   expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument()
+})
+it.each([
+  'NEXT_REDIRECT;replace;/login;307;',
+  'NEXT_HTTP_ERROR_FALLBACK;404',
+])('preserves marketplace framework control flow for %s', async digest => {
+  const signal = Object.assign(new Error('framework control flow'), { digest })
+  mocks.user.mockRejectedValue(signal)
+  await expect(MarketplaceLayout({ children: <div>Public gear</div> })).rejects.toBe(signal)
 })
 it('personalizes the marketplace after a verified session', async () => {
   mocks.user.mockResolvedValue({ id: 'actor' })
