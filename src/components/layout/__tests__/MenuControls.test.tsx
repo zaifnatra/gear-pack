@@ -180,6 +180,22 @@ describe("header menu controls", () => {
     expect(screen.queryByText("Stale older page")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load older notifications" })).not.toBeInTheDocument();
   });
+
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("shows an error when history badge polling returns %s", async code => {
+    mocks.notifications.mockResolvedValueOnce({ success: true, data: [note], nextCursor: "page" })
+      .mockResolvedValueOnce({ success: true, data: [{ ...note, id: "older", message: "Older private notice", isRead: true }], nextCursor: "next" });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load older notifications" }));
+    await screen.findByText("Older private notice");
+    mocks.count.mockResolvedValue({ success: false, code, count: 0 });
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load notifications.");
+    expect(screen.queryByText("Older private notice")).not.toBeInTheDocument();
+    expect(screen.queryByText("You’re all caught up.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load older notifications" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.notifications.mockResolvedValue({ success: true, data: [note] });

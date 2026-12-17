@@ -107,7 +107,9 @@ function NotificationInbox({ userId }: { userId: string }) {
           setNotifications([]);
           setUnreadCount(0);
           setNextCursor(null);
+          setPageError("");
           browsingHistory.current = false;
+          setError("Could not load notifications.");
         }
       }
     } catch {
