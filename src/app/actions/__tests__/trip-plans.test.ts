@@ -1,11 +1,10 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { Pool } from "pg";
+import { Pool, Client } from "pg";
 import { prisma } from "@/lib/prisma";
 import { cleanDatabase, createTestCategory, createTestUser } from "@/test/db";
 import { createTrip } from "@/lib/services/trips";
-import { blockUser } from "@/lib/services/moderation";
-import { addGearPlanToTrip } from "@/lib/services/tripGear";
+import { addGearPlanToTrip, removeGearFromTrip } from "@/lib/services/tripGear";
 import {
   applyPlannedKit,
   createReviewedTrip,
@@ -125,7 +124,9 @@ describe("reviewed demo import and reusable crew kits", () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
       expect(waiting).toBe(true);
-      expect((await blockUser(friend.id, owner.id)).success).toBe(true);
+      // Publish the friendship change directly: blockUser now serializes accounts,
+      // which this import already holds while the test controls its gear lock.
+      await prisma.friendship.create({ data: { userId: friend.id, friendId: owner.id, status: "BLOCKED" } });
       await blocker.query("COMMIT");
       expect((await pending).success).toBe(false);
       expect(await prisma.trip.count()).toBe(1);
@@ -330,6 +331,66 @@ describe("reviewed demo import and reusable crew kits", () => {
     }
   });
 
+  it.each([false, true])("retains removed draft references when cleanup races a gear removal (partial=%s)", async partial => {
+    const extra = await prisma.gearItem.create({ data: { userId: friend.id, categoryId: friendGear.categoryId, name: "Pot" } });
+    await prisma.tripGear.create({ data: { tripId: sourceId, gearId: extra.id, carriedById: friend.id, ownerApproval: "ACCEPTED", carrierAcceptance: "ACCEPTED", isShared: true } });
+    const chosen = partial ? [friendGear.id, extra.id] : [friendGear.id];
+    const created = await createReviewedTrip(owner.id, input({ sourceTripId: sourceId, gearIds: chosen }));
+    if (!created.success) throw new Error(created.error);
+    await prisma.participant.update({ where: { userId_tripId: { userId: friend.id, tripId: created.tripId } }, data: { status: "ACCEPTED" } });
+    let reached!: () => void, resume!: () => void;
+    const paused = new Promise<void>(resolve => { reached = resolve }), released = new Promise<void>(resolve => { resume = resolve });
+    const original = Client.prototype.query;
+    let intercepted = false;
+    const spy = vi.spyOn(Client.prototype, "query").mockImplementation(function (this: Client, ...args: unknown[]) {
+      const text = typeof args[0] === "string" ? args[0] : (args[0] as { text?: string }).text;
+      // addGearPlanToTrip uses $queryRaw SELECT; final cleanup uses $executeRaw SELECT.
+      if (!intercepted && text?.startsWith("SELECT pg_advisory_xact_lock(hashtext(") && !text.includes("::text")) {
+        intercepted = true;
+        return released.then(() => Reflect.apply(original, this, args));
+      }
+      return Reflect.apply(original, this, args);
+    } as typeof original);
+    let applying: ReturnType<typeof applyPlannedKit> | undefined;
+    try {
+      // Notify when proposal commit is visible and cleanup has been intercepted.
+      applying = applyPlannedKit(owner.id, created.tripId, chosen);
+      await vi.waitFor(async () => {
+        expect(intercepted).toBe(true);
+        expect(await prisma.tripGear.count({ where: { tripId: created.tripId } })).toBe(chosen.length);
+        reached();
+      });
+      await paused;
+      const row = await prisma.tripGear.findUniqueOrThrow({ where: { tripId_gearId: { tripId: created.tripId, gearId: friendGear.id } } });
+      expect(await removeGearFromTrip(row.id, friend.id)).toMatchObject({ success: true });
+      resume();
+      expect(await applying).toMatchObject({ success: false, code: "CONFLICT" });
+      const current = await prisma.trip.findUniqueOrThrow({ where: { id: created.tripId } });
+      expect(current.plannedKit).toEqual([{ gearId: friendGear.id, ownerId: friend.id, quantity: 1, isShared: true }]);
+      expect(await prisma.tripGear.count({ where: { tripId: created.tripId } })).toBe(partial ? 1 : 0);
+    } finally { resume(); await applying; spy.mockRestore(); }
+  });
+  it("waits for a source organizer deletion before creating a reused trip", async () => {
+    await prisma.trip.update({ where: { id: sourceId }, data: { organizerId: outsider.id } });
+    const control = new Client({ connectionString: process.env.DATABASE_URL });
+    await control.connect();
+    let creating: ReturnType<typeof createReviewedTrip> | undefined;
+    try {
+      await control.query("BEGIN");
+      await control.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`account-delete:${outsider.id}`]);
+      await control.query('INSERT INTO "AccountDeletionJob"(id,"userId") VALUES($1,$2)', [randomUUID(), outsider.id]);
+      const { rows: [{ pid }] } = await control.query("SELECT pg_backend_pid() AS pid");
+      creating = createReviewedTrip(owner.id, input({ sourceTripId: sourceId, gearIds: [ownGear.id] }));
+      await vi.waitFor(async () => {
+        await control.query("SELECT pg_stat_clear_snapshot()");
+        expect((await control.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS waiting", [pid])).rows[0].waiting).toBe(true);
+      });
+      await control.query("COMMIT");
+      expect(await creating).toMatchObject({ success: false, code: "FORBIDDEN" });
+      expect(await prisma.trip.count()).toBe(1);
+      expect(await prisma.notification.count()).toBe(0);
+    } finally { await control.query("ROLLBACK"); await creating; await control.end(); }
+  });
   it("retains friend kit proposals until they join and starts fresh commitments", async () => {
     const result = await createReviewedTrip(
       owner.id,

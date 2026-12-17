@@ -426,7 +426,10 @@ function TripPlanReviewSession({
                     <input
                       type="checkbox"
                       checked={selected.includes(item.gearId)}
-                      disabled={context.mode === "kit" && !item.joined}
+                      disabled={
+                        (context.mode === "kit" && !item.joined) ||
+                        (context.mode === "reuse" && item.ownerId !== context.actorId && !friends.includes(item.ownerId))
+                      }
                       onChange={(event) =>
                         updateChoices({
                           selected: event.target.checked
@@ -439,7 +442,9 @@ function TripPlanReviewSession({
                       <span className="block font-medium">{item.name}</span>
                       <span className="text-neutral-500">
                         {item.ownerName}
-                        {context.mode === "kit" && !item.joined
+                        {context.mode === "reuse" && item.ownerId !== context.actorId && !friends.includes(item.ownerId)
+                          ? " · choose this friend first"
+                          : context.mode === "kit" && !item.joined
                           ? " · waiting to join"
                           : context.mode === "reuse" && !item.joined
                             ? " · proposed after they join"

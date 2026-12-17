@@ -7,18 +7,19 @@ import { Modal } from "@/components/ui/Modal";
 import { ReportDialog } from "./ReportDialog";
 
 type UserSafetyControlsProps = {
-  userId: string; name: string; initialBlocked?: boolean; onChanged?: (blocked: boolean) => void;
+  userId: string; name: string; initialBlocked?: boolean; onChanged?: (blocked: boolean) => void; onDenied?: () => void;
 };
 
 export function UserSafetyControls(props: UserSafetyControlsProps) {
   return <UserSafetySession key={JSON.stringify([props.userId, props.initialBlocked])} {...props} />;
 }
 
-function UserSafetySession({ userId, name, initialBlocked, onChanged }: UserSafetyControlsProps) {
+function UserSafetySession({ userId, name, initialBlocked, onChanged, onDenied }: UserSafetyControlsProps) {
   const router = useRouter();
   const [expanded, setExpanded] = useState(initialBlocked !== undefined);
   const [state, setState] = useState<{ userId: string; blocked: boolean } | null>(initialBlocked !== undefined ? { userId, blocked: initialBlocked } : null);
   const [error, setError] = useState("");
+  const [denied, setDenied] = useState(false);
   const [pending, setPending] = useState(false);
   const [confirmation, setConfirmation] = useState(false);
   const [reporting, setReporting] = useState(false);
@@ -34,10 +35,11 @@ function UserSafetySession({ userId, name, initialBlocked, onChanged }: UserSafe
     void getBlockState(userId).then(result => {
       if (cancelled) return;
       if (result.success && result.data) { setState({ userId, blocked: result.data.blockedByYou }); setError(""); }
+      else if ("code" in result && typeof result.code === "string" && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code)) { setDenied(true); onDenied?.(); }
       else setError(result.error || "Could not load safety options.");
     }).catch(() => { if (!cancelled) setError("Could not load safety options."); });
     return () => { cancelled = true; };
-  }, [expanded, userId, verified, retry]);
+  }, [expanded, userId, verified, retry, onDenied]);
   async function changeBlock() {
     if (busy.current || !verified) return;
     busy.current = true; setPending(true); setError("");
@@ -45,12 +47,17 @@ function UserSafetySession({ userId, name, initialBlocked, onChanged }: UserSafe
     try {
       const result = await (blocked ? unblockUser(targetId) : blockUser(targetId));
       if (!mounted.current) return;
-      if (!result.success) { setError(result.error || "Could not update blocking. Please try again."); return; }
+      if (!result.success) {
+        if ("code" in result && typeof result.code === "string" && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code)) { setDenied(true); onDenied?.(); }
+        else setError(result.error || "Could not update blocking. Please try again.");
+        return;
+      }
       setState({ userId: targetId, blocked: !blocked }); setConfirmation(false);
       onChanged?.(!blocked); router.refresh();
     } catch { if (mounted.current) setError("Could not update blocking. Please try again."); }
     finally { busy.current = false; if (mounted.current) setPending(false); }
   }
+  if (denied) return <p role="alert" className="text-sm text-red-700">Safety options are unavailable. Sign in again.</p>;
   return <div className="text-sm">
     <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary className="min-h-11 cursor-pointer py-3 text-neutral-500">Safety options</summary>

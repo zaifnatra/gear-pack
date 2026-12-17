@@ -15,10 +15,15 @@ const mocks = vi.hoisted(() => ({
   message: vi.fn(),
   gear: vi.fn(),
   trip: vi.fn(),
+  friendshipList: vi.fn(),
+  friendshipDelete: vi.fn(),
+  friendshipUpsert: vi.fn(),
+  transaction: vi.fn(),
 }))
 vi.mock('@/lib/prisma', () => {
   const tx = {
     $executeRaw: mocks.lock,
+    friendship: { findMany: mocks.friendshipList, deleteMany: mocks.friendshipDelete, upsert: mocks.friendshipUpsert },
     accountDeletionJob: {
       findUnique: async ({ where }: { where: { userId: string } }) => mocks.jobs.has(where.userId) ? { id: 'job', status: mocks.jobs.get(where.userId) } : null,
       groupBy: async () => [],
@@ -31,15 +36,18 @@ vi.mock('@/lib/prisma', () => {
     gearItem: { findFirst: mocks.gear },
     trip: { count: mocks.trip },
   }
-  return { prisma: { ...tx, $transaction: async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx) } }
+  return { prisma: { ...tx, $transaction: async (callback: (client: typeof tx) => Promise<unknown>, options?: unknown) => { mocks.transaction(options); return callback(tx) } } }
 })
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: async () => ({ allowed: true }) }))
-import { createReport, getModerationReports, isModerator, updateReportStatus, withdrawReportedListing } from '@/lib/services/moderation'
+import { blockUser, unblockUser, getBlockState, getBlockedUsers, createReport, getModerationReports, isModerator, updateReportStatus, withdrawReportedListing } from '@/lib/services/moderation'
 
 const held = { id: 'listing', gearId: 'gear', sellerId: 'seller', reservedById: 'buyer', status: 'RESERVED', title: 'Tent' }
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.jobs.clear()
+  mocks.friendshipList.mockResolvedValue([])
+  mocks.friendshipDelete.mockResolvedValue({ count: 1 })
+  mocks.friendshipUpsert.mockResolvedValue({ id: "block" })
   vi.stubEnv('GEARPACK_MODERATOR_IDS', 'moderator')
   mocks.lock.mockResolvedValue(1)
   mocks.user.mockImplementation(async ({ where }: { where: { id: string } }) => ({ id: where.id }))
@@ -113,5 +121,52 @@ describe('moderation account lifecycle', () => {
     expect(mocks.listingUpdate).not.toHaveBeenCalled()
     expect(mocks.notification).not.toHaveBeenCalled()
     expect(mocks.lock.mock.calls.map(call => call[1])).not.toContain('account-delete:next-buyer')
+  })
+})
+
+
+describe('blocking account lifecycle', () => {
+  it.each(['PENDING', 'RUNNING', 'FAILED', 'COMPLETE'])('denies block reads and writes for %s caller intent', async status => {
+    mocks.jobs.set('caller', status)
+    for (const result of [await getBlockState('caller', 'target'), await getBlockedUsers('caller'), await blockUser('caller', 'target'), await blockUser('caller', 'caller'), await unblockUser('caller', 'target')])
+      expect(result).toMatchObject({ success: false, code: 'FORBIDDEN' })
+    expect(mocks.friendshipList).not.toHaveBeenCalled()
+    expect(mocks.friendshipDelete).not.toHaveBeenCalled()
+    expect(mocks.friendshipUpsert).not.toHaveBeenCalled()
+  })
+  it('denies missing callers without reading relationships', async () => {
+    mocks.user.mockResolvedValue(null)
+    expect(await getBlockState('gone', 'target')).toMatchObject({ code: 'FORBIDDEN' })
+    expect(await getBlockedUsers('gone')).toMatchObject({ code: 'FORBIDDEN' })
+    expect(await blockUser('gone', 'target')).toMatchObject({ code: 'FORBIDDEN' })
+    expect(await unblockUser('gone', 'target')).toMatchObject({ code: 'FORBIDDEN' })
+    expect(mocks.friendshipList).not.toHaveBeenCalled()
+    expect(mocks.friendshipDelete).not.toHaveBeenCalled()
+  })
+  it('locks sorted accounts before the friendship pair and permits protective blocking of deleting targets', async () => {
+    mocks.jobs.set('a-target', 'RUNNING')
+    expect(await blockUser('z-caller', 'a-target')).toEqual({ success: true })
+    expect(mocks.lock.mock.calls.map(call => call[1])).toEqual(['account-delete:a-target', 'account-delete:z-caller', 'friendship:["a-target","z-caller"]'])
+    expect(mocks.friendshipUpsert).toHaveBeenCalled()
+  })
+  it.each(['missing', 'deleting'])('lets an active caller unblock a %s target', async target => {
+    if (target === 'deleting') mocks.jobs.set(target, 'FAILED')
+    mocks.user.mockImplementation(async ({ where }: { where: { id: string } }) => where.id === 'missing' ? null : { id: where.id })
+    expect(await unblockUser('caller', target)).toEqual({ success: true })
+    expect(mocks.friendshipDelete).toHaveBeenCalledWith({ where: { userId: 'caller', friendId: target, status: 'BLOCKED' } })
+    expect(mocks.user).toHaveBeenCalledTimes(1)
+  })
+  it.each([blockUser, unblockUser])('rechecks caller intent after waiting for account locks', async mutate => {
+    mocks.lock.mockImplementationOnce(async () => { mocks.jobs.set('caller', 'PENDING'); return 1 })
+    expect(await mutate('caller', 'target')).toMatchObject({ code: 'FORBIDDEN' })
+    expect(mocks.friendshipDelete).not.toHaveBeenCalled()
+    expect(mocks.friendshipUpsert).not.toHaveBeenCalled()
+    expect(mocks.lock.mock.calls.map(call => call[1])).not.toContain('friendship:["caller","target"]')
+  })
+  it('reads caller validity and block records in one repeatable snapshot', async () => {
+    mocks.friendshipList.mockResolvedValue([{ userId: 'caller', friend: { id: 'target' } }])
+    expect(await getBlockState('caller', 'target')).toMatchObject({ success: true, data: { blockedByYou: true, blockedByOther: false } })
+    expect(await getBlockedUsers('caller')).toMatchObject({ success: true, data: [{ id: 'target' }] })
+    expect(mocks.transaction.mock.calls).toEqual([[{ isolationLevel: 'RepeatableRead' }], [{ isolationLevel: 'RepeatableRead' }]])
   })
 })

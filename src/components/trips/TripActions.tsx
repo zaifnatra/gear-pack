@@ -1,6 +1,6 @@
 "use client";
 
-import { useTransition, useState, useRef } from "react";
+import { useTransition, useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { deleteTrip } from "@/app/actions/trips";
 import { TripChatButton } from "./TripChatButton";
@@ -13,12 +13,21 @@ interface TripActionsProps {
   organizerId: string;
 }
 
-export function TripActions({
+export function TripActions(props: TripActionsProps) {
+  return <TripActionsSession key={JSON.stringify([props.tripId, props.currentUserId, props.organizerId])} {...props} />;
+}
+
+function TripActionsSession({
   tripId,
   currentUserId,
   organizerId,
 }: TripActionsProps) {
   const router = useRouter();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [isPending, startTransition] = useTransition();
   const isOrganizer = currentUserId === organizerId;
 
@@ -35,6 +44,7 @@ export function TripActions({
     startTransition(async () => {
       try {
         const res = await deleteTrip(tripId, currentUserId);
+        if (!mounted.current) return;
         if (res.success) {
           setShowDeleteModal(false);
           router.push("/dashboard/trips");
@@ -43,7 +53,7 @@ export function TripActions({
           setDeleteError(res.error || "Failed to delete trip");
         }
       } catch {
-        setDeleteError("Could not delete this trip. Please try again.");
+        if (mounted.current) setDeleteError("Could not delete this trip. Please try again.");
       } finally { deleting.current = false; }
     });
   };

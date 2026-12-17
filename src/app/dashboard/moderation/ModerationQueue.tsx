@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { updateReportStatus, withdrawReportedListing } from "@/app/actions/moderation";
 import { Modal } from "@/components/ui/Modal";
@@ -12,7 +12,12 @@ export type QueueReport = {
   canWithdrawListing?: boolean;
   reporter: { id: string; username: string; fullName: string | null; avatarUrl: string | null };
 };
-export function ModerationQueue({ reports, status, nextCursor, operationalCounts }: { reports: QueueReport[]; status: Status; nextCursor?: string | null; operationalCounts?: { failedAccountDeletions: number; pendingAccountDeletions: number } }) {
+export function ModerationQueue(props: Parameters<typeof ModerationSession>[0]) {
+  return <ModerationSession key={props.actorId || "moderator"} {...props} />;
+}
+function ModerationSession({ reports, status, nextCursor, operationalCounts }: { actorId?: string; reports: QueueReport[]; status: Status; nextCursor?: string | null; operationalCounts?: { failedAccountDeletions: number; pendingAccountDeletions: number } }) {
+  const [denied, setDenied] = useState(false);
+  if (denied) return <div className="p-6"><h1 className="font-heading text-2xl font-semibold">Review queue</h1><p role="alert" className="mt-4 text-sm text-red-700">Moderator access is unavailable. Sign in again.</p></div>;
   return <div className="mx-auto max-w-3xl space-y-6 p-6">
     <Link className="text-sm text-neutral-500" href="/dashboard/settings">Settings</Link>
     <h1 className="font-heading text-2xl font-semibold">Review queue</h1>
@@ -20,13 +25,15 @@ export function ModerationQueue({ reports, status, nextCursor, operationalCounts
     <p className="text-sm text-neutral-500">Changing a report’s status does not remove the content.</p>
     {operationalCounts && (operationalCounts.failedAccountDeletions > 0 || operationalCounts.pendingAccountDeletions > 0) && <p className="rounded-lg border border-neutral-200 p-4 text-sm dark:border-neutral-800">Account cleanup: {operationalCounts.failedAccountDeletions} failed, {operationalCounts.pendingAccountDeletions} pending.</p>}
     {!reports.length && <p className="py-8 text-sm text-neutral-500">No reports in this queue.</p>}
-    <div className="space-y-4">{reports.map(report => <ReportRow key={`${report.id}:${report.status}`} report={report} />)}</div>
+    <div className="space-y-4">{reports.map(report => <ReportRow key={`${report.id}:${report.status}`} report={report} onDenied={() => setDenied(true)} />)}</div>
     {nextCursor && <Link className="secondary-button" href={`/dashboard/moderation?status=${status}&cursor=${encodeURIComponent(nextCursor)}`}>Next reports</Link>}
   </div>;
 }
-function ReportRow({ report }: { report: QueueReport }) {
+function ReportRow({ report, onDenied }: { report: QueueReport; onDenied: () => void }) {
   const router = useRouter();
   const busy = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<Status | null>(null);
@@ -37,10 +44,14 @@ function ReportRow({ report }: { report: QueueReport }) {
     busy.current = true; setPending(true); setError("");
     try {
       const result = await (withdraw ? withdrawReportedListing(report.id) : updateReportStatus(report.id, status));
-      if (!result.success) setError(result.error || "Could not update this report.");
+      if (!mounted.current) return;
+      if (!result.success) {
+        if ("code" in result && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || "")) onDenied();
+        else setError(result.error || "Could not update this report.");
+      }
       else { setSaved(status); if (withdraw) { setRemoved(true); setRemoving(false); } router.refresh(); }
-    } catch { setError("Could not update this report. Please try again."); }
-    finally { busy.current = false; setPending(false); }
+    } catch { if (mounted.current) setError("Could not update this report. Please try again."); }
+    finally { busy.current = false; if (mounted.current) setPending(false); }
   }
   const current = saved || report.status;
   const targetUrl = report.targetUrl?.startsWith("/") && !report.targetUrl.startsWith("//") && !report.targetUrl.includes("\\") ? report.targetUrl : null;

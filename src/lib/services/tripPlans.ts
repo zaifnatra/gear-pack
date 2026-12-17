@@ -345,7 +345,10 @@ export async function createReviewedTrip(userId: string, input: unknown) {
       );
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`trip-import:${userId}:${data.importKey}`}, 0))`;
-      for (const accountId of [...new Set([userId, ...data.friendIds])].sort())
+      const sourceAccount = data.sourceTripId
+        ? await tx.trip.findUnique({ where: { id: data.sourceTripId }, select: { organizerId: true } })
+        : null;
+      for (const accountId of [...new Set([userId, ...data.friendIds, ...(sourceAccount ? [sourceAccount.organizerId] : [])])].sort())
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${accountId}`}, 0))`;
       if (
         await tx.accountDeletionJob.findUnique({
@@ -627,7 +630,14 @@ export async function applyPlannedKit(
       });
       if (!current)
         return fail("Only the organizer can review this kit.", "FORBIDDEN");
-      await tx.$executeRaw`UPDATE "Trip" SET "plannedKit" = COALESCE((SELECT jsonb_agg(item) FROM jsonb_array_elements(COALESCE("plannedKit", '[]'::jsonb)) item WHERE NOT (item->>'gearId' IN (${Prisma.join(gearIds)}))), '[]'::jsonb) WHERE id = ${tripId} AND "organizerId" = ${userId}`;
+      const present = await tx.tripGear.findMany({
+        where: { tripId, gearId: { in: gearIds } }, select: { gearId: true },
+      });
+      const presentIds = present.map(item => item.gearId);
+      if (presentIds.length)
+        await tx.$executeRaw`UPDATE "Trip" SET "plannedKit" = COALESCE((SELECT jsonb_agg(item) FROM jsonb_array_elements(COALESCE("plannedKit", '[]'::jsonb)) item WHERE NOT (item->>'gearId' IN (${Prisma.join(presentIds)}))), '[]'::jsonb) WHERE id = ${tripId} AND "organizerId" = ${userId}`;
+      if (presentIds.length !== gearIds.length)
+        return fail("Some proposed gear was removed. Its kit choices are retained; review and try again.", "CONFLICT");
       return { success: true as const, tripId };
     });
   } catch {

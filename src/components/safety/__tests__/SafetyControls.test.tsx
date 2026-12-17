@@ -11,6 +11,7 @@ import { ReportButton, ReportDialog } from "../ReportDialog";
 import { UserSafetyControls } from "../UserSafetyControls";
 import { ModerationQueue } from "@/app/dashboard/moderation/ModerationQueue";
 import ModerationPage from "@/app/dashboard/moderation/page";
+import { BlockedUsersList } from "@/app/dashboard/settings/blocked/BlockedUsersList";
 import BlockedUsersPage from "@/app/dashboard/settings/blocked/page";
 import { FriendClosetView } from "@/components/social/FriendClosetView";
 
@@ -424,6 +425,71 @@ describe("moderation queue and unblock destinations", () => {
       "synthetic-report",
       "REVIEWED",
     );
+  });
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("clears the whole queue after %s and ignores another pending row", async code => {
+    let deny!: (value: unknown) => void;
+    let finish!: (value: unknown) => void;
+    mocks.update.mockImplementationOnce(() => new Promise(resolve => { deny = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<ModerationQueue actorId="moderator" reports={[report, { ...report, id: "other", preview: "Other private content" }]} status="OPEN" nextCursor="private-cursor" operationalCounts={{ failedAccountDeletions: 2, pendingAccountDeletions: 1 }} />);
+    const buttons = screen.getAllByRole("button", { name: "Mark reviewed" });
+    await userEvent.click(buttons[0]);
+    await userEvent.click(buttons[1]);
+    await act(async () => deny({ success: false, code }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Moderator access is unavailable");
+    for (const text of ["Synthetic message", "Other private content", "Unwanted messages", /Reported by/, /Account cleanup/]) expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Next reports" })).not.toBeInTheDocument();
+    await act(async () => finish({ success: true }));
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+  it("ignores listing withdrawal after the moderator actor changes", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.withdraw.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const listing = { ...report, targetType: "MARKETPLACE_LISTING", canWithdrawListing: true };
+    const view = render(<ModerationQueue actorId="first" reports={[listing]} status="OPEN" />);
+    await userEvent.click(screen.getByRole("button", { name: "Remove listing" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    view.rerender(<ModerationQueue actorId="second" reports={[listing]} status="OPEN" />);
+    await act(async () => finish({ success: true }));
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove listing" })).toBeEnabled();
+  });
+  it.each(["switch", "unmount"])("ignores review completion after actor %s", async mode => {
+    let finish!: (value: unknown) => void;
+    mocks.update.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<ModerationQueue actorId="first" reports={[report]} status="OPEN" />);
+    await userEvent.click(screen.getByRole("button", { name: "Mark reviewed" }));
+    if (mode === "switch") view.rerender(<ModerationQueue actorId="second" reports={[{ ...report, preview: "New actor report" }]} status="OPEN" />);
+    else view.unmount();
+    await act(async () => finish({ success: true }));
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    if (mode === "switch") expect(screen.getByRole("button", { name: "Mark reviewed" })).toBeEnabled();
+  });
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("clears blocked identities and controls after %s", async code => {
+    mocks.unblock.mockResolvedValueOnce({ success: false, code });
+    render(<BlockedUsersList actorId="member" users={[{ id: "alex", username: "alex", fullName: "Private Alex" }, { id: "sam", username: "sam", fullName: "Private Sam" }]} />);
+    await userEvent.click(screen.getAllByRole("button", { name: "Unblock user" })[0]);
+    await userEvent.click(screen.getByRole("button", { name: "Unblock" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Blocked users are unavailable");
+    expect(screen.queryByText("Private Alex")).not.toBeInTheDocument();
+    expect(screen.queryByText("Private Sam")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+  it("ignores pending unblocking when the blocked-list actor changes", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.unblock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const users = [{ id: "alex", username: "alex", fullName: "Alex" }];
+    const view = render(<BlockedUsersList actorId="first" users={users} />);
+    await userEvent.click(screen.getByRole("button", { name: "Unblock user" }));
+    await userEvent.click(screen.getByRole("button", { name: "Unblock" }));
+    view.rerender(<BlockedUsersList actorId="second" users={users} />);
+    await act(async () => finish({ success: true }));
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Unblock user" })).toBeEnabled();
   });
   it("provides owner-scoped unblock controls in settings and no guest data reads", async () => {
     mocks.blocked.mockResolvedValue({

@@ -53,6 +53,26 @@ beforeEach(() => {
   mocks.apply.mockResolvedValue({ success: true, tripId: "kit-trip" });
 });
 describe("trip plan review", () => {
+  it("requires choosing the gear owner before selecting their reused kit", async () => {
+    const context = {
+      ...base, mode: "reuse" as const, source: { id: "source-trip", name: "Old weekend" },
+      items: [{ ...base.items[0], ownerId: friendId, ownerName: "Maya", name: "Maya's tent", joined: false }],
+    };
+    render(<TripPlanReview context={context} />);
+    const friend = screen.getByRole("checkbox", { name: "Maya" });
+    await userEvent.click(friend);
+    const gear = screen.getByRole("checkbox", { name: /Maya's tent/ });
+    expect(gear).toBeDisabled();
+    expect(gear).not.toBeChecked();
+    expect(screen.getByText(/choose this friend first/)).toBeInTheDocument();
+    await userEvent.click(friend);
+    expect(gear).toBeEnabled();
+    await userEvent.click(gear);
+    expect(gear).toBeChecked();
+    await userEvent.click(friend);
+    expect(gear).toBeDisabled();
+    expect(gear).not.toBeChecked();
+  });
   const route = {
     id: "route",
     kind: "hike",
