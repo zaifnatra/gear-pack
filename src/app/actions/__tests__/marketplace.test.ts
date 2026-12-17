@@ -119,7 +119,7 @@ describe("marketplace security and lifecycle", () => {
       service.createListing(seller.id, input()),
       service.createListing(seller.id, input()),
     ]);
-    expect(results.filter((r) => r.success)).toHaveLength(1);
+    expect(results.filter((r) => r.success)).toHaveLength(2);
     expect(await prisma.marketplaceListing.count()).toBe(1);
   });
   it("blocks self-reservation and either-direction blocked contacts", async () => {

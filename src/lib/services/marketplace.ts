@@ -289,13 +289,6 @@ export async function getListing(id: string) {
   }
 }
 export async function createListing(userId: string, input: CreateListingInput) {
-  if (
-    !(await checkRateLimit(`listing-write:${userId}`, 30, 60 * 60 * 1000))
-      .allowed
-  )
-    return fail(
-      "You are publishing listings too quickly. Please try again later.",
-    );
   const parsed = CreateListingSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   try {
@@ -317,12 +310,13 @@ export async function createListing(userId: string, input: CreateListingInput) {
         return fail(
           "Remove this gear from upcoming trips before listing it for sale.",
         );
-      const existing = await tx.marketplaceListing.findUnique({
+      let existing = await tx.marketplaceListing.findUnique({
         where: { gearId: gear.id },
       });
-      if (existing) await lock(tx, existing.id);
-      if (existing && existing.status !== "WITHDRAWN")
-        return fail("A listing already exists for this item.");
+      if (existing) {
+        await lock(tx, existing.id);
+        existing = await tx.marketplaceListing.findUnique({ where: { gearId: gear.id } });
+      }
       const data = {
         title: d.title ?? gear.name.slice(0, 120),
         description: d.description,
@@ -338,6 +332,14 @@ export async function createListing(userId: string, input: CreateListingInput) {
         reservedById: null,
         reservedUntil: null,
       };
+      if (existing && existing.status !== "WITHDRAWN") {
+        if (existing.status === "ACTIVE" && existing.sellerId === userId &&
+          Object.entries(data).every(([key, value]) => Reflect.get(existing!, key) === value))
+          return { success: true as const, data: await tx.marketplaceListing.findUniqueOrThrow({ where: { id: existing.id }, select: publicSelect }) };
+        return fail("A listing already exists for this item.", "CONFLICT");
+      }
+      if (!(await checkRateLimit(`listing-write:${userId}`, 30, 60 * 60 * 1000, tx)).allowed)
+        return fail("You are publishing listings too quickly. Please try again later.", "RATE_LIMITED");
       const listing = existing
         ? await tx.marketplaceListing.update({
             where: { id: existing.id },
