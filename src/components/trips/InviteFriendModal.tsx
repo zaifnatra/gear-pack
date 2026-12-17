@@ -41,7 +41,7 @@ function InviteFriendSession({
   const [inviteErrors, setInviteErrors] = useState<Record<string, string>>({});
   const [deniedInvitations, setDeniedInvitations] = useState<string[]>([]);
   const [accessError, setAccessError] = useState("");
-  const [unavailable, setUnavailable] = useState(false);
+  const [unavailable, setUnavailable] = useState<{ code: string; error: string } | null>(null);
   const router = useRouter();
   const busy = useRef(false);
   const mounted = useRef(true);
@@ -70,6 +70,7 @@ function InviteFriendSession({
         if (res.success && res.data) {
           setFriends(res.data);
           setLoadError("");
+          setUnavailable((previous) => previous?.code === "UNAUTHENTICATED" ? null : previous);
         } else setLoadError(res.error || "Could not load your friends.");
         setLoading(false);
       })
@@ -104,9 +105,9 @@ function InviteFriendSession({
         const message = res.error || "Could not send this invitation.";
         const code = "code" in res ? String(res.code) : "";
         if (["UNAUTHENTICATED", "NOT_FOUND"].includes(code)) {
-          setUnavailable(true);
+          setUnavailable({ code, error: message });
           setFriends([]);
-          setAccessError(message);
+          return;
         } else if (["FORBIDDEN", "CONFLICT"].includes(code)) {
           setDeniedInvitations((ids) => [...ids, invitationKey(friendId)]);
           setAccessError(message);
@@ -146,7 +147,8 @@ function InviteFriendSession({
           Invite friends to plan the trip together. They can accept from their
           trips or notifications.
         </p>
-        {accessError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{accessError}</p>}
+        {(unavailable || (accessError && (loading || loadError || !friends.some((friend) => inviteErrors[invitationKey(friend.id)] === accessError)))) &&
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">{unavailable?.error || accessError}</p>}
         {unavailable ? null : loading ? (
           <div role="status" className="text-center text-sm text-neutral-500">
             Loading friends…

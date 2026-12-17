@@ -38,6 +38,8 @@ describe('friend invitations', () => {
     await waitFor(() => expect(mocks.friends).toHaveBeenCalledTimes(2))
     const invite = await screen.findByRole('button', { name: 'Invite Maya' })
     expect(invite).toBeDisabled()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('Blocked by the trip organizer.')
     await userEvent.click(invite)
     expect(mocks.invite).toHaveBeenCalledTimes(1)
   })
@@ -59,6 +61,28 @@ describe('friend invitations', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Invitation access unavailable.')
     expect(screen.queryByRole('button', { name: 'Invite Maya' })).not.toBeInTheDocument()
     expect(screen.queryByText(/No friends to invite/)).not.toBeInTheDocument()
+  })
+  it.each(['UNAUTHENTICATED', 'NOT_FOUND'])('rechecks %s recovery on reopening without assuming trip access', async (code) => {
+    let finish!: (value: unknown) => void
+    mocks.invite.mockResolvedValueOnce({ success: false, code, error: 'Invitation access unavailable.' })
+    const view = render(<InviteFriendModal {...props} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Invite Maya' }))
+    await screen.findByRole('alert')
+    view.rerender(<InviteFriendModal {...props} isOpen={false} />)
+    mocks.friends.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    view.rerender(<InviteFriendModal {...props} />)
+    expect(screen.queryByRole('button', { name: 'Invite Maya' })).not.toBeInTheDocument()
+    await act(async () => finish({ success: true, data: [{ id: 'friend', fullName: 'Maya', username: 'maya', avatarUrl: null }] }))
+    if (code === 'UNAUTHENTICATED') {
+      expect(screen.getByRole('button', { name: 'Invite Maya' })).toBeEnabled()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Invite Maya' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Invited Maya' })).toBeDisabled())
+    } else {
+      expect(screen.queryByRole('button', { name: 'Invite Maya' })).not.toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('Invitation access unavailable.')
+      expect(mocks.invite).toHaveBeenCalledTimes(1)
+    }
   })
   it('keeps an invitation dialog open while sending and retains failures for retry', async () => {
     let finish!: (value: { success: false; error: string }) => void
