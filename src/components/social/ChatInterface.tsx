@@ -502,6 +502,11 @@ function ConversationPane({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reply, setReply] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
+  const [composerNotice, setComposerNotice] = useState("");
+  const [editUnavailable, setEditUnavailable] = useState(false);
+  const composer = useRef({ reply, editing });
+  useEffect(() => { composer.current = { reply, editing }; }, [reply, editing]);
+  const unavailableEdit = useRef(false);
   const composeBeforeEdit = useRef<{
     draft: string;
     reply: Message | null;
@@ -516,9 +521,13 @@ function ConversationPane({
     [],
   );
   const cancelEditing = () => {
+    unavailableEdit.current = false;
+    setEditUnavailable(false);
+    setComposerNotice("");
     const original = composeBeforeEdit.current;
     composeBeforeEdit.current = null;
     setDraft(original?.draft || "");
+    composer.current = { reply: original?.reply || null, editing: null };
     setReply(original?.reply || null);
     setEditing(null);
   };
@@ -567,9 +576,13 @@ function ConversationPane({
     setMessages([]);
     setCursor(null);
     revision.current = undefined;
+    composer.current = { reply: null, editing: null };
     setReply(null);
     setEditing(null);
     setReportingMessage(null);
+    setComposerNotice("");
+    setEditUnavailable(false);
+    unavailableEdit.current = false;
     composeBeforeEdit.current = null;
     pendingSend.current = null;
     originalDraftSetter.current("");
@@ -649,6 +662,30 @@ function ConversationPane({
                 result.createdIds,
                 result.removedIds,
               );
+        // Composer targets may be older than the loaded window. Only an explicit
+        // deletion invalidates them; an absent target in a reset is not proof.
+        const changed = new Map(result.data.map(message => [message.id, message]));
+        const removed = new Set(result.removedIds);
+        const targetDeleted = (target: Message) => removed.has(target.id) || !!changed.get(target.id)?.deletedAt;
+        const currentReply = composer.current.reply;
+        if (currentReply) {
+          if (targetDeleted(currentReply)) {
+            composer.current.reply = null;
+            setReply(null);
+            setComposerNotice("The message you were replying to was deleted. Your draft is kept.");
+          } else if (changed.has(currentReply.id)) {
+            composer.current.reply = changed.get(currentReply.id)!;
+            setReply(composer.current.reply);
+          }
+        }
+        const savedReply = composeBeforeEdit.current?.reply;
+        if (savedReply && targetDeleted(savedReply)) composeBeforeEdit.current!.reply = null;
+        const currentEdit = composer.current.editing;
+        if (currentEdit && targetDeleted(currentEdit)) {
+          unavailableEdit.current = true;
+          setEditUnavailable(true);
+          setComposerNotice("This message was deleted. Your edit text is kept. Cancel the edit to return to your previous draft.");
+        }
         loadedMessages.current = next;
         setMessages(next);
         revision.current = result.cursor;
@@ -713,7 +750,7 @@ function ConversationPane({
     }
   };
   const send = async () => {
-    if (denied.current || !draft.trim() || sendBusy.current) return;
+    if (denied.current || unavailableEdit.current || !draft.trim() || sendBusy.current) return;
     const generation = operationGeneration.current;
     sendBusy.current = true;
     const content = draft.trim();
@@ -750,7 +787,9 @@ function ConversationPane({
       if (editing) cancelEditing();
       else {
         setDraft("");
+        composer.current.reply = null;
         setReply(null);
+        setComposerNotice("");
       }
       pendingSend.current = null;
       setEditing(null);
@@ -895,6 +934,10 @@ function ConversationPane({
                 setDraft(composeBeforeEdit.current.draft);
                 composeBeforeEdit.current = null;
               }
+              setComposerNotice("");
+              unavailableEdit.current = false;
+              setEditUnavailable(false);
+              composer.current = { reply: value, editing: null };
               setReply(value);
               setEditing(null);
               inputRef.current?.focus();
@@ -903,6 +946,10 @@ function ConversationPane({
               if (sendBusy.current) return;
               if (!composeBeforeEdit.current)
                 composeBeforeEdit.current = { draft, reply };
+              setComposerNotice("");
+              unavailableEdit.current = false;
+              setEditUnavailable(false);
+              composer.current = { reply: null, editing: value };
               setEditing(value);
               setReply(null);
               setDraft(value.content);
@@ -919,6 +966,7 @@ function ConversationPane({
         ))}
       </div>
       <div className="shrink-0 border-t border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+        {composerNotice && <p role="status" className="mb-2 text-sm text-neutral-500">{composerNotice}</p>}
         {(reply || editing) && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-neutral-100 p-3 text-sm dark:bg-neutral-800">
             <span className="min-w-0 truncate">
@@ -932,7 +980,7 @@ function ConversationPane({
               disabled={sending}
               onClick={() => {
                 if (editing) cancelEditing();
-                else setReply(null);
+                else { composer.current.reply = null; setReply(null); setComposerNotice(""); }
                 inputRef.current?.focus();
               }}
               className="rounded-lg p-2"
@@ -972,7 +1020,7 @@ function ConversationPane({
           <button
             type="submit"
             aria-label={editing ? "Save message" : "Send message"}
-            disabled={!draft.trim() || sending || accessDenied}
+            disabled={!draft.trim() || sending || accessDenied || editUnavailable}
             className="primary-button min-h-11 shrink-0 px-4 py-2.5"
           >
             {sending ? "Sending…" : editing ? "Save" : "Send"}

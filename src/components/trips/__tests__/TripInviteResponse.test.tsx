@@ -34,6 +34,26 @@ describe("deep-linked trip invitation", () => {
       expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips"),
     );
   });
+  it.each(["Join trip", "Decline invitation"])("recovers a lost %s response after a stale retry", async label => {
+    mocks.respond.mockRejectedValueOnce(new Error("lost response")).mockResolvedValueOnce({ success: false, code: "CONFLICT", error: "Invalid invitation" });
+    render(<TripInviteResponse tripId="trip" userId="member" />);
+    await userEvent.click(screen.getByRole("button", { name: label }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    await userEvent.click(screen.getByRole("button", { name: label }));
+    expect(await screen.findByRole("button", { name: "Refresh trip status" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Join trip" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Decline invitation" })).not.toBeInTheDocument();
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+  it("refreshes removed invitations without claiming an answer", async () => {
+    mocks.respond.mockResolvedValue({ success: false, code: "NOT_FOUND", error: "Trip removed" });
+    render(<TripInviteResponse tripId="trip" userId="member" />);
+    await userEvent.click(screen.getByRole("button", { name: "Join trip" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("invitation changed");
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("You’re in.")).not.toBeInTheDocument();
+  });
   it("retains invitation controls on failure", async () => {
     mocks.respond.mockResolvedValue({ success: false, error: "Please retry" });
     render(<TripInviteResponse tripId="trip" userId="member" />);

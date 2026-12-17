@@ -267,6 +267,71 @@ describe("chat controls", () => {
     mocks.message.mockResolvedValue({ success: false });
     mocks.edit.mockResolvedValue({ success: true });
   });
+  it.each(["soft", "hard"] as const)("keeps the reply draft after a %s deleted target syncs", async deletion => {
+    const target = { id: "reply-target", content: "Original target", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
+    mocks.messages.mockResolvedValue({ success: true, data: [target] });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    await userEvent.type(input, "Keep reply draft");
+    await userEvent.click(await screen.findByLabelText("Message options"));
+    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+    mocks.sync.mockResolvedValue({ success: true, data: deletion === "soft" ? [{ ...target, deletedAt: new Date(), content: "This message was deleted" }] : [], removedIds: deletion === "hard" ? [target.id] : [], createdIds: [], cursor: "2" });
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByText("The message you were replying to was deleted. Your draft is kept.")).toBeInTheDocument();
+    expect(input).toHaveValue("Keep reply draft");
+    expect(screen.queryByRole("button", { name: "Cancel reply or edit" })).not.toBeInTheDocument();
+    expect(mocks.send).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(mocks.send).toHaveBeenCalledWith("chat", "owner", "Keep reply draft", undefined, expect.any(String));
+  });
+  it("keeps a deleted edit blocked until explicitly cancelled and restores the compose draft", async () => {
+    const target = { id: "edit-target", content: "Original target", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
+    mocks.messages.mockResolvedValue({ success: true, data: [target] });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    await userEvent.type(input, "Original compose draft");
+    await userEvent.click(await screen.findByLabelText("Message options"));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await userEvent.clear(input); await userEvent.type(input, "Keep edit text");
+    mocks.sync.mockResolvedValue({ success: true, data: [], removedIds: [target.id], createdIds: [], cursor: "2" });
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByText(/Your edit text is kept/)).toBeInTheDocument();
+    expect(input).toHaveValue("Keep edit text");
+    expect(screen.getByRole("button", { name: "Save message" })).toBeDisabled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mocks.edit).not.toHaveBeenCalled(); expect(mocks.send).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel reply or edit" }));
+    expect(input).toHaveValue("Original compose draft");
+    expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+  });
+  it("keeps a reply to an older message when a history reset omits that target", async () => {
+    const target = { id: "reply-target", content: "Original target", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
+    mocks.messages.mockResolvedValue({ success: true, data: [target] });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    await userEvent.type(input, "Keep draft");
+    await userEvent.click(await screen.findByLabelText("Message options"));
+    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+    mocks.sync.mockResolvedValue({ success: true, data: [], removedIds: [], createdIds: [], cursor: "2", reset: true });
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(screen.queryByText("Original target", { selector: "p" })).not.toBeInTheDocument());
+    expect(screen.getByText("Replying to owner: Original target")).toBeInTheDocument();
+    expect(input).toHaveValue("Keep draft");
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+  it("updates selected reply previews without dropping a draft when the target is edited", async () => {
+    const target = { id: "reply-target", content: "Original target", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
+    mocks.messages.mockResolvedValue({ success: true, data: [target] });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    await userEvent.type(input, "Keep draft");
+    await userEvent.click(await screen.findByLabelText("Message options"));
+    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+    mocks.sync.mockResolvedValue({ success: true, data: [{ ...target, content: "Changed target" }], createdIds: [], cursor: "2" });
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(screen.getByText("Replying to owner: Changed target")).toBeInTheDocument());
+    expect(input).toHaveValue("Keep draft");
+  });
   it("restores the compose draft after canceling or saving a message edit, even if the refresh read fails", async () => {
     const own = {
       id: "own-message",
