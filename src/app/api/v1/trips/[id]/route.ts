@@ -12,7 +12,8 @@ export async function GET(request: Request, { params }: Params) {
     const { id } = await params
     const result = await getTrip(id, auth.user.id)
 
-    if (!result?.success || !result.trip) return notFound('Trip not found')
+    if (!result.success) return respond(result)
+    if (!result.trip) return notFound('Trip not found')
 
     return respond(result)
 }

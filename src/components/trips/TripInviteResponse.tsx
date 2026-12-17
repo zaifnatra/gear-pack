@@ -20,6 +20,7 @@ function TripInviteSession({
   userId: string;
 }) {
   const operation = useRef(false);
+  const [stale, setStale] = useState(false);
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<"ACCEPTED" | "DECLINED" | null>(null);
@@ -32,7 +33,7 @@ function TripInviteSession({
   const [error, setError] = useState("");
   const router = useRouter();
   const respond = async (status: "ACCEPTED" | "DECLINED") => {
-    if (operation.current || answer) return;
+    if (operation.current || answer || stale) return;
     operation.current = true;
     setBusy(true);
     setError("");
@@ -40,6 +41,10 @@ function TripInviteSession({
       const result = await respondToTripInvite(tripId, userId, status);
       if (!mounted.current) return;
       if (!result.success) {
+        if ("code" in result && ["CONFLICT", "NOT_FOUND"].includes(result.code || "")) {
+          setStale(true);
+          router.refresh();
+        }
         setError(result.error || "Could not respond to this invitation.");
         return;
       }
@@ -61,7 +66,12 @@ function TripInviteSession({
       <p className="mt-2 text-sm text-neutral-500">
         Join the crew to open its packing list and chat.
       </p>
-      {answer ? (
+      {stale ? (
+        <div className="mt-4 space-y-3">
+          <p role="status" className="text-sm text-neutral-500">This invitation changed. Refresh to check your trip access.</p>
+          <button disabled={busy} className="secondary-button" onClick={() => router.refresh()}>Refresh trip status</button>
+        </div>
+      ) : answer ? (
         <p role="status" className="mt-4 text-sm text-neutral-500">
           {answer === "ACCEPTED" ? "You’re in." : "Invitation declined."}
         </p>

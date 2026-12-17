@@ -19,6 +19,7 @@ const ProfileSchema = z.object({
 type ProfileFormValues = z.infer<typeof ProfileSchema>
 
 interface ProfileFormProps {
+    actorId?: string
     initialData: {
         fullName: string | null
         bio: string | null
@@ -28,11 +29,11 @@ interface ProfileFormProps {
     }
 }
 
-export function ProfileForm({ initialData }: ProfileFormProps) {
-    return <ProfileFormSession key={initialData.username} initialData={initialData} />
+export function ProfileForm({ initialData, actorId }: ProfileFormProps) {
+    return <ProfileFormSession key={actorId || initialData.username} initialData={initialData} actorId={actorId} />
 }
 
-function ProfileFormSession({ initialData }: ProfileFormProps) {
+function ProfileFormSession({ initialData, actorId }: ProfileFormProps) {
     const active = useRef(true)
     useEffect(() => {
         active.current = true
@@ -72,7 +73,7 @@ function ProfileFormSession({ initialData }: ProfileFormProps) {
         try {
             const supabase = createClient()
             const { data: { user }, error: authError } = await supabase.auth.getUser()
-            if (authError || !user) throw new Error('Sign in to upload an image.')
+            if (authError || !user || (actorId !== undefined && user.id !== actorId)) throw new Error('Sign in to this account to upload an image.')
             if (!active.current) return
             const extension = {
                 'image/jpeg': 'jpg',
@@ -116,7 +117,7 @@ function ProfileFormSession({ initialData }: ProfileFormProps) {
         operation.current = 'save'
         setIsPending(true)
         try {
-            const result = await updateProfile(data)
+            const result = await updateProfile(data, actorId)
             if (!active.current) return
             if (result?.error) {
                 toast.error(result.error)

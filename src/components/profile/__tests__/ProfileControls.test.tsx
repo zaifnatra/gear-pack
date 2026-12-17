@@ -152,6 +152,25 @@ describe('profile and account controls', () => {
     expect(screen.getByLabelText('New Password')).toHaveValue('newpassword123')
     expect(screen.getByRole('button', { name: 'Update Password' })).toBeEnabled()
   })
+  it('binds profile saves to the displayed account', async () => {
+    render(<ProfileForm actorId="displayed-owner" initialData={initial} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Save Profile' }))
+    await waitFor(() => expect(mocks.profile).toHaveBeenCalledWith(expect.objectContaining({ fullName: 'Trail Explorer' }), 'displayed-owner'))
+  })
+  it('does not upload an avatar under a different signed-in account', async () => {
+    render(<ProfileForm actorId="displayed-owner" initialData={initial} />)
+    await userEvent.upload(screen.getByLabelText(/Change Avatar/), new File(['image'], 'avatar.png', { type: 'image/png' }))
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledWith('Failed to upload image'))
+    expect(mocks.upload).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Display Name')).toHaveValue('Trail Explorer')
+  })
+  it('binds password changes to the displayed account', async () => {
+    render(<PasswordForm actorId="displayed-owner" />)
+    await userEvent.type(screen.getByLabelText('New Password'), 'password123')
+    await userEvent.type(screen.getByLabelText('Confirm Password'), 'password123')
+    await userEvent.click(screen.getByRole('button', { name: 'Update Password' }))
+    await waitFor(() => expect(mocks.password).toHaveBeenCalledWith('password123', 'displayed-owner'))
+  })
   it('saves profile changes and refreshes the page', async () => {
     render(<ProfileForm initialData={initial} />)
     const name = screen.getByLabelText('Display Name')
@@ -160,7 +179,7 @@ describe('profile and account controls', () => {
     await userEvent.click(screen.getByRole('button', { name: /Save/i }))
     await waitFor(() =>
       expect(mocks.profile).toHaveBeenCalledWith(
-        expect.objectContaining({ fullName: 'New Name', bio: 'Hiker', location: 'Toronto' }),
+        expect.objectContaining({ fullName: 'New Name', bio: 'Hiker', location: 'Toronto' }), undefined,
       ),
     )
     expect(mocks.refresh).toHaveBeenCalled()
@@ -185,7 +204,7 @@ describe('profile and account controls', () => {
     const publicUrl = `https://example.com/avatars/${mocks.upload.mock.calls[0][0]}`
     expect(screen.getByAltText('Avatar preview')).toHaveAttribute('src', publicUrl)
     await userEvent.click(screen.getByRole('button', { name: 'Save Profile' }))
-    await waitFor(() => expect(mocks.profile).toHaveBeenCalledWith(expect.objectContaining({ avatarUrl: publicUrl })))
+    await waitFor(() => expect(mocks.profile).toHaveBeenCalledWith(expect.objectContaining({ avatarUrl: publicUrl }), undefined))
   })
   it('does not upload an avatar after the session expires', async () => {
     mocks.getUser.mockResolvedValue({ data: { user: null }, error: null })
@@ -229,13 +248,19 @@ describe('profile and account controls', () => {
     await userEvent.type(screen.getByLabelText('New Password'), 'password123')
     await userEvent.type(screen.getByLabelText('Confirm Password'), 'password123')
     await userEvent.click(screen.getByRole('button', { name: 'Update Password' }))
-    await waitFor(() => expect(mocks.password).toHaveBeenCalledWith('password123'))
+    await waitFor(() => expect(mocks.password).toHaveBeenCalledWith('password123', undefined))
     expect(screen.getByLabelText('New Password')).toHaveValue('')
   })
   it.each(['Light', 'Dark', 'System'])('changes appearance to %s', async (value) => {
     render(<SettingsView />)
     await userEvent.click(screen.getByRole('button', { name: new RegExp(`^${value}$`, 'i') }))
     expect(mocks.setTheme).toHaveBeenCalledWith(value.toLowerCase())
+  })
+  it('binds deletion confirmation to the displayed account', async () => {
+    render(<SettingsView actorId="displayed-owner" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Account' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, Delete My Account' }))
+    await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith('displayed-owner'))
   })
   it('allows cancellation and surfaces an account-deletion failure', async () => {
     render(<SettingsView />)

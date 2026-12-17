@@ -14,12 +14,12 @@ const ProfileSchema = z.object({
 
 export type ProfileFormValues = z.infer<typeof ProfileSchema>
 
-export async function updateProfile(data: ProfileFormValues) {
+export async function updateProfile(data: ProfileFormValues, expectedActorId?: string) {
     const supabase = await createClient()
 
     const { data: { user }, error: authError } = await supabase.auth.getUser()
 
-    if (authError || !user) {
+    if (authError || !user || (expectedActorId !== undefined && user.id !== expectedActorId)) {
         return { error: 'Unauthorized' }
     }
 
@@ -39,13 +39,13 @@ export async function updateProfile(data: ProfileFormValues) {
     return { success: true }
 }
 
-export async function updatePassword(password: string) {
+export async function updatePassword(password: string, expectedActorId?: string) {
     const supabase = await createClient()
 
     try {
         if (!z.string().min(8).max(128).safeParse(password).success) return { error: 'Use a password between 8 and 128 characters.' }
         const { data: { user }, error: authError } = await supabase.auth.getUser()
-        if (authError || !user) return { error: 'Unauthorized' }
+        if (authError || !user || (expectedActorId !== undefined && user.id !== expectedActorId)) return { error: 'Unauthorized' }
         const { error } = await supabase.auth.updateUser({
             password: password
         })

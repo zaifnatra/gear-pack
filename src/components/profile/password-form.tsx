@@ -18,10 +18,10 @@ const PasswordSchema = z.object({
 type PasswordFormValues = z.infer<typeof PasswordSchema>
 
 export function PasswordForm({ actorId }: { actorId?: string }) {
-    return <PasswordFormSession key={actorId || 'password'} />
+    return <PasswordFormSession key={actorId || 'password'} actorId={actorId} />
 }
 
-function PasswordFormSession() {
+function PasswordFormSession({ actorId }: { actorId?: string }) {
     const mounted = useRef(true)
     useEffect(() => {
         mounted.current = true
@@ -44,7 +44,7 @@ function PasswordFormSession() {
         busy.current = true
         setIsPending(true)
         try {
-            const result = await updatePassword(data.password)
+            const result = await updatePassword(data.password, actorId)
             if (!mounted.current) return
             if (result.error) {
                 toast.error(result.error)
