@@ -293,24 +293,19 @@ export async function sendMessage(
         success: false,
         error: "The message you are replying to is unavailable.",
       };
-    if (clientMessageId) {
-      const existing = await prisma.message.findUnique({
-        where: { senderId_clientMessageId: { senderId, clientMessageId } },
-        include: messageInclude,
-      });
-      if (existing)
-        return existing.conversationId === conversationId &&
-          existing.content === content &&
-          existing.replyToId === (replyToId || null)
-          ? { success: true, data: existing }
-          : { success: false, error: "Message identifier already used." };
-    }
-    const { allowed } = await checkRateLimit(`msg:${senderId}`, 60, 60 * 1000);
-    if (!allowed)
-      return {
+    // A retry hint avoids charging a successful retry again. Only the locked
+    // transaction below may return message data or validate this identifier.
+    const retry = clientMessageId ? await prisma.message.findUnique({
+      where: { senderId_clientMessageId: { senderId, clientMessageId } },
+      select: { id: true },
+    }) : null;
+    if (!retry) {
+      const { allowed } = await checkRateLimit(`msg:${senderId}`, 60, 60 * 1000);
+      if (!allowed) return {
         success: false,
         error: "You are sending messages too quickly. Please slow down.",
       };
+    }
     const message = await prisma.$transaction(async (tx) => {
       // Serialize deliveries per conversation; retries are checked inside this lock.
       if (!(await lockMessageAccess(tx, conversationId, senderId)))
@@ -335,7 +330,7 @@ export async function sendMessage(
           existing.content !== content ||
           existing.replyToId !== (replyToId || null)
         )
-          throw new Error("Message identifier already used");
+          return { invalidIdentifier: true as const };
         return existing;
       }
       const createdAt = new Date();
@@ -379,6 +374,8 @@ export async function sendMessage(
         error: "Unauthorized",
         code: "FORBIDDEN" as const,
       };
+    if ("invalidIdentifier" in message)
+      return { success: false, error: "Message identifier already used.", code: "CONFLICT" as const };
     if ("invalidReply" in message)
       return {
         success: false,
@@ -398,16 +395,15 @@ export async function archiveConversation(
   userId: string,
 ) {
   try {
-    await prisma.conversationParticipant.update({
-      where: {
-        userId_conversationId: {
-          userId,
-          conversationId,
-        },
-      },
-      data: { isArchived: true },
+    return await prisma.$transaction(async tx => {
+      if (!(await lockMessageAccess(tx, conversationId, userId)))
+        return { success: false, error: "This conversation is unavailable.", code: "FORBIDDEN" as const };
+      await tx.conversationParticipant.update({
+        where: { userId_conversationId: { userId, conversationId } },
+        data: { isArchived: true },
+      });
+      return { success: true };
     });
-    return { success: true };
   } catch {
     return { success: false, error: "Failed to archive" };
   }
@@ -932,33 +928,35 @@ export async function markAsRead(
   throughMessageId?: string,
 ) {
   try {
-    if (!(await isConversationParticipant(conversationId, userId)))
-      return { success: false, error: "Unauthorized" };
-    const latest = throughMessageId
-      ? await prisma.message.findFirst({
-          where: { id: throughMessageId, conversationId },
-          select: { createdAt: true, sequence: true },
-        })
-      : await prisma.message.findFirst({
-          where: { conversationId },
-          orderBy: { sequence: "desc" },
-          select: { createdAt: true, sequence: true },
+    return await prisma.$transaction(async tx => {
+      if (!(await lockMessageAccess(tx, conversationId, userId)))
+        return { success: false, error: "This conversation is unavailable.", code: "FORBIDDEN" as const };
+      const latest = throughMessageId
+        ? await tx.message.findFirst({
+            where: { id: throughMessageId, conversationId },
+            select: { createdAt: true, sequence: true },
+          })
+        : await tx.message.findFirst({
+            where: { conversationId },
+            orderBy: { sequence: "desc" },
+            select: { createdAt: true, sequence: true },
+          });
+      if (throughMessageId && !latest)
+        return { success: false, error: "Invalid read marker" };
+      if (latest)
+        await tx.conversationParticipant.updateMany({
+          where: {
+            userId,
+            conversationId,
+            lastReadSequence: { lt: latest.sequence },
+          },
+          data: {
+            lastReadAt: latest.createdAt,
+            lastReadSequence: latest.sequence,
+          },
         });
-    if (throughMessageId && !latest)
-      return { success: false, error: "Invalid read marker" };
-    if (latest)
-      await prisma.conversationParticipant.updateMany({
-        where: {
-          userId,
-          conversationId,
-          lastReadSequence: { lt: latest.sequence },
-        },
-        data: {
-          lastReadAt: latest.createdAt,
-          lastReadSequence: latest.sequence,
-        },
-      });
-    return { success: true };
+      return { success: true };
+    });
   } catch {
     return { success: false, error: "Could not mark conversation read." };
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isCalendarDay, isCalendarDateOrTimestamp } from "../calendar-date";
+import { isCalendarDay, isCalendarDateOrTimestamp, normalizeCalendarTimestamp } from "../calendar-date";
 import { TripSchema } from "../api/schemas";
 import { parseTripReviewChoices } from "../trip-plan-draft";
 import { createGuestPlan, GuestPlanSchema } from "../guest-plan";
@@ -65,9 +65,9 @@ describe("real calendar dates", () => {
     "2028-02-29T12:30:00+0530",
     "2028-02-29T12:30",
     "2028-02-29T12:30:00",
-  ])("preserves supported ISO timestamp %s", (date) => {
+  ])("accepts and normalizes supported ISO timestamp %s", (date) => {
     expect(isCalendarDateOrTimestamp(date)).toBe(true);
-    expect(TripSchema.parse({ ...trip, startDate: date }).startDate).toBe(date);
+    expect(TripSchema.parse({ ...trip, startDate: date }).startDate).toBe(normalizeCalendarTimestamp(date));
     expect(isCalendarDay(date)).toBe(false);
   });
   it.each([
@@ -114,3 +114,13 @@ describe("real calendar dates", () => {
     ).toBe(true);
   });
 });
+
+it('normalizes unzoned trip timestamps before comparing date ranges', () => {
+  expect(TripSchema.parse({ ...trip, startDate: '2028-02-29T12:30', endDate: '2028-02-29T12:30:01.123' })).toMatchObject({
+    startDate: '2028-02-29T12:30Z', endDate: '2028-02-29T12:30:01.123Z',
+  })
+  expect(TripSchema.parse({ ...trip, startDate: '2028-02-29' }).startDate).toBe('2028-02-29')
+  expect(TripSchema.parse({ ...trip, startDate: '2028-02-29T12:30:00.123-0500' }).startDate).toBe('2028-02-29T12:30:00.123-0500')
+  expect(TripSchema.safeParse({ ...trip, startDate: '2028-02-29T12:00', endDate: '2028-02-29T06:00-05:00' }).success).toBe(false)
+  expect(TripSchema.safeParse({ ...trip, startDate: '2028-02-29T12:00', endDate: '2028-02-29T07:00-05:00' }).success).toBe(true)
+})

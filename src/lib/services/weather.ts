@@ -1,5 +1,5 @@
 import { fetchWeatherForecast, geocodeLocationName } from "@/lib/ai/open-meteo";
-import { isCalendarDateOrTimestamp } from "@/lib/calendar-date";
+import { isCalendarDateOrTimestamp, normalizeCalendarTimestamp } from "@/lib/calendar-date";
 
 export interface TripWeather {
   tempMax?: number;
@@ -91,8 +91,8 @@ export async function getTripWeather(
       !isCalendarDateOrTimestamp(lastDate)
     )
       return { error: "Choose a valid date range." };
-    const start = Date.parse(startDate);
-    const end = Date.parse(lastDate);
+    const start = Date.parse(normalizeCalendarTimestamp(startDate));
+    const end = Date.parse(normalizeCalendarTimestamp(lastDate));
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
       return { error: "Choose a valid date range." };
     // 1. Geocode

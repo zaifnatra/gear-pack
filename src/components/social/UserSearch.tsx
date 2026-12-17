@@ -1,7 +1,7 @@
 "use client";
 
 import type { UserSearchResult } from "@/types/entities";
-import { useState, useTransition, useRef } from "react";
+import { useState, useTransition, useRef, useEffect } from "react";
 import { searchUsers, sendFriendRequest } from "@/app/actions/social";
 import { useRouter } from "next/navigation";
 import { refreshInbox } from "@/lib/hooks/use-visible-polling";
@@ -12,6 +12,17 @@ interface UserSearchProps {
 }
 
 export function UserSearch({ currentUserId }: UserSearchProps) {
+  return <UserSearchSession key={currentUserId} currentUserId={currentUserId} />;
+}
+
+function UserSearchSession({ currentUserId }: UserSearchProps) {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const latestSearch = useRef(0);
   const router = useRouter();
   const sending = useRef(new Set<string>());
@@ -37,12 +48,12 @@ export function UserSearch({ currentUserId }: UserSearchProps) {
     startTransition(async () => {
       try {
         const res = await searchUsers(val.trim(), currentUserId);
-        if (request !== latestSearch.current) return;
+        if (!mounted.current || request !== latestSearch.current) return;
         if (res.success && res.data) setResults(res.data);
         else setSearchError(res.error || "Could not search users. Try again.");
         setSearched(true);
       } catch {
-        if (request === latestSearch.current) {
+        if (mounted.current && request === latestSearch.current) {
           setSearchError("Could not search users. Try again.");
           setSearched(true);
         }
@@ -57,11 +68,13 @@ export function UserSearch({ currentUserId }: UserSearchProps) {
     setAddErrors((previous) => ({ ...previous, [userId]: "" }));
     try {
       const res = await sendFriendRequest(currentUserId, userId);
+      if (!mounted.current) return;
       if (!res.success) throw new Error(res.error || "Could not send request.");
       setSentIds((prev) => new Set(prev).add(userId));
       refreshInbox();
       router.refresh();
     } catch (error) {
+      if (!mounted.current) return;
       setAddErrors((previous) => ({
         ...previous,
         [userId]:
@@ -69,11 +82,13 @@ export function UserSearch({ currentUserId }: UserSearchProps) {
       }));
     } finally {
       sending.current.delete(userId);
-      setPendingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(userId);
-        return next;
-      });
+      if (mounted.current) {
+        setPendingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(userId);
+          return next;
+        });
+      }
     }
   };
 

@@ -3,6 +3,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { UserSearch } from "@/components/social/UserSearch";
 import { act } from "@testing-library/react";
 const navigation = vi.hoisted(() => ({ refresh: vi.fn() }));
+const inbox = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock("@/lib/hooks/use-visible-polling", () => ({
+  refreshInbox: inbox.refresh,
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: navigation.refresh }),
 }));
@@ -144,5 +148,93 @@ describe("UserSearch", () => {
     expect(navigation.refresh).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Add Friend" }));
     expect(await screen.findByRole("button", { name: "Sent" })).toBeDisabled();
+  });
+
+  it.each(["success", "rejection"])(
+    "discards a pending search %s after the account changes",
+    async (outcome) => {
+      const { searchUsers } = await import("@/app/actions/social");
+      let finish!: (value: Awaited<ReturnType<typeof searchUsers>>) => void;
+      let reject!: (reason: Error) => void;
+      vi.mocked(searchUsers).mockImplementationOnce(
+        () =>
+          new Promise((resolve, fail) => {
+            finish = resolve;
+            reject = fail;
+          }),
+      );
+      const { rerender } = render(<UserSearch currentUserId="user-1" />);
+      fireEvent.change(screen.getByLabelText("Search people"), {
+        target: { value: "old account" },
+      });
+      rerender(<UserSearch currentUserId="user-3" />);
+      expect(screen.getByLabelText("Search people")).toHaveValue("");
+      fireEvent.change(screen.getByLabelText("Search people"), {
+        target: { value: "bo" },
+      });
+      await screen.findByText("Bob Trail");
+      await act(async () => {
+        if (outcome === "success") finish({ success: true, data: [] });
+        else reject(new Error("Old account search failed."));
+      });
+      expect(screen.getByText("Bob Trail")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(searchUsers).toHaveBeenLastCalledWith("bo", "user-3");
+    },
+  );
+
+  it.each([
+    ["account change", "success"],
+    ["account change", "failure"],
+    ["account change", "rejection"],
+    ["unmount", "success"],
+    ["unmount", "failure"],
+    ["unmount", "rejection"],
+  ])("ignores a pending request after %s (%s)", async (departure, outcome) => {
+    const { sendFriendRequest } = await import("@/app/actions/social");
+    let finish!: (value: Awaited<ReturnType<typeof sendFriendRequest>>) => void;
+    let reject!: (reason: Error) => void;
+    vi.mocked(sendFriendRequest).mockImplementationOnce(
+      () =>
+        new Promise((resolve, fail) => {
+          finish = resolve;
+          reject = fail;
+        }),
+    );
+    const { rerender, unmount } = render(<UserSearch currentUserId="user-1" />);
+    fireEvent.change(screen.getByLabelText("Search people"), {
+      target: { value: "bo" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Add Friend" }));
+    expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    if (departure === "unmount") unmount();
+    else {
+      rerender(<UserSearch currentUserId="user-3" />);
+      expect(screen.getByLabelText("Search people")).toHaveValue("");
+      fireEvent.change(screen.getByLabelText("Search people"), {
+        target: { value: "bo" },
+      });
+      await screen.findByText("Bob Trail");
+    }
+    await act(async () => {
+      if (outcome === "rejection") reject(new Error("Old request rejected."));
+      else
+        finish(
+          outcome === "success"
+            ? { success: true }
+            : { success: false, error: "Old request failed." },
+        );
+    });
+    expect(navigation.refresh).not.toHaveBeenCalled();
+    expect(inbox.refresh).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    if (departure === "account change") {
+      expect(screen.getByRole("button", { name: "Add Friend" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Add Friend" }));
+      expect(await screen.findByRole("button", { name: "Sent" })).toBeDisabled();
+      expect(sendFriendRequest).toHaveBeenLastCalledWith("user-3", "user-2");
+      expect(navigation.refresh).toHaveBeenCalledTimes(1);
+      expect(inbox.refresh).toHaveBeenCalledTimes(1);
+    }
   });
 });

@@ -29,5 +29,10 @@ export function isCalendarDateOrTimestamp(value: string): boolean {
     (value[16] === ":" && Number(value.slice(17, 19)) > 59)
   )
     return false;
-  return Number.isFinite(Date.parse(value));
+  return Number.isFinite(Date.parse(normalizeCalendarTimestamp(value)));
+}
+
+/** Calendar days stay days; timestamps without an explicit zone use UTC. */
+export function normalizeCalendarTimestamp(value: string): string {
+  return value.length > 10 && !/(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? `${value}Z` : value;
 }

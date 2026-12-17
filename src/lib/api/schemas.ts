@@ -5,7 +5,7 @@ import {
   TripVisibility,
 } from "@prisma/client";
 import { z } from "zod";
-import { isCalendarDateOrTimestamp } from "@/lib/calendar-date";
+import { isCalendarDateOrTimestamp, normalizeCalendarTimestamp } from "@/lib/calendar-date";
 
 const HttpUrlSchema = z
   .string()
@@ -37,15 +37,17 @@ export const TripSchema = z
     longitude: z.number().min(-180).max(180).optional(),
     startDate: z
       .string()
-      .refine(isCalendarDateOrTimestamp, "Enter a valid start date."),
+      .refine(isCalendarDateOrTimestamp, "Enter a valid start date.")
+      .transform(normalizeCalendarTimestamp),
     endDate: z
       .string()
       .refine(isCalendarDateOrTimestamp, "Enter a valid end date.")
+      .transform(normalizeCalendarTimestamp)
       .optional(),
     type: z.enum(TripType),
     difficulty: z.enum(Difficulty),
     distance: z.number().min(0).optional(),
-    elevationGain: z.number().min(0).optional(),
+    elevationGain: z.number().int().min(0).max(2147483647).optional(),
     description: z.string().max(2000).optional(),
     externalUrl: HttpUrlSchema.optional(),
     visibility: z.enum(TripVisibility).optional(),

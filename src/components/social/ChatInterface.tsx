@@ -558,37 +558,6 @@ function ConversationPane({
       version.current++;
     };
   }, []);
-  const markVisibleRead = useCallback(
-    async (latest?: Message) => {
-      const scroll = scrollRef.current;
-      if (
-        !latest ||
-        !scroll ||
-        scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 100 ||
-        document.visibilityState === "hidden" ||
-        latest.id === readThrough.current ||
-        latest.id === readingId.current
-      )
-        return;
-      readingId.current = latest.id;
-      try {
-        const result = await markAsRead(
-          conversation.id,
-          currentUserId,
-          latest.id,
-        );
-        if (result.success && mounted.current) {
-          readThrough.current = latest.id;
-          refreshInbox();
-        }
-      } catch {
-        /* Read status will retry when the visible conversation refreshes. */
-      } finally {
-        readingId.current = "";
-      }
-    },
-    [conversation.id, currentUserId],
-  );
   const clearPrivateMessages = useCallback((message: string) => {
     operationGeneration.current++;
     requestVersion.current++;
@@ -607,6 +576,42 @@ function ConversationPane({
     setLoaded(true);
     setError(message);
   }, []);
+  const markVisibleRead = useCallback(
+    async (latest?: Message) => {
+      const scroll = scrollRef.current;
+      if (
+        denied.current ||
+        !latest ||
+        !scroll ||
+        scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 100 ||
+        document.visibilityState === "hidden" ||
+        latest.id === readThrough.current ||
+        latest.id === readingId.current
+      )
+        return;
+      const generation = operationGeneration.current;
+      readingId.current = latest.id;
+      try {
+        const result = await markAsRead(
+          conversation.id,
+          currentUserId,
+          latest.id,
+        );
+        if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
+        if (!result.success && "code" in result && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
+          clearPrivateMessages(result.error || "This conversation is unavailable.");
+        if (result.success) {
+          readThrough.current = latest.id;
+          refreshInbox();
+        }
+      } catch {
+        /* Read status will retry when the visible conversation refreshes. */
+      } finally {
+        readingId.current = "";
+      }
+    },
+    [conversation.id, currentUserId, clearPrivateMessages],
+  );
   const refresh = useCallback(async () => {
     if (syncBusy.current || olderBusy.current) return;
     syncBusy.current = true;
