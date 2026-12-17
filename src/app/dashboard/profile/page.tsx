@@ -29,6 +29,7 @@ export default async function ProfilePage() {
 
             <div className="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
                 <ProfileForm
+                    actorId={dbUser.id}
                     initialData={{
                         fullName: dbUser.fullName,
                         bio: dbUser.bio,
