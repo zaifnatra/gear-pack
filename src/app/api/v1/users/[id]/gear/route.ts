@@ -14,11 +14,13 @@ export async function GET(request: Request, { params }: Params) {
   if ('response' in auth) return auth.response;
 
   const { id } = await params;
+  const search = new URL(request.url).searchParams;
   return respond(
     await getFriendClosetPage(
       id,
       auth.user.id,
-      new URL(request.url).searchParams.get("cursor") ?? undefined,
+      search.get("cursor") ?? undefined,
+      { query: search.get('q') ?? undefined, category: search.get('category') ?? undefined },
     ),
   );
 }

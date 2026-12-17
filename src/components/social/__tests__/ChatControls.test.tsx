@@ -143,6 +143,65 @@ describe("chat controls", () => {
     await act(async () => { reject(new Error("Offline")); });
     expect(mocks.error).not.toHaveBeenCalled();
   });
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("clears the private inbox when archive returns %s", async code => {
+    mocks.archive.mockResolvedValueOnce({ success: false, code, error: "Inbox unavailable" });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await userEvent.type(await screen.findByLabelText("Message"), "Private draft");
+    mocks.conversations.mockResolvedValue({ success: false, code, error: "Inbox unavailable" });
+    await userEvent.click(screen.getByRole("button", { name: "Archive Weekend crew" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Inbox unavailable");
+    expect(screen.queryByLabelText("Message")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Weekend crew" })).not.toBeInTheDocument();
+    mocks.conversations.mockResolvedValue({ success: true, data: [conversation] });
+    fireEvent(document, new Event("visibilitychange"));
+    await userEvent.click(await screen.findByRole("button", { name: "Open Weekend crew" }));
+    expect(await screen.findByLabelText("Message")).toHaveValue("");
+  });
+  it("clears private chats after an unauthenticated create", async () => {
+    mocks.create.mockResolvedValueOnce({ success: false, code: "UNAUTHENTICATED", error: "Sign in again" });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await userEvent.type(await screen.findByLabelText("Message"), "Private draft");
+    mocks.conversations.mockResolvedValue({ success: false, code: "UNAUTHENTICATED", error: "Sign in again" });
+    await userEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Alex$/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Start Chat (1)" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign in again");
+    expect(screen.queryByLabelText("Message")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Weekend crew" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Alex$/ })).not.toBeInTheDocument();
+  });
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("clears private chats after a friend-list %s denial", async code => {
+    mocks.friends.mockResolvedValueOnce({ success: false, code, error: "Account unavailable" });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await userEvent.type(await screen.findByLabelText("Message"), "Private draft");
+    mocks.conversations.mockResolvedValue({ success: false, code, error: "Account unavailable" });
+    await userEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Account unavailable");
+    expect(screen.queryByLabelText("Message")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Weekend crew" })).not.toBeInTheDocument();
+  });
+  it("refreshes stale chat friends and preserves the group name and authorized draft", async () => {
+    const alex = { id: "friend", username: "alex", fullName: "Alex", avatarUrl: null };
+    const sam = { id: "sam", username: "sam", fullName: "Sam", avatarUrl: null };
+    mocks.friends.mockResolvedValueOnce({ success: true, data: [alex, sam] }).mockResolvedValueOnce({ success: true, data: [sam] }).mockResolvedValueOnce({ success: true, data: [alex, sam] });
+    mocks.create.mockResolvedValueOnce({ success: false, code: "FORBIDDEN", error: "Choose current friends" });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await userEvent.type(await screen.findByLabelText("Message"), "Authorized draft");
+    await userEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Alex$/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Sam$/ }));
+    await userEvent.type(screen.getByLabelText("Group name (optional)"), "Camp crew");
+    await userEvent.click(screen.getByRole("button", { name: "Start Chat (2)" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Alex$/ })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /Sam$/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Start Chat (1)" })).toBeEnabled();
+    expect(screen.getByLabelText("Message")).toHaveValue("Authorized draft");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel new conversation" }));
+    await userEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Alex$/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Sam$/ }));
+    expect(screen.getByLabelText("Group name (optional)")).toHaveValue("Camp crew");
+  });
   it("prevents duplicate archives and preserves a newly opened conversation", async () => {
     let finish!: (value: { success: boolean }) => void;
     mocks.archive.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));

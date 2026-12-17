@@ -120,7 +120,7 @@ describe("friend closet server boundary", () => {
   it("does not request gear after friendship access is denied", async () => {
     mocks.gear.mockResolvedValue({ success: false, code: "FORBIDDEN" });
     await FriendClosetPage({ params: Promise.resolve({ userId: "friend" }) });
-    expect(mocks.gear).toHaveBeenCalledWith("friend", "viewer");
+    expect(mocks.gear).toHaveBeenCalledWith("friend", "viewer", undefined, { query: undefined, category: undefined });
     expect(mocks.availability).not.toHaveBeenCalled();
   });
   it("projects only the authorized owner's loaded gear availability without buyer data", async () => {

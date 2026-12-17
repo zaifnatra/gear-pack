@@ -178,7 +178,12 @@ function ChatSession({
     try {
       const result = await getFriends(currentUserId);
       if (version !== friendRequestVersion.current) return;
-      if (result.success && result.data) setFriends(result.data);
+      if (result.success && result.data) {
+        setFriends(result.data);
+        const ids = new Set(result.data.map(friend => friend.id));
+        setSelected(previous => previous.filter(id => ids.has(id)));
+      } else if ("code" in result && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
+        clearPrivateInbox(result.error || "This inbox is unavailable.");
       else setFriendError(result.error || "Could not load friends.");
     } catch {
       if (version === friendRequestVersion.current)
@@ -186,7 +191,7 @@ function ChatSession({
     } finally {
       if (version === friendRequestVersion.current) setLoadingFriends(false);
     }
-  }, [currentUserId]);
+  }, [currentUserId, clearPrivateInbox]);
   useEffect(() => {
     mounted.current = true;
     const session = sessionRevision;
@@ -214,7 +219,12 @@ function ChatSession({
       );
       if (!mounted.current || session !== sessionRevision.current) return;
       if (!result.success || !result.data) {
-        toast.error(result.error || "Could not start chat.");
+        if ("code" in result && result.code === "UNAUTHENTICATED")
+          clearPrivateInbox(result.error || "This inbox is unavailable.");
+        else {
+          toast.error(result.error || "Could not start chat.");
+          if ("code" in result && result.code === "FORBIDDEN") await loadFriends();
+        }
         return;
       }
       const conversation = result.data;
@@ -242,7 +252,9 @@ function ChatSession({
       const result = await archiveConversation(id, currentUserId);
       if (!mounted.current || session !== sessionRevision.current) return;
       if (!result.success) {
-        toast.error(result.error || "Could not archive conversation.");
+        if ("code" in result && ["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
+          clearPrivateInbox(result.error || "This inbox is unavailable.");
+        else toast.error(result.error || "Could not archive conversation.");
         return;
       }
       setConversations((previous) =>

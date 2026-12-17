@@ -1,5 +1,9 @@
 ## Current verification — December 17, 2026
 
+PR #71 merged as `36f531b` and deployed. Stable verification passed 1114 client/unit tests and 806 server tests; build, TypeScript, lint and exact-head GitHub CI passed. Production verification passed 200 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts.
+
+PR #72 merged as `1228e54` and deployed. Stable verification passed 1117 client/unit tests and 822 server tests; build, TypeScript, lint and exact-head GitHub CI passed. Production verification passed 200 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts.
+
 PR #70 merged as `a68faa1` and deployed. Stable verification passed 1110 client/unit tests and 793 server tests; build, TypeScript, lint and exact-head GitHub CI passed. Production verification passed 200 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts.
 
 PR #69 merged as `0583083` and deployed. Stable verification passed 1091 client/unit tests and 793 server tests; build, TypeScript, lint and exact-head GitHub CI passed. Production verification passed 200 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts.
