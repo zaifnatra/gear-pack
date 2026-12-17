@@ -110,6 +110,8 @@ function ListingControlsSession({
     try {
       if (action === "reserve") {
         const result = await reserveListing(listing.id, viewerId);
+        if (!active.current) return;
+        if (!result.success && clearPrivateContext(result)) return;
         if (!current()) return;
         if (!result.success || !result.data) {
           if (clearPrivateContext(result)) return;
@@ -124,6 +126,8 @@ function ListingControlsSession({
         setReservedUntil(result.data.listing.reservedUntil);
       } else if (action === "chat") {
         const result = await openListingConversation(listing.id, viewerId);
+        if (!active.current) return;
+        if (!result.success && clearPrivateContext(result)) return;
         if (!current()) return;
         if (
           !result.success ||
@@ -147,6 +151,8 @@ function ListingControlsSession({
             : await { cancel: cancelReservation, withdraw: withdrawListing }[
                 action
               ](listing.id, viewerId);
+        if (!active.current) return;
+        if (!result.success && clearPrivateContext(result)) return;
         if (!current()) return;
         if (!result.success) {
           if (clearPrivateContext(result)) return;

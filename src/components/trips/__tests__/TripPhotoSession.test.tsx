@@ -5,13 +5,13 @@ import { TripDetailsHeader } from "@/app/dashboard/trips/[id]/TripDetailsHeader"
 import type { TripDetails } from "@/types/entities";
 
 const mocks = vi.hoisted(() => ({
-  save: vi.fn(), refresh: vi.fn(), callbacks: [] as ((url: string) => Promise<void>)[],
+  save: vi.fn(), refresh: vi.fn(), callbacks: [] as ((url: string, isCurrent?: () => boolean) => Promise<void>)[],
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mocks.refresh }) }));
 vi.mock("@/app/actions/trips", () => ({ updateTripImage: mocks.save }));
 vi.mock("@/app/actions/weather", () => ({ getTripWeather: async () => null }));
 vi.mock("@/components/trips/InviteFriendModal", () => ({ InviteFriendModal: () => null }));
-vi.mock("@/components/ui/ImageUpload", () => ({ ImageUpload: ({ onUploadComplete }: { onUploadComplete: (url: string) => Promise<void> }) => { mocks.callbacks.push(onUploadComplete); return null; } }));
+vi.mock("@/components/ui/ImageUpload", () => ({ ImageUpload: ({ onUploadComplete }: { onUploadComplete: (url: string, isCurrent?: () => boolean) => Promise<void> }) => { mocks.callbacks.push(onUploadComplete); return null; } }));
 const trip = {
   id: "trip", organizerId: "owner", name: "Weekend hike", location: "Ontario",
   startDate: new Date("2027-02-01"), endDate: null, participants: [],
@@ -44,4 +44,23 @@ it.each(["card", "header"])("does not refresh after a %s photo save finishes on 
   view.unmount();
   await act(async () => { finish({ success: true }); await saving; });
   expect(mocks.refresh).not.toHaveBeenCalled();
+});
+
+it.each(["card", "header"])("keeps a %s retry open after an expired image save finishes", async (kind) => {
+  let finish!: (value: { success: true }) => void;
+  mocks.save.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(kind === "card"
+    ? <TripCard trip={trip} currentUserId="owner" />
+    : <TripDetailsHeader trip={trip as unknown as TripDetails} currentUserId="owner" />);
+  fireEvent.click(screen.getByRole("button", { name: kind === "card" ? "Change cover for Weekend hike" : "Change trip cover" }));
+  const upload = mocks.callbacks.at(-1)!;
+  let current = true;
+  const oldSave = upload("https://example.com/old.jpg", () => current);
+  current = false;
+  await act(async () => { finish({ success: true }); await oldSave; });
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(mocks.refresh).not.toHaveBeenCalled();
+  await act(async () => upload("https://example.com/retry.jpg", () => true));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(mocks.refresh).toHaveBeenCalledTimes(1);
 });

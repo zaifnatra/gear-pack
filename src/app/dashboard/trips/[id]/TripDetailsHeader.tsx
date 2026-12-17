@@ -159,7 +159,7 @@ function TripDetailsHeaderSession({
             onUploadingChange={(busy) => {
               uploading.current = busy;
             }}
-            onUploadComplete={async (url) => {
+            onUploadComplete={async (url, isCurrent = () => true) => {
               if (!active.current)
                 throw new ImageSaveRejectedError("The trip image form was closed.");
               const result = await updateTripImage(trip.id, url, currentUserId);
@@ -167,7 +167,7 @@ function TripDetailsHeaderSession({
                 throw new ImageSaveRejectedError(
                   result.error || "Could not update the cover image.",
                 );
-              if (!active.current) return;
+              if (!active.current || !isCurrent()) return;
               setIsEditImageOpen(false);
               router.refresh();
             }}

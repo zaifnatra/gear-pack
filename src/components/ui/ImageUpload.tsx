@@ -9,7 +9,7 @@ import { ImageSaveRejectedError } from "@/lib/image-upload";
 import { discardQueuedUploads } from "@/lib/upload-cleanup";
 
 interface ImageUploadProps {
-  onUploadComplete: (url: string) => void | Promise<void>;
+  onUploadComplete: (url: string, isCurrent?: () => boolean) => void | Promise<void>;
   initialUrl?: string | null;
   onUploadingChange?: (loading: boolean) => void;
   onUploadCreated?: (upload: { path: string; url: string }) => void;
@@ -23,6 +23,8 @@ export function ImageUpload({
 }: ImageUploadProps) {
   const [isUploading, setIsUploading] = useState(false);
   const active = useRef(true);
+  const attempt = useRef(0);
+  const busy = useRef(false);
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; };
@@ -49,7 +51,7 @@ export function ImageUpload({
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || isUploading) return;
+    if (!file || busy.current) return;
     if (
       !["image/jpeg", "image/png", "image/webp", "image/avif"].includes(
         file.type,
@@ -65,6 +67,10 @@ export function ImageUpload({
     const objectUrl = URL.createObjectURL(file);
     setPreviewUrl(objectUrl);
 
+    busy.current = true;
+    const currentAttempt = ++attempt.current;
+    let expired = false;
+    const current = () => active.current && !expired && attempt.current === currentAttempt;
     setIsUploading(true);
     onUploadingChange?.(true);
     let supabase: ReturnType<typeof createClient> | null = null;
@@ -72,80 +78,117 @@ export function ImageUpload({
     let saveAttempted = false;
     let uploadedUrl: string | null = null;
     let ownerId: string | null = null;
-    try {
-      supabase = createClient();
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
-      if (authError || !user) throw new Error("Sign in to upload an image.");
-      ownerId = user.id;
-      const extension = {
-        "image/jpeg": "jpg",
-        "image/png": "png",
-        "image/webp": "webp",
-        "image/avif": "avif",
-      }[file.type];
-      const filePath = `${user.id}/${crypto.randomUUID()}.${extension}`;
+    const discardLateUpload = () => {
+      if (ownerId && uploadedPath)
+        void discardQueuedUploads(ownerId, [uploadedPath], discardGearUploads).catch(() => {});
+    };
+    const work = async () => {
+      try {
+        supabase = createClient();
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+        if (authError || !user) throw new Error("Sign in to upload an image.");
+        if (!current()) return;
+        ownerId = user.id;
+        const extension = {
+          "image/jpeg": "jpg",
+          "image/png": "png",
+          "image/webp": "webp",
+          "image/avif": "avif",
+        }[file.type];
+        const filePath = `${user.id}/${crypto.randomUUID()}.${extension}`;
 
-      const { error } = await supabase.storage
-        .from("gear")
-        .upload(filePath, file, { contentType: file.type, upsert: false });
+        uploadedPath = filePath;
+        const { error } = await supabase.storage
+          .from("gear")
+          .upload(filePath, file, { contentType: file.type, upsert: false });
 
-      if (error) {
-        throw error;
-      }
-      uploadedPath = filePath;
-
-      // Get Public URL
-      const { data } = supabase.storage.from("gear").getPublicUrl(filePath);
-      uploadedUrl = data.publicUrl;
-      onUploadCreated?.({ path: filePath, url: data.publicUrl });
-
-      saveAttempted = true;
-      if (!active.current)
-        throw new ImageSaveRejectedError("The image form was closed before saving.");
-      await onUploadComplete(data.publicUrl);
-      if (active.current) setPreviewUrl(data.publicUrl);
-      // A confirmed replacement lets the server discard older uncertain uploads
-      // only after checking that no saved image references still use them.
-      if (uncertainObjects.current.size) {
-        const obsolete = [...uncertainObjects.current].filter(path => path !== filePath);
-        if (obsolete.length) {
-          try {
-            const success = await discardQueuedUploads(user.id, obsolete, discardGearUploads);
-            if (success) obsolete.forEach(path => uncertainObjects.current.delete(path));
-          } catch { /* Keep uncertain objects for a later confirmed replacement. */ }
+        if (error) {
+          throw error;
         }
-      }
-    } catch (error) {
-      // Transport failure is ambiguous: a database write may have committed.
-      const uncertainSave = saveAttempted && !(error instanceof ImageSaveRejectedError);
-      if (uploadedPath && uncertainSave) uncertainObjects.current.add(uploadedPath);
-      if (uploadedPath && supabase) {
-        try {
-          if (!saveAttempted) {
-            const { error: cleanupError } = await supabase.storage.from("gear").remove([uploadedPath]);
-            if (cleanupError) console.error("Failed to clean up unused image");
-          } else if (!uncertainSave && ownerId) {
-            const success = await discardQueuedUploads(ownerId, [uploadedPath], discardGearUploads);
-            if (!success) console.error("Failed to clean up unused image");
+        if (!current()) {
+          discardLateUpload();
+          return;
+        }
+
+        // Get Public URL
+        const { data } = supabase.storage.from("gear").getPublicUrl(filePath);
+        uploadedUrl = data.publicUrl;
+        onUploadCreated?.({ path: filePath, url: data.publicUrl });
+
+        saveAttempted = true;
+        if (!active.current)
+          throw new ImageSaveRejectedError("The image form was closed before saving.");
+        await onUploadComplete(data.publicUrl, current);
+        if (!current()) return;
+        setPreviewUrl(data.publicUrl);
+        // A confirmed replacement lets the server discard older uncertain uploads
+        // only after checking that no saved image references still use them.
+        if (uncertainObjects.current.size) {
+          const obsolete = [...uncertainObjects.current].filter(path => path !== filePath);
+          if (obsolete.length) {
+            try {
+              const success = await discardQueuedUploads(user.id, obsolete, discardGearUploads);
+              if (success) obsolete.forEach(path => uncertainObjects.current.delete(path));
+            } catch { /* Keep uncertain objects for a later confirmed replacement. */ }
           }
-        } catch (cleanupError) {
-          console.error("Failed to clean up unused image:", cleanupError);
+        }
+      } catch (error) {
+        // Transport failure is ambiguous: a database write may have committed.
+        const uncertainSave = saveAttempted && !(error instanceof ImageSaveRejectedError);
+        if (uploadedPath && uncertainSave) uncertainObjects.current.add(uploadedPath);
+        if (uploadedPath && supabase) {
+          try {
+            if (!saveAttempted) {
+              if (ownerId) await discardQueuedUploads(ownerId, [uploadedPath], discardGearUploads);
+            } else if (!uncertainSave && ownerId) {
+              const success = await discardQueuedUploads(ownerId, [uploadedPath], discardGearUploads);
+              if (!success) console.error("Failed to clean up unused image");
+            }
+          } catch (cleanupError) {
+            console.error("Failed to clean up unused image:", cleanupError);
+          }
+        }
+        if (current()) {
+          console.error("Error uploading image:", error);
+          setPreviewUrl(uncertainSave ? uploadedUrl || initialUrl || null : initialUrl || null);
+          toast.error(
+            error instanceof Error ? error.message : "Error uploading image!",
+          );
         }
       }
-      if (active.current) {
-        console.error("Error uploading image:", error);
-        setPreviewUrl(uncertainSave ? uploadedUrl || initialUrl || null : initialUrl || null);
-        toast.error(
-          error instanceof Error ? error.message : "Error uploading image!",
-        );
-      }
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        work(),
+        new Promise<void>(resolve => {
+          timer = setTimeout(() => {
+            expired = true;
+            if (saveAttempted && uploadedPath) uncertainObjects.current.add(uploadedPath);
+            else discardLateUpload();
+            if (active.current && attempt.current === currentAttempt) {
+              setPreviewUrl(saveAttempted ? uploadedUrl || initialUrl || null : initialUrl || null);
+              toast.error(saveAttempted
+                ? "Image save timed out. It may have saved. Check the image before trying again."
+                : "Image upload timed out. Please try again.");
+            }
+            resolve();
+          }, 15_000);
+        }),
+      ]);
     } finally {
-      if (active.current) setIsUploading(false);
-      onUploadingChange?.(false);
-      e.target.value = "";
+      if (timer) clearTimeout(timer);
+      if (attempt.current === currentAttempt) {
+        busy.current = false;
+        if (active.current) {
+          setIsUploading(false);
+          onUploadingChange?.(false);
+          e.target.value = "";
+        }
+      }
     }
   };
 

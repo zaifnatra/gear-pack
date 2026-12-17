@@ -32,7 +32,7 @@ export async function inviteUserToTrip(
   friendId: string,
   performerId: string,
 ) {
-  if (!(await getActionUserId(performerId))) return unauthorizedAction;
+  if (!(await getActionUserId(performerId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const result = await tripsService.inviteUserToTrip(
     tripId,
     friendId,

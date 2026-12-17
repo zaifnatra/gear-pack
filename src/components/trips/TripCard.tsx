@@ -329,7 +329,7 @@ function TripCardSession({ trip, currentUserId }: TripCardProps) {
         <div className="flex justify-center">
           <ImageUpload
             initialUrl={trip.imageUrl}
-            onUploadComplete={async (url) => {
+            onUploadComplete={async (url, isCurrent = () => true) => {
               if (!active.current)
                 throw new ImageSaveRejectedError("The trip image form was closed.");
               const result = await updateTripImage(trip.id, url, currentUserId);
@@ -337,7 +337,7 @@ function TripCardSession({ trip, currentUserId }: TripCardProps) {
                 throw new ImageSaveRejectedError(
                   result.error || "Could not update the cover image.",
                 );
-              if (!active.current) return;
+              if (!active.current || !isCurrent()) return;
               setIsEditImageOpen(false);
               router.refresh();
             }}
