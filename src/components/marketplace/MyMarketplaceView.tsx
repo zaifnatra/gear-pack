@@ -1,5 +1,5 @@
 "use client";
-import Image from "next/image";
+import { ListingPhoto } from "./ListingPhoto";
 import Link from "next/link";
 
 import { getMyListings, getMyReservations } from "@/app/actions/marketplace";
@@ -8,7 +8,6 @@ import {
   listingPrice,
   listingStatus,
 } from "@/components/marketplace/ListingCard";
-import { canOptimizeImage } from "@/lib/images";
 import type { PublicListing } from "@/lib/services/marketplace";
 import { ReservationDeadline } from "@/components/marketplace/ReservationDeadline";
 function ListingRow({
@@ -24,16 +23,7 @@ function ListingRow({
 }) {
   const content = (
     <>
-      {listing.imageUrl && (
-        <Image
-          src={listing.imageUrl}
-          alt=""
-          width={64}
-          height={64}
-          unoptimized={!canOptimizeImage(listing.imageUrl)}
-          className="h-16 w-16 rounded-lg object-cover"
-        />
-      )}
+      {listing.imageUrl && <ListingPhoto imageUrl={listing.imageUrl} title={listing.title} thumbnail />}
       <div className="min-w-0 flex-1">
         <h3 className="truncate text-sm font-medium">{listing.title}</h3>
         <p className="mt-1 text-xs text-neutral-500">

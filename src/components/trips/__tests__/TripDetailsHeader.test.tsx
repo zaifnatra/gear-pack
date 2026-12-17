@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { TripDetailsHeader } from "@/app/dashboard/trips/[id]/TripDetailsHeader";
@@ -14,6 +14,17 @@ const trip = { id: "trip", organizerId: "alex", name: "Trail weekend", location:
 it("counts UTC calendar dates rather than elapsed 24-hour periods", () => {
   render(<TripDetailsHeader trip={trip} currentUserId="alex" />);
   expect(screen.getByText(/\(2 Days\)/)).toBeInTheDocument();
+});
+it("reserves a cover slot, handles failed uploads and recovers for a replacement", () => {
+  const view = render(<TripDetailsHeader trip={{ ...trip, imageUrl: '/broken.jpg' }} currentUserId="alex" />);
+  const photo = screen.getByRole('img', { name: trip.name });
+  expect(photo).toHaveAttribute('sizes', expect.stringContaining('1280px'));
+  expect(screen.getByRole('button', { name: 'Change trip cover' })).toHaveClass('h-11', 'w-11');
+  fireEvent.error(photo);
+  expect(screen.queryByRole('img', { name: trip.name })).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: trip.name })).toBeInTheDocument();
+  view.rerender(<TripDetailsHeader trip={{ ...trip, imageUrl: '/replacement.jpg' }} currentUserId="alex" />);
+  expect(screen.getByRole('img', { name: trip.name })).toHaveAttribute('src', expect.stringContaining('replacement.jpg'));
 });
 it("keeps the cover dialog open while upload or save is pending", async () => {
   render(<TripDetailsHeader trip={trip} currentUserId="alex" />);
