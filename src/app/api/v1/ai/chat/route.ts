@@ -1,4 +1,4 @@
-import { AIRateLimitError, AITurnBusyError, sendAIMessage } from '@/lib/services/aiChat'
+import { AIAccountUnavailableError, AIRateLimitError, AITurnBusyError, sendAIMessage } from '@/lib/services/aiChat'
 import { getApiUser } from '@/lib/supabase/api'
 import { forbidden, parseBody, tooManyRequests, unauthorized } from '@/lib/api/respond'
 import { checkRateLimit } from '@/lib/rate-limit'
@@ -34,6 +34,7 @@ export async function POST(request: Request) {
 
         return NextResponse.json({ success: true, data: result.response })
     } catch (error) {
+        if (error instanceof AIAccountUnavailableError) return forbidden(error.message)
         if (error instanceof AITurnBusyError) return NextResponse.json({ success: false, code: 'CONFLICT', error: error.message }, { status: 409 })
         if (error instanceof AIRateLimitError) return tooManyRequests(error.message)
         console.error(JSON.stringify({ event: 'ai_chat_failed' }))

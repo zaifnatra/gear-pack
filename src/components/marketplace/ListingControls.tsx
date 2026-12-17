@@ -185,6 +185,21 @@ function ListingControlsSession({
         {reserved && reservedUntil && (
           <ReservationDeadline until={reservedUntil} refreshOnExpire={false} />
         )}
+        {isSeller && reserved && !saleConfirmation && (
+          <>
+            <p role="status" className="text-sm text-neutral-500">
+              Refresh pickup status before marking this item sold.
+            </p>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => router.refresh()}
+              className="secondary-button"
+            >
+              Refresh pickup status
+            </button>
+          </>
+        )}
       </section>
       {error && (
         <p

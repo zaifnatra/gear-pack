@@ -2,7 +2,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
-import { AITurnBusyError, AIRateLimitError, sendAIMessage as sendAIMessageService } from '@/lib/services/aiChat'
+import { AIAccountUnavailableError, AITurnBusyError, AIRateLimitError, sendAIMessage as sendAIMessageService } from '@/lib/services/aiChat'
 import type { ChatResponse } from '@/lib/ai/chat/types'
 
 export async function sendAIMessage(userMessage: string): Promise<ChatResponse> {
@@ -27,7 +27,7 @@ export async function sendAIMessage(userMessage: string): Promise<ChatResponse> 
 
   return result.response
   } catch (error) {
-    if (error instanceof AITurnBusyError || error instanceof AIRateLimitError) return { role: 'assistant', isJSON: false, message: error.message }
+    if (error instanceof AIAccountUnavailableError || error instanceof AITurnBusyError || error instanceof AIRateLimitError) return { role: 'assistant', isJSON: false, message: error.message }
     throw error
   }
 }

@@ -22,6 +22,7 @@ export function TripDetailsHeader({
 }) {
   const router = useRouter();
   const [isEditImageOpen, setIsEditImageOpen] = useState(false);
+  const [failedImage, setFailedImage] = useState<string | null>(null);
   const uploading = useRef(false);
 
   // Parse dates ensuring timezone safety
@@ -51,7 +52,8 @@ export function TripDetailsHeader({
       {isOrganizer && (
         <button
           onClick={() => setIsEditImageOpen(true)}
-          className="absolute top-4 right-4 z-30 rounded-full bg-black/40 p-2 text-white hover:bg-black/60 opacity-0 group-hover:opacity-100 focus:opacity-100 max-md:opacity-100 transition-opacity backdrop-blur-md"
+          type="button"
+          className="absolute top-4 right-4 z-30 flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-white hover:bg-black/60 opacity-0 group-hover:opacity-100 focus:opacity-100 max-md:opacity-100 transition-opacity backdrop-blur-md"
           title="Change Cover Image"
           aria-label="Change trip cover"
         >
@@ -74,10 +76,12 @@ export function TripDetailsHeader({
       <div className="absolute inset-0 bg-gradient-to-br from-emerald-900/40 to-black/60 z-10 transition-opacity"></div>
 
       {/* Image */}
-      {trip.imageUrl ? (
+      {trip.imageUrl && trip.imageUrl !== failedImage ? (
         <Image
           width={1280}
           height={600}
+          sizes="(min-width: 1568px) 1280px, (min-width: 1024px) calc(100vw - 288px), (min-width: 768px) calc(100vw - 128px), (min-width: 640px) calc(100vw - 48px), calc(100vw - 32px)"
+          onError={() => setFailedImage(trip.imageUrl)}
           unoptimized={!canOptimizeImage(trip.imageUrl)}
           src={trip.imageUrl}
           alt={trip.name}
@@ -136,13 +140,17 @@ export function TripDetailsHeader({
 
       <Modal
         isOpen={isEditImageOpen}
-        onClose={() => { if (!uploading.current) setIsEditImageOpen(false); }}
+        onClose={() => {
+          if (!uploading.current) setIsEditImageOpen(false);
+        }}
         title="Change trip cover"
       >
         <div className="flex justify-center">
           <ImageUpload
             initialUrl={trip.imageUrl}
-            onUploadingChange={busy => { uploading.current = busy; }}
+            onUploadingChange={(busy) => {
+              uploading.current = busy;
+            }}
             onUploadComplete={async (url) => {
               const result = await updateTripImage(trip.id, url, currentUserId);
               if (!result.success)

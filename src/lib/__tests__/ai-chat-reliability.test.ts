@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-const mocks = vi.hoisted(() => ({ user: vi.fn(), update: vi.fn(), limit: vi.fn(), add: vi.fn(), latest: vi.fn(), poll: vi.fn(), acquire: vi.fn(), release: vi.fn(), persist: vi.fn(), assert: vi.fn(), create: vi.fn() }))
+const mocks = vi.hoisted(() => ({ user: vi.fn(), update: vi.fn(), limit: vi.fn(), add: vi.fn(), latest: vi.fn(), poll: vi.fn(), acquire: vi.fn(), release: vi.fn(), persist: vi.fn(), assert: vi.fn(), create: vi.fn(), active: vi.fn() }))
 vi.mock('@/lib/prisma', () => ({ prisma: { user: { findUnique: mocks.user, update: mocks.update } } }))
-vi.mock('@/lib/services/assistantTurns', async importOriginal => ({ ...(await importOriginal<typeof import('@/lib/services/assistantTurns')>()), acquireAssistantTurn: mocks.acquire, releaseAssistantTurn: mocks.release, persistAssistantTurn: mocks.persist, assertAssistantTurn: mocks.assert }))
+vi.mock('@/lib/services/assistantTurns', async importOriginal => ({ ...(await importOriginal<typeof import('@/lib/services/assistantTurns')>()), acquireAssistantTurn: mocks.acquire, releaseAssistantTurn: mocks.release, persistAssistantTurn: mocks.persist, assertAssistantTurn: mocks.assert, assertAssistantAccountActive: mocks.active }))
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: mocks.limit }))
 vi.mock('@/lib/backboard', () => ({ addMessage: mocks.add, createThread: mocks.create, getLatestResponse: mocks.latest, getThreadHistory: vi.fn(), responseContent: (content: unknown) => typeof content === 'string' ? content : '' }))
 vi.mock('@/lib/ai/chat/polling', () => ({ pollRun: mocks.poll }))
@@ -72,4 +72,12 @@ it('does not persist or send a new thread after lease ownership is lost', async 
   await expect(sendAIMessage('owner', 'Which tent should I bring?')).rejects.toBeInstanceOf(AITurnBusyError)
   expect(mocks.add).not.toHaveBeenCalled()
   expect(mocks.release).toHaveBeenCalledWith('owner', 'lease')
+})
+
+it('does not dispatch an initial provider thread when deletion invalidates the turn', async () => {
+  mocks.user.mockResolvedValue({ isPaid: true, backboardThreadId: null })
+  mocks.assert.mockRejectedValueOnce(new Error('This account is being removed.'))
+  await expect(sendAIMessage('owner', 'Which tent should I bring?')).rejects.toThrow('being removed')
+  expect(mocks.create).not.toHaveBeenCalled()
+  expect(mocks.add).not.toHaveBeenCalled()
 })

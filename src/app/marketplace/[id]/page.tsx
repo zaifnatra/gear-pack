@@ -1,4 +1,3 @@
-import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -9,7 +8,7 @@ import {
 import { getActionUserId } from "@/lib/action-auth";
 import { ListingControls } from "@/components/marketplace/ListingControls";
 import { listingPrice } from "@/components/marketplace/ListingCard";
-import { canOptimizeImage } from "@/lib/images";
+import { ListingPhoto } from "@/components/marketplace/ListingPhoto";
 import { ReportButton } from "@/components/safety/ReportDialog";
 export const dynamic = "force-dynamic";
 export default async function ListingPage({
@@ -58,24 +57,7 @@ export default async function ListingPage({
         </Link>
         <div className="mt-8 grid gap-8 md:grid-cols-2 md:gap-12">
           <div>
-            <div
-              className={`relative overflow-hidden rounded-lg bg-neutral-100 ${image ? "aspect-square" : "h-32 md:h-48"}`}
-            >
-              {image ? (
-                <Image
-                  src={image}
-                  alt={listing.title}
-                  fill
-                  sizes="(min-width:768px) 50vw, 100vw"
-                  unoptimized={!canOptimizeImage(image)}
-                  className="object-cover"
-                />
-              ) : (
-                <div className="flex h-full items-center justify-center text-sm text-neutral-500">
-                  No photo yet
-                </div>
-              )}
-            </div>
+            <ListingPhoto imageUrl={image} title={listing.title} />
           </div>
           <div>
             <h1 className="mt-2 font-heading text-3xl font-semibold">
