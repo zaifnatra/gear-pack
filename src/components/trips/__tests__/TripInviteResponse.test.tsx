@@ -61,6 +61,27 @@ describe("deep-linked trip invitation", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Please retry");
     expect(screen.getByRole("button", { name: "Join trip" })).toBeEnabled();
   });
+  it.each(["Join trip", "Decline invitation"])("offers sign-in recovery after an expired session during %s", async (label) => {
+    mocks.respond.mockResolvedValueOnce({ success: false, code: "UNAUTHENTICATED", error: "Sign in to continue." });
+    render(<TripInviteResponse tripId="trip" userId="member" />);
+    await userEvent.click(screen.getByRole("button", { name: label }));
+    expect(await screen.findByRole("link", { name: "Sign in to respond" })).toHaveAttribute("href", `/login?next=${encodeURIComponent("/dashboard/trips/trip")}`);
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign in to continue.");
+    expect(screen.queryByRole("button", { name: "Join trip" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Decline invitation" })).not.toBeInTheDocument();
+    expect(mocks.respond).toHaveBeenCalledTimes(1);
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+  it("allows declining after a blocked organizer prevents joining", async () => {
+    mocks.respond.mockResolvedValueOnce({ success: false, code: "FORBIDDEN", error: "Blocked organizer." });
+    render(<TripInviteResponse tripId="trip" userId="member" />);
+    await userEvent.click(screen.getByRole("button", { name: "Join trip" }));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("button", { name: "Decline invitation" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Decline invitation" }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips"));
+    expect(mocks.respond).toHaveBeenLastCalledWith("trip", "member", "DECLINED");
+  });
   it("settles a successful response while the server refresh is pending", async () => {
     render(<TripInviteResponse tripId="trip" userId="member" />);
     await userEvent.click(screen.getByRole("button", { name: "Join trip" }));

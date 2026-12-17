@@ -50,7 +50,7 @@ export async function respondToTripInvite(
   userId: string,
   status: "ACCEPTED" | "DECLINED",
 ) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const result = await tripsService.respondToTripInvite(tripId, userId, status);
   if (result.success) {
     revalidatePath("/dashboard"); // notification badge

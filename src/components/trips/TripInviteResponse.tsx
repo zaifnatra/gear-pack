@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { respondToTripInvite } from "@/app/actions/trips";
 import { refreshInbox } from "@/lib/hooks/use-visible-polling";
 
@@ -21,6 +22,7 @@ function TripInviteSession({
 }) {
   const operation = useRef(false);
   const [stale, setStale] = useState(false);
+  const [sessionMissing, setSessionMissing] = useState(false);
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<"ACCEPTED" | "DECLINED" | null>(null);
@@ -33,7 +35,7 @@ function TripInviteSession({
   const [error, setError] = useState("");
   const router = useRouter();
   const respond = async (status: "ACCEPTED" | "DECLINED") => {
-    if (operation.current || answer || stale) return;
+    if (operation.current || answer || stale || sessionMissing) return;
     operation.current = true;
     setBusy(true);
     setError("");
@@ -41,6 +43,7 @@ function TripInviteSession({
       const result = await respondToTripInvite(tripId, userId, status);
       if (!mounted.current) return;
       if (!result.success) {
+        if ("code" in result && result.code === "UNAUTHENTICATED") setSessionMissing(true);
         if ("code" in result && ["CONFLICT", "NOT_FOUND"].includes(result.code || "")) {
           setStale(true);
           router.refresh();
@@ -66,7 +69,9 @@ function TripInviteSession({
       <p className="mt-2 text-sm text-neutral-500">
         Join the crew to open its packing list and chat.
       </p>
-      {stale ? (
+      {sessionMissing ? (
+        <Link className="primary-button mt-4" href={`/login?next=${encodeURIComponent(`/dashboard/trips/${encodeURIComponent(tripId)}`)}`}>Sign in to respond</Link>
+      ) : stale ? (
         <div className="mt-4 space-y-3">
           <p role="status" className="text-sm text-neutral-500">This invitation changed. Refresh to check your trip access.</p>
           <button disabled={busy} className="secondary-button" onClick={() => router.refresh()}>Refresh trip status</button>
