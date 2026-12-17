@@ -276,6 +276,62 @@ describe("header menu controls", () => {
     );
     expect(screen.getByRole("button", { name: /Mark all/i })).toBeEnabled();
   });
+  it.each(["control", "disabled blur", "other focus", "outside pointer", "closed"])("respects mark-all focus ownership after %s", async scenario => {
+    let finish!: (result: { success: boolean }) => void;
+    mocks.readAll.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<><button>Outside control</button><NotificationDropdown userId="owner" /></>);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    const mark = await screen.findByRole("button", { name: "Mark all read" });
+    mark.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(mark).toBeDisabled();
+    if (scenario === "disabled blur" || scenario === "outside pointer") {
+      document.body.tabIndex = -1;
+      document.body.focus();
+      document.body.removeAttribute("tabindex");
+    }
+    if (scenario === "other focus") screen.getByRole("button", { name: "Outside control" }).focus();
+    if (scenario === "outside pointer") fireEvent.pointerDown(document.body);
+    if (scenario === "closed") {
+      await userEvent.keyboard("{Escape}");
+      screen.getByRole("button", { name: "Outside control" }).focus();
+    }
+    const priorFocus = document.activeElement;
+    mocks.notifications.mockResolvedValue({ success: true, data: [{ ...note, isRead: true }] });
+    mocks.count.mockResolvedValue({ success: true, count: 0 });
+    await act(async () => finish({ success: true }));
+    expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument();
+    if (scenario === "control" || scenario === "disabled blur") {
+      expect(screen.getByRole("button", { name: "Notifications" })).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+      expect(screen.queryByRole("region", { name: "Notification inbox" })).not.toBeInTheDocument();
+    } else expect(document.activeElement).toBe(priorFocus);
+  });
+  it("keeps a failed mark-all control focused and available for keyboard retry", async () => {
+    mocks.readAll.mockResolvedValueOnce({ success: false, error: "Try again" });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    const mark = await screen.findByRole("button", { name: "Mark all read" });
+    mark.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledWith("Try again"));
+    expect(mark).toHaveFocus();
+    expect(mark).toBeEnabled();
+  });
+  it("ignores mark-all focus restoration after switching notification accounts", async () => {
+    let finish!: (result: { success: boolean }) => void;
+    mocks.readAll.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<><button>Outside control</button><NotificationDropdown userId="owner" /></>);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    const mark = await screen.findByRole("button", { name: "Mark all read" });
+    mark.focus();
+    await userEvent.keyboard("{Enter}");
+    view.rerender(<><button>Outside control</button><NotificationDropdown userId="other" /></>);
+    screen.getByRole("button", { name: "Outside control" }).focus();
+    await act(async () => finish({ success: true }));
+    expect(screen.getByRole("button", { name: "Outside control" })).toHaveFocus();
+    expect(screen.queryByRole("region", { name: "Notification inbox" })).not.toBeInTheDocument();
+  });
   it("shows a pending individual read and re-enables other mutations after failure", async () => {
     const other = { ...note, id: "other", message: "Other notification", link: null };
     mocks.notifications.mockResolvedValue({ success: true, data: [{ ...note, link: null }, other], nextCursor: "page" });

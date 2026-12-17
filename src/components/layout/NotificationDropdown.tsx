@@ -55,6 +55,7 @@ function NotificationInbox({ userId }: { userId: string }) {
   const browsingHistory = useRef(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const markAllRef = useRef<HTMLButtonElement>(null);
   const revision = useRef(0);
   const pending = useRef(new Set<string>());
   const mutationBusy = useRef(false);
@@ -250,6 +251,17 @@ function NotificationInbox({ userId }: { userId: string }) {
   };
   const readAll = async () => {
     if (mutationBusy.current) return;
+    const control = markAllRef.current;
+    let ownsFocus = !!control && document.activeElement === control;
+    const revokeFocus = (event: Event) => {
+      if (event.target !== control && event.target !== document.body)
+        ownsFocus = false;
+    };
+    const revokePointer = (event: Event) => {
+      if (!control?.contains(event.target as Node)) ownsFocus = false;
+    };
+    document.addEventListener("focusin", revokeFocus);
+    document.addEventListener("pointerdown", revokePointer);
     mutationBusy.current = true;
     const owner = identity.current;
     setMarking(true);
@@ -262,6 +274,9 @@ function NotificationInbox({ userId }: { userId: string }) {
         toast.error(result.error || "Could not mark notifications read.");
         return;
       }
+      if (ownsFocus && control?.isConnected &&
+        (document.activeElement === control || document.activeElement === document.body))
+        triggerRef.current?.focus();
       setNotifications((previous) =>
         previous.map((note) => ({ ...note, isRead: true })),
       );
@@ -271,6 +286,8 @@ function NotificationInbox({ userId }: { userId: string }) {
     } catch {
       if (owner === identity.current) toast.error("Could not mark notifications read.");
     } finally {
+      document.removeEventListener("focusin", revokeFocus);
+      document.removeEventListener("pointerdown", revokePointer);
       mutationBusy.current = false;
       revision.current++;
       if (owner === identity.current) {
@@ -311,6 +328,7 @@ function NotificationInbox({ userId }: { userId: string }) {
             <h2 className="font-heading font-semibold">Notifications</h2>
             {unreadCount > 0 && (
               <button
+                ref={markAllRef}
                 disabled={marking || reading}
                 onClick={readAll}
                 className="text-xs font-medium text-emerald-700 dark:text-emerald-400"
