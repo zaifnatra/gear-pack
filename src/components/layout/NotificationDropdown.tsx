@@ -36,6 +36,10 @@ function notificationDestination(value: string | null) {
 }
 
 export function NotificationDropdown({ userId }: { userId: string }) {
+  return <NotificationInbox key={userId} userId={userId} />;
+}
+
+function NotificationInbox({ userId }: { userId: string }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [marking, setMarking] = useState(false);
@@ -46,17 +50,24 @@ export function NotificationDropdown({ userId }: { userId: string }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const revision = useRef(0);
   const pending = useRef(new Set<string>());
+  const mutationBusy = useRef(false);
+  const identity = useRef(0);
   const pathname = usePathname();
   const isOpen = openPath === pathname;
 
   const fetchData = useCallback(async () => {
-    const version = revision.current;
+    if (mutationBusy.current) return;
+    const version = ++revision.current;
     if (isOpen) setLoading(true);
     try {
       if (isOpen) {
         const result = await getNotificationInbox(userId);
         if (version !== revision.current) return;
         if (!result.success) {
+          if ("code" in result && result.code === "UNAUTHENTICATED") {
+            setNotifications([]);
+            setUnreadCount(0);
+          }
           setError("Could not load notifications.");
           return;
         }
@@ -65,8 +76,12 @@ export function NotificationDropdown({ userId }: { userId: string }) {
         setError("");
       } else {
         const result = await getUnreadCount(userId);
-        if (version === revision.current && result.success)
-          setUnreadCount(result.count || 0);
+        if (version !== revision.current) return;
+        if (result.success) setUnreadCount(result.count || 0);
+        else if ("code" in result && result.code === "UNAUTHENTICATED") {
+          setNotifications([]);
+          setUnreadCount(0);
+        }
       }
     } catch {
       if (version === revision.current)
@@ -75,6 +90,17 @@ export function NotificationDropdown({ userId }: { userId: string }) {
       if (version === revision.current) setLoading(false);
     }
   }, [userId, isOpen]);
+  useEffect(() => {
+    identity.current++;
+    revision.current++;
+    const owner = identity;
+    const request = revision;
+    return () => {
+      owner.current++;
+      request.current++;
+    };
+  }, []);
+
   useVisiblePolling(fetchData, isOpen ? 10000 : 30000, INBOX_CHANGED);
 
   useEffect(() => {
@@ -99,12 +125,15 @@ export function NotificationDropdown({ userId }: { userId: string }) {
   }, [isOpen]);
 
   const read = async (notification: Notification) => {
-    if (pending.current.has(notification.id)) return;
+    if (mutationBusy.current || pending.current.has(notification.id)) return;
     if (!notification.isRead) {
       pending.current.add(notification.id);
+      mutationBusy.current = true;
+      const owner = identity.current;
       revision.current++;
       try {
         const result = await markAsRead(notification.id);
+        if (owner !== identity.current) return;
         if (!result.success) {
           toast.error(result.error || "Could not mark notification read.");
           return;
@@ -115,21 +144,28 @@ export function NotificationDropdown({ userId }: { userId: string }) {
           ),
         );
         setUnreadCount((previous) => Math.max(0, previous - 1));
-        refreshInbox();
       } catch {
         toast.error("Could not mark notification read.");
       } finally {
         pending.current.delete(notification.id);
-        setLoading(false);
+        mutationBusy.current = false;
+        revision.current++;
+        if (owner === identity.current) {
+          setLoading(false);
+          refreshInbox();
+        }
       }
     }
   };
   const readAll = async () => {
-    if (marking) return;
+    if (mutationBusy.current) return;
+    mutationBusy.current = true;
+    const owner = identity.current;
     setMarking(true);
     revision.current++;
     try {
       const result = await markAllAsRead(userId);
+      if (owner !== identity.current) return;
       if (!result.success) {
         toast.error(result.error || "Could not mark notifications read.");
         return;
@@ -138,12 +174,16 @@ export function NotificationDropdown({ userId }: { userId: string }) {
         previous.map((note) => ({ ...note, isRead: true })),
       );
       setUnreadCount(0);
-      refreshInbox();
     } catch {
       toast.error("Could not mark notifications read.");
     } finally {
-      setMarking(false);
-      setLoading(false);
+      mutationBusy.current = false;
+      revision.current++;
+      if (owner === identity.current) {
+        setMarking(false);
+        setLoading(false);
+        refreshInbox();
+      }
     }
   };
   return (

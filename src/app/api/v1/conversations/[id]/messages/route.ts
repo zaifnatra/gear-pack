@@ -1,8 +1,9 @@
 import {
-  getMessages,
+  getAuthorizedMessages,
   isConversationParticipant,
   sendMessage,
 } from "@/lib/services/messages";
+import { syncMessages } from "@/lib/services/message-sync";
 import { getApiUser } from "@/lib/supabase/api";
 import { forbidden, parseBody, respond, unauthorized } from "@/lib/api/respond";
 import { z } from "zod";
@@ -25,11 +26,19 @@ export async function GET(request: Request, { params }: Params) {
   if (!auth) return unauthorized();
 
   const { id } = await params;
+  const { searchParams } = new URL(request.url);
+  if (searchParams.has("sync"))
+    return respond(
+      await syncMessages(
+        id,
+        auth.user.id,
+        searchParams.get("sync") || undefined,
+      ),
+    );
   if (!(await isConversationParticipant(id, auth.user.id))) {
     return forbidden("You are not part of this conversation");
   }
 
-  const { searchParams } = new URL(request.url);
   const cursor = searchParams.get("cursor") ?? undefined;
   const limitParam = Number(searchParams.get("limit"));
   const limit =
@@ -37,7 +46,7 @@ export async function GET(request: Request, { params }: Params) {
       ? limitParam
       : 30;
 
-  return respond(await getMessages(id, cursor, limit));
+  return respond(await getAuthorizedMessages(id, auth.user.id, cursor, limit));
 }
 
 export async function POST(request: Request, { params }: Params) {

@@ -7,7 +7,8 @@ import {
   sendMessage,
   getConversations,
   getMessages,
-  getMessage,
+  getConversation,
+  syncMessages,
   createConversation,
   markAsRead,
   editMessage,
@@ -15,6 +16,7 @@ import {
   reactToMessage,
   archiveConversation,
 } from "@/app/actions/messages";
+import { mergeMessageChanges } from "@/lib/chat-sync";
 import { getFriends } from "@/app/actions/social";
 import { toast } from "sonner";
 import { MessageBubble } from "./MessageBubble";
@@ -50,6 +52,12 @@ export function ChatInterface({
 }) {
   const [activeId, setActiveId] = useState(initialConversationId || "");
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [conversationCursor, setConversationCursor] = useState<string | null>(
+    null,
+  );
+  const [loadingConversations, setLoadingConversations] = useState(false);
+  const conversationBusy = useRef(false);
+  const sidebarVersion = useRef(0);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [newChat, setNewChat] = useState(false);
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -66,21 +74,60 @@ export function ChatInterface({
     (conversation) => conversation.id === activeId,
   );
   const loadConversations = useCallback(async () => {
+    const version = ++sidebarVersion.current;
     try {
       const result = await getConversations(currentUserId);
+      if (version !== sidebarVersion.current) return;
       if (!result.success || !result.data) {
         setError(result.error || "Could not load conversations.");
         return;
       }
-      setConversations(result.data);
+      // Publish the validated page and deep link together, keeping the active
+      // pane mounted while an out-of-page lookup is in flight.
+      let page = result.data;
+      if (activeId && !page.some((item) => item.id === activeId)) {
+        const linked = await getConversation(activeId);
+        if (version !== sidebarVersion.current) return;
+        if (linked.success && linked.data) page = [...page, linked.data];
+      }
+      setConversations(page);
+      setConversationCursor(result.nextCursor);
       setError("");
     } catch {
       setError("Could not load conversations. Try again.");
     } finally {
       setLoaded(true);
     }
-  }, [currentUserId]);
+  }, [currentUserId, activeId]);
   useVisiblePolling(loadConversations, 15000, INBOX_CHANGED);
+
+  const loadOlderConversations = async () => {
+    if (!conversationCursor || conversationBusy.current) return;
+    conversationBusy.current = true;
+    const version = sidebarVersion.current;
+    setLoadingConversations(true);
+    try {
+      const result = await getConversations(currentUserId, conversationCursor);
+      if (version !== sidebarVersion.current) return;
+      if (!result.success || !result.data) {
+        toast.error(result.error || "Could not load conversations.");
+        return;
+      }
+      setConversations((previous) => {
+        const ids = new Set(previous.map((item) => item.id));
+        return [
+          ...previous,
+          ...result.data.filter((item) => !ids.has(item.id)),
+        ];
+      });
+      setConversationCursor(result.nextCursor);
+    } catch {
+      toast.error("Could not load conversations.");
+    } finally {
+      conversationBusy.current = false;
+      setLoadingConversations(false);
+    }
+  };
 
   const loadFriends = useCallback(async () => {
     const version = ++friendRequestVersion.current;
@@ -92,14 +139,17 @@ export function ChatInterface({
       if (result.success && result.data) setFriends(result.data);
       else setFriendError(result.error || "Could not load friends.");
     } catch {
-      if (version === friendRequestVersion.current) setFriendError("Could not load friends. Try again.");
+      if (version === friendRequestVersion.current)
+        setFriendError("Could not load friends. Try again.");
     } finally {
       if (version === friendRequestVersion.current) setLoadingFriends(false);
     }
   }, [currentUserId]);
   useEffect(() => {
     const requests = friendRequestVersion;
-    return () => { requests.current++; };
+    return () => {
+      requests.current++;
+    };
   }, []);
 
   const create = async () => {
@@ -190,8 +240,24 @@ export function ChatInterface({
           {newChat ? (
             <fieldset disabled={creating} className="space-y-3">
               <h3 className="text-sm font-medium">Choose friends</h3>
-              {friendError && <div><p role="alert" className="text-sm text-red-700">{friendError}</p><button onClick={() => void loadFriends()} className="mt-2 text-sm text-emerald-700">Try again</button></div>}
-              {loadingFriends && <p role="status" className="text-sm text-neutral-500">Loading friends…</p>}
+              {friendError && (
+                <div>
+                  <p role="alert" className="text-sm text-red-700">
+                    {friendError}
+                  </p>
+                  <button
+                    onClick={() => void loadFriends()}
+                    className="mt-2 text-sm text-emerald-700"
+                  >
+                    Try again
+                  </button>
+                </div>
+              )}
+              {loadingFriends && (
+                <p role="status" className="text-sm text-neutral-500">
+                  Loading friends…
+                </p>
+              )}
               {!loadingFriends && !friendError && !friends.length && (
                 <p className="text-sm text-neutral-500">
                   Add a friend first, or open a trip’s crew chat.{" "}
@@ -231,7 +297,9 @@ export function ChatInterface({
                   <input
                     value={groupName}
                     maxLength={100}
-                    onChange={(event) => { if (!createBusy.current) setGroupName(event.target.value); }}
+                    onChange={(event) => {
+                      if (!createBusy.current) setGroupName(event.target.value);
+                    }}
                     className="field mt-2"
                   />
                 </label>
@@ -321,6 +389,17 @@ export function ChatInterface({
                   </div>
                 );
               })}
+              {conversationCursor && (
+                <button
+                  className="secondary-button w-full text-sm"
+                  disabled={loadingConversations}
+                  onClick={() => void loadOlderConversations()}
+                >
+                  {loadingConversations
+                    ? "Loading…"
+                    : "Load more conversations"}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -365,15 +444,24 @@ function ConversationPane({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
+  const denied = useRef(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reply, setReply] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
-  const composeBeforeEdit = useRef<{ draft: string; reply: Message | null } | null>(null);
+  const composeBeforeEdit = useRef<{
+    draft: string;
+    reply: Message | null;
+  } | null>(null);
   const originalDraftSetter = useRef(setDraft);
   const sendBusy = useRef(false);
-  useEffect(() => () => {
-    if (composeBeforeEdit.current) originalDraftSetter.current(composeBeforeEdit.current.draft);
-  }, []);
+  useEffect(
+    () => () => {
+      if (composeBeforeEdit.current)
+        originalDraftSetter.current(composeBeforeEdit.current.draft);
+    },
+    [],
+  );
   const cancelEditing = () => {
     const original = composeBeforeEdit.current;
     composeBeforeEdit.current = null;
@@ -381,7 +469,9 @@ function ConversationPane({
     setReply(original?.reply || null);
     setEditing(null);
   };
-  const [reportingMessage, setReportingMessage] = useState<Message | null>(null);
+  const [reportingMessage, setReportingMessage] = useState<Message | null>(
+    null,
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -395,9 +485,12 @@ function ConversationPane({
   const readThrough = useRef("");
   const readingId = useRef("");
   const loadedMessages = useRef<Message[]>([]);
-  const historySyncedAt = useRef(0);
-  useEffect(() => { loadedMessages.current = messages; }, [messages]);
-  const initialized = useRef(false);
+  const revision = useRef<string | undefined>(undefined);
+  const syncBusy = useRef(false);
+  const olderBusy = useRef(false);
+  useEffect(() => {
+    loadedMessages.current = messages;
+  }, [messages]);
   const pendingSend = useRef<{
     content: string;
     replyId?: string;
@@ -412,71 +505,116 @@ function ConversationPane({
       version.current++;
     };
   }, []);
-  const markVisibleRead = useCallback(async (latest?: Message) => {
-    const scroll = scrollRef.current;
-    if (!latest || !scroll || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 100 || document.visibilityState === "hidden" || latest.id === readThrough.current || latest.id === readingId.current) return;
-    readingId.current = latest.id;
-    try {
-      const result = await markAsRead(conversation.id, currentUserId, latest.id);
-      if (result.success && mounted.current) { readThrough.current = latest.id; refreshInbox(); }
-    } catch { /* Read status will retry when the visible conversation refreshes. */ }
-    finally { readingId.current = ""; }
-  }, [conversation.id, currentUserId]);
-  const refresh = useCallback(async () => {
-    const version = ++requestVersion.current;
-    try {
-      const result = await getMessages(conversation.id);
-      if (!mounted.current || version !== requestVersion.current) return;
-      if (!result.success) {
-        setError(result.error || "Could not load messages.");
+  const markVisibleRead = useCallback(
+    async (latest?: Message) => {
+      const scroll = scrollRef.current;
+      if (
+        !latest ||
+        !scroll ||
+        scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 100 ||
+        document.visibilityState === "hidden" ||
+        latest.id === readThrough.current ||
+        latest.id === readingId.current
+      )
         return;
-      }
-      const nearBottom =
-        !scrollRef.current ||
-        scrollRef.current.scrollHeight -
-          scrollRef.current.scrollTop -
-          scrollRef.current.clientHeight <
-          100;
-      let refreshed = result.data || [];
-      const newestIds = new Set(refreshed.map(message => message.id));
-      const historicalIds = new Set(loadedMessages.current.filter(message => !newestIds.has(message.id)).map(message => message.id));
-      // Refresh history the reader explicitly loaded, at a slower cadence than new messages.
-      if (historicalIds.size && Date.now() - historySyncedAt.current >= 15000) {
-        let next = result.nextCursor;
-        const pageBudget = Math.ceil(loadedMessages.current.length / 30) + 2;
-        for (let page = 0; next && historicalIds.size && page < pageBudget; page++) {
-          const history = await getMessages(conversation.id, next);
-          if (!mounted.current || version !== requestVersion.current) return;
-          if (!history.success) break;
-          refreshed = [...history.data, ...refreshed];
-          history.data.forEach(message => historicalIds.delete(message.id));
-          next = history.nextCursor;
+      readingId.current = latest.id;
+      try {
+        const result = await markAsRead(
+          conversation.id,
+          currentUserId,
+          latest.id,
+        );
+        if (result.success && mounted.current) {
+          readThrough.current = latest.id;
+          refreshInbox();
         }
-        historySyncedAt.current = Date.now();
+      } catch {
+        /* Read status will retry when the visible conversation refreshes. */
+      } finally {
+        readingId.current = "";
       }
-      setMessages((previous) => {
-        const ids = new Set(refreshed.map(message => message.id));
-        return [...previous.filter(message => !ids.has(message.id)), ...refreshed].sort((a, b) =>
-          a.sequence != null && b.sequence != null ? a.sequence - b.sequence : new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id));
-      });
-      if (!initialized.current) setCursor(result.nextCursor || null);
-      initialized.current = true;
-      setLoaded(true);
-      setError("");
-      if (nearBottom)
+    },
+    [conversation.id, currentUserId],
+  );
+  const refresh = useCallback(async () => {
+    if (syncBusy.current || olderBusy.current) return;
+    syncBusy.current = true;
+    const version = ++requestVersion.current;
+    const nearBottom =
+      !scrollRef.current ||
+      scrollRef.current.scrollHeight -
+        scrollRef.current.scrollTop -
+        scrollRef.current.clientHeight <
+        100;
+    try {
+      // Bound catch-up work per tick; the next tick resumes the delivered cursor.
+      for (let page = 0; page < 5; page++) {
+        const initial = revision.current === undefined;
+        const result = await syncMessages(conversation.id, revision.current);
+        if (!mounted.current || version !== requestVersion.current) return;
+        if (!result.success) {
+          if (
+            "code" in result &&
+            (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED")
+          ) {
+            denied.current = true;
+            setAccessDenied(true);
+            loadedMessages.current = [];
+            setMessages([]);
+            setCursor(null);
+            revision.current = undefined;
+            setReply(null);
+            setEditing(null);
+            setReportingMessage(null);
+            composeBeforeEdit.current = null;
+            pendingSend.current = null;
+            setLoaded(true);
+          }
+          setError(result.error || "Could not load messages.");
+          return;
+        }
+        denied.current = false;
+        setAccessDenied(false);
+        const next =
+          initial || result.reset
+            ? result.data
+            : mergeMessageChanges(
+                loadedMessages.current,
+                result.data,
+                result.createdIds,
+                result.removedIds,
+              );
+        loadedMessages.current = next;
+        setMessages(next);
+        revision.current = result.cursor;
+        if (initial || result.reset) setCursor(result.nextCursor);
+        if (result.reset)
+          toast.info(
+            "Message history refreshed. Load older messages to continue reading.",
+          );
+        setLoaded(true);
+        setError("");
+        if (!result.hasMore) break;
+      }
+      if (nearBottom) {
         requestAnimationFrame(() => {
-          if (scrollRef.current)
+          if (mounted.current && scrollRef.current)
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         });
-      if (nearBottom) await markVisibleRead(result.data?.at(-1));
+        await markVisibleRead(loadedMessages.current.at(-1));
+      }
     } catch {
       if (mounted.current) setError("Could not load messages. Try again.");
+    } finally {
+      syncBusy.current = false;
     }
   }, [conversation.id, markVisibleRead]);
   useVisiblePolling(refresh, 3000);
 
   const older = async () => {
-    if (!cursor || loadingOlder) return;
+    if (denied.current || !cursor || olderBusy.current || syncBusy.current)
+      return;
+    olderBusy.current = true;
     setLoadingOlder(true);
     const height = scrollRef.current?.scrollHeight || 0;
     try {
@@ -494,7 +632,6 @@ function ConversationPane({
         ];
       });
       setCursor(result.nextCursor || null);
-      historySyncedAt.current = 0;
       requestAnimationFrame(() => {
         if (scrollRef.current)
           scrollRef.current.scrollTop +=
@@ -503,11 +640,12 @@ function ConversationPane({
     } catch {
       toast.error("Could not load older messages.");
     } finally {
+      olderBusy.current = false;
       if (mounted.current) setLoadingOlder(false);
     }
   };
   const send = async () => {
-    if (!draft.trim() || sendBusy.current) return;
+    if (denied.current || !draft.trim() || sendBusy.current) return;
     sendBusy.current = true;
     const content = draft.trim();
     setSending(true);
@@ -531,25 +669,19 @@ function ConversationPane({
             reply?.id,
             pendingSend.current.id,
           );
+      if (!mounted.current || denied.current) return;
       if (!result.success) {
         toast.error(
           result.error || "Could not send your message. Your draft is saved.",
         );
         return;
       }
-      if (editing) {
-        const latest = await getMessage(editing.id).catch(() => null);
-        if (latest?.success && latest.data && mounted.current)
-          setMessages((previous) =>
-            previous.map((message) =>
-              message.id === editing.id ? latest.data! : message,
-            ),
-          );
-      }
       if (editing) cancelEditing();
-      else { setDraft(""); setReply(null); }
+      else {
+        setDraft("");
+        setReply(null);
+      }
       pendingSend.current = null;
-      if (!mounted.current) return;
       setEditing(null);
       await refresh();
       refreshInbox();
@@ -566,30 +698,27 @@ function ConversationPane({
     }
   };
   const mutate = async (
-    id: string,
     operation: Promise<{ success: boolean; error?: string }>,
   ) => {
+    if (denied.current) return;
     try {
       const result = await operation;
       if (!result.success) {
         toast.error(result.error || "Could not update message.");
         return;
       }
-      const latest = await getMessage(id);
-      if (latest.success && latest.data && mounted.current)
-        setMessages((previous) =>
-          previous.map((message) =>
-            message.id === id ? latest.data! : message,
-          ),
-        );
-      else await refresh();
+      await refresh();
       refreshInbox();
     } catch {
       toast.error("Could not update message.");
     }
   };
   const meta = conversationMeta(conversation, currentUserId);
-  const otherParticipant = conversation.isGroup ? null : conversation.participants.find(participant => participant.user.id !== currentUserId)?.user;
+  const otherParticipant = conversation.isGroup
+    ? null
+    : conversation.participants.find(
+        (participant) => participant.user.id !== currentUserId,
+      )?.user;
   return (
     <section
       aria-label={`Chat with ${meta.name}`}
@@ -613,9 +742,37 @@ function ConversationPane({
           {meta.name}
         </h2>
       </header>
-      {otherParticipant && <div className="shrink-0 border-b border-neutral-200 px-3 dark:border-neutral-800"><UserSafetyControls key={otherParticipant.id} userId={otherParticipant.id} name={meta.name} onChanged={blocked => { if (blocked) { back(); refreshInbox(); } }} /></div>}
-      {reportingMessage && <ReportDialog key={reportingMessage.id} open onClose={() => setReportingMessage(null)} targetType="MESSAGE" targetId={reportingMessage.id} targetLabel="this message" />}
-      <div ref={scrollRef} aria-label="Message history" onScroll={() => void markVisibleRead(messages.at(-1))} className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-4">
+      {otherParticipant && (
+        <div className="shrink-0 border-b border-neutral-200 px-3 dark:border-neutral-800">
+          <UserSafetyControls
+            key={otherParticipant.id}
+            userId={otherParticipant.id}
+            name={meta.name}
+            onChanged={(blocked) => {
+              if (blocked) {
+                back();
+                refreshInbox();
+              }
+            }}
+          />
+        </div>
+      )}
+      {reportingMessage && (
+        <ReportDialog
+          key={reportingMessage.id}
+          open
+          onClose={() => setReportingMessage(null)}
+          targetType="MESSAGE"
+          targetId={reportingMessage.id}
+          targetLabel="this message"
+        />
+      )}
+      <div
+        ref={scrollRef}
+        aria-label="Message history"
+        onScroll={() => void markVisibleRead(messages.at(-1))}
+        className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-4"
+      >
         {error && (
           <div className="mb-4">
             <p role="alert" className="text-sm text-red-700">
@@ -643,7 +800,7 @@ function ConversationPane({
             {loadingOlder ? "Loading…" : "Load older messages"}
           </button>
         )}
-        {loaded && !messages.length && (
+        {loaded && !accessDenied && !messages.length && (
           <p className="text-sm text-neutral-500">Start the conversation.</p>
         )}
         {messages.map((message, index) => (
@@ -667,17 +824,18 @@ function ConversationPane({
             }}
             onEdit={(value) => {
               if (sendBusy.current) return;
-              if (!composeBeforeEdit.current) composeBeforeEdit.current = { draft, reply };
+              if (!composeBeforeEdit.current)
+                composeBeforeEdit.current = { draft, reply };
               setEditing(value);
               setReply(null);
               setDraft(value.content);
               inputRef.current?.focus();
             }}
             onDelete={(value) =>
-              void mutate(value.id, deleteMessage(value.id, currentUserId))
+              void mutate(deleteMessage(value.id, currentUserId))
             }
             onReact={(id, emoji) =>
-              void mutate(id, reactToMessage(id, currentUserId, emoji))
+              void mutate(reactToMessage(id, currentUserId, emoji))
             }
             onReport={setReportingMessage}
           />
@@ -719,7 +877,7 @@ function ConversationPane({
             value={draft}
             maxLength={5000}
             rows={1}
-            disabled={sending}
+            disabled={sending || accessDenied}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (
@@ -737,7 +895,7 @@ function ConversationPane({
           <button
             type="submit"
             aria-label={editing ? "Save message" : "Send message"}
-            disabled={!draft.trim() || sending}
+            disabled={!draft.trim() || sending || accessDenied}
             className="primary-button min-h-11 shrink-0 px-4 py-2.5"
           >
             {sending ? "Sending…" : editing ? "Save" : "Send"}

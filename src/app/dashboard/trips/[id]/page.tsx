@@ -1,13 +1,14 @@
 import Link from "next/link";
 import Image from "next/image";
-import { getTrip } from "@/app/actions/trips";
+import { getTrip } from "@/lib/services/trips";
+import { canViewTrip } from "@/lib/services/tripAccess";
 import { notFound, redirect } from "next/navigation";
 import { TripInviteResponse } from "@/components/trips/TripInviteResponse";
 import { TripActions } from "@/components/trips/TripActions";
-import { getTripGear } from "@/app/actions/tripGear";
+import { getTripGear } from "@/lib/services/tripGear";
 import { TripGearList } from "@/components/trips/TripGearList";
 import { WeatherWidget } from "@/components/trips/WeatherWidget";
-import { createClient } from "@/lib/supabase/server";
+import { getCurrentUser } from "@/lib/server-session";
 import { CrewCheck } from "@/components/trips/CrewCheck";
 import { canOptimizeImage } from "@/lib/images";
 import { TripDetailsHeader } from "./TripDetailsHeader";
@@ -21,21 +22,21 @@ export default async function TripDetailsPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ gear?: string | string[] }>;
 }) {
-  const { id } = await params;
-  const query = await searchParams;
-  const result = await getTrip(id);
+  const [{ id }, query, user] = await Promise.all([
+    params,
+    searchParams,
+    getCurrentUser(),
+  ]);
+  if (!user) redirect("/login");
+  if (!(await canViewTrip(id, user.id))) notFound();
+  const result = await getTrip(id, user.id);
   if (!result || !result.success || !result.trip) notFound();
   const trip = result.trip;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
   const isJoined = trip.participants.some(
     (participant) =>
       participant.userId === user.id && participant.status === "ACCEPTED",
   );
-  const gearResult = isJoined ? await getTripGear(id) : null;
+  const gearResult = isJoined ? await getTripGear(id, user.id) : null;
   if (isJoined && !gearResult?.success)
     throw new Error("Could not load the trip packing list.");
   const gearList =
@@ -53,8 +54,24 @@ export default async function TripDetailsPage({
         Trips
       </Link>
       <TripDetailsHeader key={trip.id} trip={trip} currentUserId={user.id} />
-      {trip.organizerId !== user.id && <ReportButton targetType="TRIP" targetId={trip.id} targetLabel="this trip" label="Report trip" />}
-      {Array.isArray(trip.plannedKit) && trip.plannedKit.length > 0 && trip.organizerId === user.id && <Link href={`/dashboard/trips/import?kit=${encodeURIComponent(trip.id)}`} className="inline-block min-h-10 text-sm font-medium text-emerald-700 dark:text-emerald-400">Review previous kit</Link>}
+      {trip.organizerId !== user.id && (
+        <ReportButton
+          targetType="TRIP"
+          targetId={trip.id}
+          targetLabel="this trip"
+          label="Report trip"
+        />
+      )}
+      {Array.isArray(trip.plannedKit) &&
+        trip.plannedKit.length > 0 &&
+        trip.organizerId === user.id && (
+          <Link
+            href={`/dashboard/trips/import?kit=${encodeURIComponent(trip.id)}`}
+            className="inline-block min-h-10 text-sm font-medium text-emerald-700 dark:text-emerald-400"
+          >
+            Review previous kit
+          </Link>
+        )}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0 space-y-5">
           {trip.participants.some(
@@ -91,14 +108,19 @@ export default async function TripDetailsPage({
           )}
           {isJoined ? (
             <div id="trip-packing-list" className="scroll-mt-6">
-            <TripGearList
-              tripId={id}
-              currentUserId={user.id}
-              gearList={gearList}
-              organizerId={trip.organizerId}
-              members={joined.map(participant => ({ id: participant.userId, name: participant.user.fullName || participant.user.username }))}
-              focusedGearId={typeof query.gear === "string" ? query.gear : undefined}
-            />
+              <TripGearList
+                tripId={id}
+                currentUserId={user.id}
+                gearList={gearList}
+                organizerId={trip.organizerId}
+                members={joined.map((participant) => ({
+                  id: participant.userId,
+                  name: participant.user.fullName || participant.user.username,
+                }))}
+                focusedGearId={
+                  typeof query.gear === "string" ? query.gear : undefined
+                }
+              />
             </div>
           ) : (
             <p className="surface p-6 text-sm text-neutral-500">
@@ -110,7 +132,14 @@ export default async function TripDetailsPage({
               Trip details
             </summary>
             <div className="mt-4 space-y-4 text-sm text-neutral-600 dark:text-neutral-400">
-              {isJoined && gearList.length > 0 && <Link href={`/dashboard/trips/import?source=${encodeURIComponent(trip.id)}`} className="inline-block min-h-10 font-medium text-emerald-700 dark:text-emerald-400">Reuse this kit</Link>}
+              {isJoined && gearList.length > 0 && (
+                <Link
+                  href={`/dashboard/trips/import?source=${encodeURIComponent(trip.id)}`}
+                  className="inline-block min-h-10 font-medium text-emerald-700 dark:text-emerald-400"
+                >
+                  Reuse this kit
+                </Link>
+              )}
               <p>
                 {trip.type.replaceAll("_", " ").toLowerCase()} ·{" "}
                 {trip.difficulty.toLowerCase()}

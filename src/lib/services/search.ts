@@ -1,76 +1,91 @@
-import { visibleTripsWhere } from './tripAccess'
-import { prisma } from '@/lib/prisma'
+import { visibleTripsWhere } from "./tripAccess";
+import { prisma } from "@/lib/prisma";
 
 export type SearchResult = {
-  type: 'user' | 'trip' | 'gear'
-  id: string
-  title: string
-  subtitle: string | null
-  image: string | null
-  url: string
-}
+  type: "user" | "trip" | "gear";
+  id: string;
+  title: string;
+  subtitle: string | null;
+  image: string | null;
+  url: string;
+};
 
 export async function searchGlobal(
   query: string,
   currentUserId: string,
 ): Promise<{ success: boolean; results?: SearchResult[]; error?: string }> {
-  query = query.trim()
+  query = query.trim();
   if (!query || query.length < 2) {
-    return { success: true, results: [] }
+    return { success: true, results: [] };
   }
 
   try {
-    const visibleTrips = await visibleTripsWhere(currentUserId)
+    const visibleTrips = visibleTripsWhere(currentUserId);
     const [users, trips, gear] = await Promise.all([
       // Search Users
       prisma.user.findMany({
         where: {
           OR: [
-            { username: { contains: query, mode: 'insensitive' } },
-            { fullName: { contains: query, mode: 'insensitive' } },
+            { username: { contains: query, mode: "insensitive" } },
+            { fullName: { contains: query, mode: "insensitive" } },
           ],
           NOT: { id: currentUserId },
           AND: [
-            { NOT: { sentRequests: { some: { friendId: currentUserId, status: 'BLOCKED' } } } },
-            { NOT: { receivedRequests: { some: { userId: currentUserId, status: 'BLOCKED' } } } },
+            {
+              NOT: {
+                sentRequests: {
+                  some: { friendId: currentUserId, status: "BLOCKED" },
+                },
+              },
+            },
+            {
+              NOT: {
+                receivedRequests: {
+                  some: { userId: currentUserId, status: "BLOCKED" },
+                },
+              },
+            },
           ],
         },
         take: 5,
+        orderBy: [{ username: "asc" }, { id: "asc" }],
         select: { id: true, username: true, fullName: true, avatarUrl: true },
       }),
       // Search Trips (Public or Friend's)
       prisma.trip.findMany({
         where: {
-          name: { contains: query, mode: 'insensitive' },
+          name: { contains: query, mode: "insensitive" },
           AND: [visibleTrips],
         },
         take: 5,
+        orderBy: [{ name: "asc" }, { id: "asc" }],
         select: { id: true, name: true, location: true, type: true },
       }),
       prisma.gearItem.findMany({
         where: {
           userId: currentUserId,
           OR: [
-            { name: { contains: query, mode: 'insensitive' } },
-            { brand: { contains: query, mode: 'insensitive' } },
+            { name: { contains: query, mode: "insensitive" } },
+            { brand: { contains: query, mode: "insensitive" } },
           ],
         },
         take: 5,
+        orderBy: [{ name: "asc" }, { id: "asc" }],
         select: { id: true, name: true, brand: true, imageUrl: true },
       }),
-    ])
+    ]);
 
     const results: SearchResult[] = [
       ...gear.map((item) => ({
-        type: 'gear' as const,
+        type: "gear" as const,
         id: item.id,
         title: item.name,
         subtitle: item.brand,
         image: item.imageUrl,
-        url: '/dashboard/gear',
+        url: "/dashboard/gear",
       })),
       ...users.map((u) => ({
-        type: 'user' as const,
+        type: "user" as const,
         id: u.id,
         title: u.fullName || u.username,
         subtitle: `@${u.username}`,
@@ -78,18 +93,18 @@ export async function searchGlobal(
         url: `/dashboard/social/${u.id}/closet`,
       })),
       ...trips.map((t) => ({
-        type: 'trip' as const,
+        type: "trip" as const,
         id: t.id,
         title: t.name,
         subtitle: t.location,
         image: null,
         url: `/dashboard/trips/${t.id}`,
       })),
-    ]
+    ];
 
-    return { success: true, results }
+    return { success: true, results };
   } catch (error) {
-    console.error('Search failed:', error)
-    return { success: false, error: 'Search failed' }
+    console.error("Search failed:", error);
+    return { success: false, error: "Search failed" };
   }
 }

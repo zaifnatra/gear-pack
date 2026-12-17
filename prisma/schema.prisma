@@ -80,6 +80,8 @@ model Conversation {
   
   messages      Message[]
   participants  ConversationParticipant[]
+  messageSync   ConversationMessageSync?
+  messageChanges MessageChange[]
   
   marketplaceListingId String?
   marketplaceBuyerId String?
@@ -89,6 +91,24 @@ model Conversation {
 
   tripId        String?  @unique
   trip          Trip?    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+}
+
+// ID-only change journal; no message content survives hard deletion here.
+model ConversationMessageSync {
+  conversationId String @id
+  revision BigInt @default(0)
+  retainedThrough BigInt @default(0)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+}
+
+model MessageChange {
+  conversationId String
+  revision BigInt
+  messageId String
+  kind String
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, revision])
 }
 
 model ConversationParticipant {
