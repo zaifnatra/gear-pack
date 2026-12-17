@@ -56,6 +56,7 @@ function ListingControlsSession({
   }, []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [reservationStale, setReservationStale] = useState(false);
   const [saleSnapshotStale, setSaleSnapshotStale] = useState(false);
   const [confirmation, setConfirmation] = useState<"sold" | "withdraw" | null>(
     null,
@@ -128,6 +129,12 @@ function ListingControlsSession({
               ](listing.id, viewerId);
         if (!active.current) return;
         if (!result.success) {
+          if (action === "cancel" && "code" in result && result.code === "CONFLICT") {
+            setReservationStale(true);
+            setOwnsReservation(false);
+            setReservedUntil(null);
+            router.refresh();
+          }
           if (action === "sold" && "code" in result && result.code === "CONFLICT") {
             setSaleSnapshotStale(true);
             setConfirmation(null);
@@ -159,8 +166,8 @@ function ListingControlsSession({
       if (active.current) setPending(false);
     }
   }
-  const available = currentStatus === "ACTIVE";
-  const reserved = currentStatus === "RESERVED";
+  const available = !reservationStale && currentStatus === "ACTIVE";
+  const reserved = !reservationStale && currentStatus === "RESERVED";
   const statusTitle = {
     ACTIVE: isSeller ? "Your listing is live" : "Available for pickup",
     RESERVED: isSeller || ownsReservation ? "Arrange pickup" : "Reserved",
@@ -173,7 +180,11 @@ function ListingControlsSession({
         aria-label="Pickup status"
         className="space-y-2 rounded-lg bg-neutral-50 p-4 dark:bg-neutral-900"
       >
-        <h2 className="text-sm font-semibold">{statusTitle}</h2>
+        <h2 className="text-sm font-semibold">{reservationStale ? "Pickup status changed" : statusTitle}</h2>
+        {reservationStale && <>
+          <p role="status" className="text-sm text-neutral-500">Refresh pickup status to check availability.</p>
+          <button type="button" disabled={pending} onClick={() => router.refresh()} className="secondary-button">Refresh pickup status</button>
+        </>}
         {available && (
           <p className="text-sm text-neutral-500">
             {isSeller

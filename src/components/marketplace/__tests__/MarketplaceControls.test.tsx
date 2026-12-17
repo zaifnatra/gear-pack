@@ -392,6 +392,23 @@ describe("Marketplace controls", () => {
       screen.getByRole("button", { name: "Confirm withdrawal" }),
     ).toBeEnabled();
   });
+  it("recovers a lost cancellation response by replacing stale controls on conflict", async () => {
+    mocks.cancel.mockRejectedValueOnce(new Error("Lost response")).mockResolvedValueOnce({ success: false, code: "CONFLICT", error: "The reservation changed." });
+    const props = { listing: { ...listing, status: "RESERVED" as const }, viewerId: "buyer", reservation: { conversationId: "chat", reservedUntil: new Date(Date.now() + 60000) } };
+    const page = render(<ListingControls {...props} />);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel reservation" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Connection interrupted");
+    expect(screen.getByRole("button", { name: "Cancel reservation" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel reservation" }));
+    expect(await screen.findByRole("button", { name: "Refresh pickup status" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Cancel reservation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Message seller" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reserve for 24 hours" })).not.toBeInTheDocument();
+    expect(mocks.refresh).toHaveBeenCalled();
+    page.rerender(<ListingControls listing={listing} viewerId="buyer" reservation={null} />);
+    expect(screen.getByRole("button", { name: "Reserve for 24 hours" })).toBeEnabled();
+  });
+
   it("releases the buyer reservation only after successful cancellation", async () => {
     mocks.cancel
       .mockResolvedValueOnce({ success: false, error: "Try later" })

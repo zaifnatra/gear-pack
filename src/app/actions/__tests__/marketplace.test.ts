@@ -156,6 +156,22 @@ describe("marketplace security and lifecycle", () => {
     expect((await service.getMyReservations(buyer.id)).data).toHaveLength(1);
     expect((await service.getMyListings(stranger.id)).data).toHaveLength(0);
   });
+  it.each(["cancel", "withdraw", "sold", "new-buyer"] as const)("rejects stale cancellation after %s without modifying or notifying", async operation => {
+    const row = await listing();
+    await service.reserveListing(buyer.id, row.id);
+    if (operation === "sold") await service.markSold(seller.id, row.id, (await service.getSaleConfirmation(seller.id, row.id)).data);
+    else if (operation === "withdraw") await service.withdrawListing(seller.id, row.id);
+    else {
+      expect(await service.cancelReservation(buyer.id, row.id)).toMatchObject({ success: true });
+      if (operation === "new-buyer") await service.reserveListing(stranger.id, row.id);
+    }
+    const stored = await prisma.marketplaceListing.findUniqueOrThrow({ where: { id: row.id } });
+    const notifications = await prisma.notification.count();
+    expect(await service.cancelReservation(buyer.id, row.id)).toMatchObject({ success: false, code: "CONFLICT" });
+    expect(await prisma.marketplaceListing.findUniqueOrThrow({ where: { id: row.id } })).toEqual(stored);
+    expect(await prisma.notification.count()).toBe(notifications);
+  });
+
   it("only the reserved buyer may cancel and only seller may finish or withdraw", async () => {
     const row = await listing();
     await service.reserveListing(buyer.id, row.id);

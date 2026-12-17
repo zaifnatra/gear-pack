@@ -24,6 +24,43 @@ const items = ["tent", "pack"].map((id) => ({
 
 describe("listing form sessions", () => {
   beforeEach(() => vi.clearAllMocks());
+  it("clears removed gear without losing the listing draft or restoring old selection", async () => {
+    mocks.create.mockResolvedValue({ success: true, data: { id: "pack-listing" } });
+    const view = render(<ListingForm actorId="seller" items={items} initialGearId="tent" />);
+    await userEvent.type(screen.getByLabelText("Description"), "Prepared description");
+    await userEvent.type(screen.getByLabelText("Price (CAD)"), "45");
+    await userEvent.type(screen.getByLabelText("Pickup area"), "Toronto");
+    view.rerender(<ListingForm actorId="seller" items={[items[1]]} initialGearId="tent" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("That item is no longer in your closet. Choose another item.");
+    expect(screen.getByLabelText("Closet item")).toHaveValue("");
+    expect(screen.getByLabelText("Listing title")).toHaveValue("");
+    expect(screen.getByLabelText("Description")).toHaveValue("Prepared description");
+    expect(screen.getByLabelText("Price (CAD)")).toHaveValue("45");
+    expect(screen.getByLabelText("Pickup area")).toHaveValue("Toronto");
+    fireEvent.submit(screen.getByLabelText("Description").closest("form")!);
+    expect(mocks.create).not.toHaveBeenCalled();
+    view.rerender(<ListingForm actorId="seller" items={items} initialGearId="tent" />);
+    expect(screen.getByLabelText("Closet item")).toHaveValue("");
+    await userEvent.selectOptions(screen.getByLabelText("Closet item"), "pack");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Listing title")).toHaveValue("pack");
+    await userEvent.click(screen.getByRole("button", { name: "Publish listing" }));
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith({ gearId: "pack", title: "pack", description: "Prepared description", priceCents: 4500, currency: "CAD", pickupArea: "Toronto" }, "seller");
+    expect(mocks.push).toHaveBeenCalledWith("/marketplace/pack-listing");
+  });
+  it("preserves selected gear and a customized title when owned gear refreshes", async () => {
+    const view = render(<ListingForm actorId="seller" items={items} initialGearId="tent" />);
+    await userEvent.click(screen.getByText("Customize title"));
+    const title = screen.getByLabelText("Listing title");
+    await userEvent.clear(title);
+    await userEvent.type(title, "My trail tent");
+    await userEvent.type(screen.getByLabelText("Description"), "Existing draft");
+    view.rerender(<ListingForm actorId="seller" items={items.map(item => ({ ...item, name: `${item.name} updated` }))} initialGearId="tent" />);
+    expect(screen.getByLabelText("Closet item")).toHaveValue("tent");
+    expect(screen.getByLabelText("Listing title")).toHaveValue("My trail tent");
+    expect(screen.getByLabelText("Description")).toHaveValue("Existing draft");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
   it("selects the requested gear and clears the previous route draft", async () => {
     const view = render(
       <ListingForm actorId="seller" items={items} initialGearId="tent" />,

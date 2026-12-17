@@ -89,7 +89,7 @@ export function SocialDashboardView({
             <h2 id="received-heading" className="mb-4 text-sm font-medium">
               Received
             </h2>
-            <FriendRequests requests={requests} />
+            <FriendRequests requests={requests} currentUserId={userId} />
           </section>
           <section aria-labelledby="sent-heading">
             <h2 id="sent-heading" className="mb-4 text-sm font-medium">

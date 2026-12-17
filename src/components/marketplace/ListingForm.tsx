@@ -39,6 +39,11 @@ function ListingFormSession({
   const [price, setPrice] = useState("");
   const [pickupArea, setPickupArea] = useState("");
   const [error, setError] = useState("");
+  if (gearId && !items.some((item) => item.id === gearId)) {
+    setGearId("");
+    setTitle("");
+    setError("That item is no longer in your closet. Choose another item.");
+  }
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const active = useRef(true);
@@ -58,7 +63,7 @@ function ListingFormSession({
       items.find((item) => item.id === gearId)?.name.slice(0, 120) ||
       "";
     if (
-      !gearId ||
+      !items.some((item) => item.id === gearId) ||
       !listingTitle ||
       !description.trim() ||
       !pickupArea.trim() ||
@@ -136,6 +141,7 @@ function ListingFormSession({
             value={gearId}
             onChange={(event) => {
               setGearId(event.target.value);
+              setError("");
               setTitle(
                 items.find((item) => item.id === event.target.value)?.name ||
                   "",

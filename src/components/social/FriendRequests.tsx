@@ -1,22 +1,22 @@
 "use client";
 
-import { refreshInbox } from "@/lib/hooks/use-visible-polling";
+import { useFriendAction } from "./use-friend-action";
 
-import { toast } from "sonner";
 import { SocialAvatar } from "./SocialAvatar";
 
 import type { FriendRequest } from "@/types/entities";
-import { useTransition } from "react";
 import { respondToFriendRequest } from "@/app/actions/social";
-import { useRouter } from "next/navigation";
 
 interface FriendRequestsProps {
   requests: FriendRequest[];
+  currentUserId: string;
 }
 
-export function FriendRequests({ requests }: FriendRequestsProps) {
-  const [isPending, startTransition] = useTransition();
-  const router = useRouter();
+export function FriendRequests(props: FriendRequestsProps) {
+  return <FriendRequestsSession key={JSON.stringify([props.currentUserId, props.requests])} {...props} />;
+}
+function FriendRequestsSession({ requests, currentUserId }: FriendRequestsProps) {
+  const { pending, run } = useFriendAction();
 
   if (!requests || requests.length === 0) {
     return (
@@ -26,30 +26,18 @@ export function FriendRequests({ requests }: FriendRequestsProps) {
     );
   }
 
-  const handleRespond = (
-    requestId: string,
-    status: "ACCEPTED" | "DECLINED",
-  ) => {
-    startTransition(async () => {
-      try {
-        const res = await respondToFriendRequest(requestId, status);
-        if (res.success) {
-          refreshInbox();
-          router.refresh();
-        } else {
-          toast.error(res.error || "Failed to respond");
-        }
-      } catch {
-        toast.error("Could not complete this request. Please try again.");
-      }
-    });
+  const handleRespond = (requestId: string, status: "ACCEPTED" | "DECLINED", username: string) => {
+    void run(`${status === "ACCEPTED" ? "Accepting" : "Declining"} @${username}’s request…`, () => respondToFriendRequest(requestId, status, currentUserId));
   };
 
   return (
-    <div className="space-y-4">
+    <div aria-busy={!!pending} className="space-y-4">
+      {pending && <p role="status">{pending}</p>}
       {requests.map((req) => (
         <div
           key={req.id}
+          role="group"
+          aria-label={`Friend request from @${req.user.username}`}
           className="flex items-center justify-between rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"
         >
           <div className="flex items-center gap-3">
@@ -67,15 +55,17 @@ export function FriendRequests({ requests }: FriendRequestsProps) {
           </div>
           <div className="flex gap-2">
             <button
-              onClick={() => handleRespond(req.id, "DECLINED")}
-              disabled={isPending}
+              aria-label={`Decline request from @${req.user.username}`}
+              onClick={() => handleRespond(req.id, "DECLINED", req.user.username)}
+              disabled={!!pending}
               className="rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800"
             >
               Decline
             </button>
             <button
-              onClick={() => handleRespond(req.id, "ACCEPTED")}
-              disabled={isPending}
+              aria-label={`Accept request from @${req.user.username}`}
+              onClick={() => handleRespond(req.id, "ACCEPTED", req.user.username)}
+              disabled={!!pending}
               className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               Accept
