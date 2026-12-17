@@ -22,9 +22,13 @@ export default async function MarketplacePage({
     }),
     getActionUserId().catch(error => { unstable_rethrow(error); return undefined; }),
   ]);
-  const next = new URLSearchParams();
-  if (filters.q) next.set("q", filters.q);
-  if (filters.category) next.set("category", filters.category);
+  const current = new URLSearchParams();
+  if (filters.q) current.set("q", filters.q);
+  if (filters.category) current.set("category", filters.category);
+  const newestHref = current.size ? `/marketplace?${current}` : "/marketplace";
+  const next = new URLSearchParams(current);
+  if (filters.cursor) current.set("cursor", filters.cursor);
+  const retryHref = current.size ? `/marketplace?${current}` : "/marketplace";
   if (result.nextCursor) next.set("cursor", result.nextCursor);
   const filtered = !!(filters.q || filters.category);
   return (
@@ -44,7 +48,7 @@ export default async function MarketplacePage({
               Sell an item
             </Link>
           )}
-          {viewer === undefined && <p role="status" className="text-sm text-neutral-500">Account options couldn’t load. <Link href="/marketplace" className="underline">Try again</Link></p>}
+          {viewer === undefined && <p role="status" className="text-sm text-neutral-500">Account options couldn’t load. <Link href={retryHref} className="underline">Try again</Link></p>}
         </div>
         <form
           action="/marketplace"
@@ -78,7 +82,7 @@ export default async function MarketplacePage({
             <p className="text-sm text-neutral-500">
               The marketplace couldn’t load. Try again shortly.
             </p>
-            <Link href="/marketplace" className="secondary-button mt-4">
+            <Link href={retryHref} className="secondary-button mt-4">
               Try again
             </Link>
           </div>
@@ -100,7 +104,7 @@ export default async function MarketplacePage({
               )}
               {filters.cursor && (
                 <Link
-                  href="/marketplace"
+                  href={newestHref}
                   className="py-2 text-sm text-emerald-700"
                 >
                   Newest listings
@@ -118,7 +122,7 @@ export default async function MarketplacePage({
                 ? "Try another search."
                 : "Have something you no longer use?"}
             </p>
-            {viewer === undefined && !filtered ? <Link href="/marketplace" className="secondary-button mt-5">Retry account options</Link> : <Link
+            {viewer === undefined && !filtered ? <Link href={retryHref} className="secondary-button mt-5">Retry account options</Link> : <Link
               href={
                 filtered
                   ? "/marketplace"

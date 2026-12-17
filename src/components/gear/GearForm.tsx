@@ -12,12 +12,14 @@ import { ImageUpload } from "@/components/ui/ImageUpload";
 import { OUTDOOR_BRANDS } from "@/lib/constants/brands";
 import type { GearItemData, CategoryData } from "@/types/gear";
 import { discardQueuedUploads } from "@/lib/upload-cleanup";
+import Link from "next/link";
 
 interface GearFormProps {
   userId: string;
   onSuccess: () => void;
   initialData?: GearItemData;
   onBusyChange?: (busy: boolean) => void;
+  onDenied?: () => void;
 }
 
 export function GearForm(props: GearFormProps) {
@@ -34,6 +36,7 @@ function GearFormSession({
   onSuccess,
   initialData,
   onBusyChange,
+  onDenied,
 }: GearFormProps) {
   const [isPending, startTransition] = useTransition();
   const [categories, setCategories] = useState<CategoryData[]>([]);
@@ -53,6 +56,13 @@ function GearFormSession({
   );
 
   const [error, setError] = useState("");
+  const [denied, setDenied] = useState(false);
+  const handleDenied = (result: object) => {
+    if (!("code" in result) || (result.code !== "UNAUTHENTICATED" && result.code !== "FORBIDDEN")) return false;
+    setDenied(true);
+    onDenied?.();
+    return true;
+  };
   const [isImageUploading, setIsImageUploading] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const deleteTrigger = useRef<HTMLButtonElement>(null);
@@ -143,6 +153,7 @@ function GearFormSession({
         setError("");
         const res = await deleteGearItem(initialData.id, userId);
         if (!mounted.current) return;
+        if (handleDenied(res)) return;
         if (res.success) {
           onSuccess();
         } else {
@@ -206,6 +217,7 @@ function GearFormSession({
             void discardDrafts();
             return;
           }
+          if (handleDenied(res)) return;
           setError(res.error || "Failed to save item");
         }
       } catch {
@@ -217,6 +229,11 @@ function GearFormSession({
       }
     });
   };
+
+  if (denied) return <div role="alert" className="space-y-3">
+    <p>This gear closet is unavailable. Sign in again to continue.</p>
+    <Link href="/login?next=%2Fdashboard%2Fgear" className="secondary-button">Sign in</Link>
+  </div>;
 
   if (showDeleteConfirm) {
     return (

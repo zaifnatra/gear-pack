@@ -135,6 +135,37 @@ describe("destination-backed trip creation", () => {
     expect(payload.elevationGain).toBeUndefined();
     expect(payload.externalUrl).toBeUndefined();
   });
+  it("preserves manual route metrics including zero when selecting the first place", async () => {
+    await openDetails();
+    await userEvent.click(screen.getByText("Route details (optional)"));
+    fireEvent.change(screen.getByLabelText("Distance (km)"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Elevation (m)"), { target: { value: "300" } });
+    await userEvent.type(screen.getByLabelText("Find a hike or place"), "Toronto");
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Toronto, Ontario, Canada/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    expect(mocks.create.mock.calls[0][1]).toMatchObject({
+      location: place.location, latitude: place.latitude, longitude: place.longitude,
+      distance: 0, elevationGain: 300,
+    });
+  });
+  it("preserves corrected GPX metrics including zero when a place replaces the hike", async () => {
+    await openDetails();
+    await importRoute();
+    await userEvent.click(screen.getByText("Route details (optional)"));
+    fireEvent.change(screen.getByLabelText("Distance (km)"), { target: { value: "12.5" } });
+    fireEvent.change(screen.getByLabelText("Elevation (m)"), { target: { value: "0" } });
+    await userEvent.type(screen.getByLabelText("Find a hike or place"), "Toronto");
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Toronto, Ontario, Canada/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    const payload = mocks.create.mock.calls[0][1];
+    expect(payload).toMatchObject({
+      name: place.name, location: place.location, latitude: place.latitude, longitude: place.longitude,
+      distance: 12.5, elevationGain: 0,
+    });
+    expect(payload.externalUrl).toBeUndefined();
+  });
   it("searches with Enter without creating the trip", async () => {
     await openDetails();
     await userEvent.type(screen.getByLabelText("Trip Name"), "Friends weekend");

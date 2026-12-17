@@ -19,7 +19,7 @@ vi.mock("@/components/layout/PageBanner", () => ({
   ),
 }));
 vi.mock("@/components/gear/GearForm", () => ({
-  GearForm: () => <div>Gear editor</div>,
+  GearForm: ({ onDenied }: { onDenied: () => void }) => <div>Gear editor<button onClick={onDenied}>Deny editor access</button></div>,
 }));
 const items = [
   {
@@ -42,6 +42,21 @@ const items = [
   },
 ];
 describe("gear closet controls", () => {
+  it("clears the private closet and editor after a mutation denial until the account changes", async () => {
+    const view = render(<GearClosetView userId="owner" initialItems={items} />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit Trail tent" }));
+    await userEvent.click(screen.getByRole("button", { name: "Deny editor access" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign in again");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("Trail tent")).not.toBeInTheDocument();
+    expect(screen.queryByText("Day pack")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Export CSV" })).not.toBeInTheDocument();
+    view.rerender(<GearClosetView userId="owner" initialItems={[...items]} />);
+    expect(screen.queryByText("Trail tent")).not.toBeInTheDocument();
+    view.rerender(<GearClosetView userId="other" initialItems={[items[1]]} />);
+    expect(screen.getByText("Day pack")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Item" })).toBeEnabled();
+  });
   beforeEach(() => {
     HTMLDialogElement.prototype.showModal = vi.fn(function (
       this: HTMLDialogElement,

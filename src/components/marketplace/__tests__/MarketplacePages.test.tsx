@@ -200,3 +200,29 @@ it('keeps a public listing when a verified buyer reservation check throws', asyn
   expect(screen.getByRole('heading', { name: 'Trail tent' })).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('couldn’t check your reservation');
 });
+
+
+describe("Marketplace filter navigation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.viewer.mockResolvedValue(null);
+    mocks.browse.mockResolvedValue({ success: true, data: [listing], nextCursor: "next-page" });
+  });
+  const filters = { q: "tent & stove", category: "Shelter", cursor: "current-page" };
+  it("retries the same filtered page after a listing outage", async () => {
+    mocks.browse.mockResolvedValue({ success: false, error: "Unavailable" });
+    render(await MarketplacePage({ searchParams: Promise.resolve(filters) }));
+    expect(screen.getByRole("link", { name: "Try again" })).toHaveAttribute("href", "/marketplace?q=tent+%26+stove&category=Shelter&cursor=current-page");
+    expect(screen.getByRole("link", { name: "Clear filters" })).toHaveAttribute("href", "/marketplace");
+  });
+  it("preserves search and category when returning to newest or paging forward", async () => {
+    render(await MarketplacePage({ searchParams: Promise.resolve(filters) }));
+    expect(screen.getByRole("link", { name: "Newest listings" })).toHaveAttribute("href", "/marketplace?q=tent+%26+stove&category=Shelter");
+    expect(screen.getByRole("link", { name: "Next page" })).toHaveAttribute("href", "/marketplace?q=tent+%26+stove&category=Shelter&cursor=next-page");
+  });
+  it("keeps the filtered page when retrying account options", async () => {
+    mocks.viewer.mockRejectedValue(new Error("Unavailable"));
+    render(await MarketplacePage({ searchParams: Promise.resolve(filters) }));
+    expect(screen.getByRole("link", { name: "Try again" })).toHaveAttribute("href", "/marketplace?q=tent+%26+stove&category=Shelter&cursor=current-page");
+  });
+});

@@ -126,11 +126,15 @@ function CreateTripSession({
         : previous,
     );
     setLocation(next.location.slice(0, 200));
-    setDistance(next.distanceKm !== undefined ? String(next.distanceKm) : "");
-    setElevation(
-      next.elevationGainMeters !== undefined
-        ? String(next.elevationGainMeters)
-        : "",
+    setDistance((previous) =>
+      !previous.trim() || previous === String(destination?.distanceKm)
+        ? next.distanceKm !== undefined ? String(next.distanceKm) : ""
+        : previous,
+    );
+    setElevation((previous) =>
+      !previous.trim() || previous === String(destination?.elevationGainMeters)
+        ? next.elevationGainMeters !== undefined ? String(next.elevationGainMeters) : ""
+        : previous,
     );
     setExternalUrl((previous) =>
       !previous || previous === destination?.sourceUrl

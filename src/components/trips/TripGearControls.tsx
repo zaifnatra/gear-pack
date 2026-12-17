@@ -58,11 +58,13 @@ function TripGearSession({
   currentUserId,
   organizerId,
   members,
+  onAccessDenied,
 }: {
   item: AssignmentItem;
   currentUserId: string;
   organizerId?: string;
   members: CrewMember[];
+  onAccessDenied?: (message: string) => void;
 }) {
   const router = useRouter();
   const busy = useRef(false);
@@ -78,6 +80,7 @@ function TripGearSession({
   const [quantity, setQuantity] = useState(String(item.quantity));
   const [carrier, setCarrier] = useState(item.carriedById || "");
   const [error, setError] = useState("");
+  const [denied, setDenied] = useState(false);
   const isOwner = item.gear.userId === currentUserId;
   const isCarrier = item.carriedById === currentUserId;
   const ownCarry = item.carriedById === item.gear.userId;
@@ -115,10 +118,10 @@ function TripGearSession({
                     : `With ${carrierName}`;
 
   async function run(
-    operation: () => Promise<{ success: boolean; error?: string }>,
+    operation: () => Promise<{ success: boolean; error?: string; code?: string }>,
     close = false,
   ) {
-    if (busy.current) return;
+    if (denied || busy.current) return;
     busy.current = true;
     setPending(true);
     setError("");
@@ -127,6 +130,14 @@ function TripGearSession({
       if (!mounted.current) return;
       if (!result.success) {
         setError(result.error || "Could not update this assignment.");
+        if (["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || "")) {
+          setDenied(true);
+          setEditing(false);
+          setQuantity("");
+          setCarrier("");
+          if (onAccessDenied) onAccessDenied(result.error || "This gear is unavailable.");
+          else router.refresh();
+        }
         return;
       }
       if (close) setEditing(false);
@@ -141,6 +152,8 @@ function TripGearSession({
   }
   const decide = (action: Parameters<typeof setGearCommitment>[1]) =>
     run(() => setGearCommitment(item.id, action));
+
+  if (denied) return <p role="alert">{error}</p>;
 
   return (
     <div className="mt-2">

@@ -13,6 +13,76 @@ const members = [{ id: "owner", name: "Alex" }, { id: "carrier", name: "Sam" }, 
 const item = { id: "tent-row", quantity: 1, carriedById: "carrier", ownerApproval: "PENDING" as const, carrierAcceptance: "PENDING" as const, handedOverAt: null, returnRequestedAt: null, returnedAt: null, gear: { name: "Tent", userId: "owner" } };
 const listItem = (changes = {}) => ({ ...item, tripId: "trip", gearId: "gear", isShared: true, isPacked: false, carrier: { id: "carrier", username: "sam", fullName: "Sam", avatarUrl: null }, gear: { ...item.gear, weightGrams: 1000, brand: null }, ...changes } as unknown as TripGearDetails);
 describe("gear assignments and physical handoffs", () => {
+  it("ignores an old list denial after switching actor and trip", async () => {
+    let finish!: (result: { success: boolean; code: string; error: string }) => void;
+    mocks.remove.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<TripGearList tripId="trip" currentUserId="owner" organizerId="organizer" members={members} gearList={[listItem()]} />);
+    await userEvent.click(screen.getByRole("button", { name: "Remove Tent" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove item" }));
+    view.rerender(<TripGearList tripId="new-trip" currentUserId="carrier" organizerId="organizer" members={members} gearList={[listItem({ gear: { name: "New private stove", userId: "carrier", weightGrams: 500 } })]} />);
+    await act(async () => finish({ success: false, code: "FORBIDDEN", error: "Old gear unavailable" }));
+    expect(screen.getByText("New private stove")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+  it("starts a fresh authorized list after a denied actor and trip change", async () => {
+    mocks.remove.mockResolvedValueOnce({ success: false, code: "UNAUTHENTICATED", error: "Old session unavailable" });
+    const view = render(<TripGearList tripId="trip" currentUserId="owner" organizerId="organizer" members={members} gearList={[listItem()]} />);
+    await userEvent.click(screen.getByRole("button", { name: "Remove Tent" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove item" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Old session unavailable");
+    mocks.refresh.mockClear();
+    view.rerender(<TripGearList tripId="new-trip" currentUserId="carrier" organizerId="organizer" members={members} gearList={[listItem({ gear: { name: "New private stove", userId: "carrier", weightGrams: 500 } })]} />);
+    expect(screen.getByText("New private stove")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add shared gear" })).toBeEnabled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("hides assignment details and draft after %s", async code => {
+    mocks.update.mockResolvedValueOnce({ success: false, code, error: "Gear unavailable" });
+    render(<TripGearControls item={item} currentUserId="organizer" organizerId="organizer" members={members} />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit assignment for Tent" }));
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "2" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save assignment" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Gear unavailable");
+    expect(screen.queryByLabelText("Quantity")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Alex/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Tent/ })).not.toBeInTheDocument();
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+  it("preserves assignment choices after temporary unavailability", async () => {
+    mocks.update.mockResolvedValueOnce({ success: false, code: "UNAVAILABLE", error: "Try again" });
+    render(<TripGearControls item={item} currentUserId="organizer" organizerId="organizer" members={members} />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit assignment for Tent" }));
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "2" } });
+    await userEvent.selectOptions(screen.getByLabelText("Carrier"), "owner");
+    await userEvent.click(screen.getByRole("button", { name: "Save assignment" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    expect(screen.getByLabelText("Quantity")).toHaveValue(2);
+    expect(screen.getByLabelText("Carrier")).toHaveValue("owner");
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("hides the whole private packing list after a child commitment %s", async code => {
+    mocks.commitment.mockResolvedValueOnce({ success: false, code, error: "Gear unavailable" });
+    render(<TripGearList tripId="trip" currentUserId="owner" organizerId="organizer" members={members} gearList={[listItem(), listItem({ id: "stove-row", gear: { name: "Private stove", userId: "owner", weightGrams: 500 } })]} />);
+    await userEvent.click(screen.getByRole("button", { name: "Confirm owner approval for Tent" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Gear unavailable");
+    expect(screen.queryByText("Private stove")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tent")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add shared gear" })).not.toBeInTheDocument();
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("hides private packing details after remove %s", async code => {
+    mocks.remove.mockResolvedValueOnce({ success: false, code, error: "Gear unavailable" });
+    render(<TripGearList tripId="trip" currentUserId="owner" organizerId="organizer" members={members} gearList={[listItem()]} />);
+    await userEvent.click(screen.getByRole("button", { name: "Remove Tent" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove item" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Gear unavailable");
+    expect(screen.queryByText("Tent")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
   it("excludes returned gear from achievable packing progress", () => {
     render(<TripGearList tripId="trip" currentUserId="carrier" organizerId="organizer" members={members} gearList={[listItem({ isPacked: true }), listItem({ id: "returned-row", isPacked: true, returnedAt: new Date() })]} />);
     expect(screen.getByText("1 of 1 gear entries packed")).toBeInTheDocument();

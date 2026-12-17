@@ -134,6 +134,7 @@ export async function createConversation(
       return {
         success: false,
         error: "You can only start conversations with friends.",
+        code: "FORBIDDEN" as const,
       };
     if (name && name.trim().length > 100)
       return {
