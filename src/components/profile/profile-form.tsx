@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { toast } from 'sonner'
 import { updateProfile } from '@/app/dashboard/profile/actions'
 import { useRouter } from 'next/navigation'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 
 const ProfileSchema = z.object({
@@ -29,6 +29,15 @@ interface ProfileFormProps {
 }
 
 export function ProfileForm({ initialData }: ProfileFormProps) {
+    return <ProfileFormSession key={initialData.username} initialData={initialData} />
+}
+
+function ProfileFormSession({ initialData }: ProfileFormProps) {
+    const active = useRef(true)
+    useEffect(() => {
+        active.current = true
+        return () => { active.current = false }
+    }, [])
     const [isPending, setIsPending] = useState(false)
     const [isUploading, setIsUploading] = useState(false)
     const operation = useRef<'save' | 'upload' | null>(null)
@@ -63,6 +72,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
             const supabase = createClient()
             const { data: { user }, error: authError } = await supabase.auth.getUser()
             if (authError || !user) throw new Error('Sign in to upload an image.')
+            if (!active.current) return
             const extension = {
                 'image/jpeg': 'jpg',
                 'image/png': 'png',
@@ -78,6 +88,10 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
             if (uploadError) {
                 throw uploadError
             }
+            if (!active.current) {
+                await supabase.storage.from('avatars').remove([filePath])
+                return
+            }
 
             const { data: { publicUrl } } = supabase.storage
                 .from('avatars')
@@ -86,11 +100,12 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
             setValue('avatarUrl', publicUrl)
             toast.success('Image uploaded successfully')
         } catch (error) {
+            if (!active.current) return
             console.error(error)
             toast.error('Failed to upload image')
         } finally {
             operation.current = null
-            setIsUploading(false)
+            if (active.current) setIsUploading(false)
             event.target.value = ''
         }
     }
@@ -101,6 +116,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
         setIsPending(true)
         try {
             const result = await updateProfile(data)
+            if (!active.current) return
             if (result?.error) {
                 toast.error(result.error)
             } else {
@@ -108,10 +124,10 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                 router.refresh()
             }
         } catch {
-            toast.error('Something went wrong')
+            if (active.current) toast.error('Something went wrong')
         } finally {
             operation.current = null
-            setIsPending(false)
+            if (active.current) setIsPending(false)
         }
     }
 
@@ -140,14 +156,14 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
                 <div className="flex flex-col gap-2">
                     <label
                         htmlFor="avatar-upload"
-                        className={`inline-flex cursor-pointer items-center justify-center rounded-md border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 ${isUploading || isPending ? 'opacity-50 pointer-events-none' : ''}`}
+                        className={`inline-flex cursor-pointer items-center justify-center rounded-md border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-emerald-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 ${isUploading || isPending ? 'opacity-50 pointer-events-none' : ''}`}
                     >
                         {isUploading ? 'Uploading...' : 'Change Avatar'}
                         <input
                             id="avatar-upload"
                             type="file"
                             accept="image/jpeg,image/png,image/webp,image/avif"
-                            className="hidden"
+                            className="sr-only"
                             onChange={onImageUpload}
                             disabled={isUploading || isPending}
                         />

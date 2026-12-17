@@ -5,7 +5,7 @@ import Image from "next/image";
 import { canOptimizeImage } from "@/lib/images";
 
 import type { TripDetails } from "@/types/entities";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/Modal";
 import { ImageUpload } from "@/components/ui/ImageUpload";
@@ -13,14 +13,22 @@ import { ImageSaveRejectedError } from "@/lib/image-upload";
 import { updateTripImage } from "@/app/actions/trips";
 import { tripDayCount } from "@/lib/trips";
 
-export function TripDetailsHeader({
+type TripDetailsHeaderProps = { trip: TripDetails; currentUserId: string };
+
+export function TripDetailsHeader(props: TripDetailsHeaderProps) {
+  return <TripDetailsHeaderSession key={JSON.stringify([props.trip.id, props.currentUserId])} {...props} />;
+}
+
+function TripDetailsHeaderSession({
   trip,
   currentUserId,
-}: {
-  trip: TripDetails;
-  currentUserId: string;
-}) {
+}: TripDetailsHeaderProps) {
   const router = useRouter();
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [isEditImageOpen, setIsEditImageOpen] = useState(false);
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const uploading = useRef(false);
@@ -152,11 +160,14 @@ export function TripDetailsHeader({
               uploading.current = busy;
             }}
             onUploadComplete={async (url) => {
+              if (!active.current)
+                throw new ImageSaveRejectedError("The trip image form was closed.");
               const result = await updateTripImage(trip.id, url, currentUserId);
               if (!result.success)
                 throw new ImageSaveRejectedError(
                   result.error || "Could not update the cover image.",
                 );
+              if (!active.current) return;
               setIsEditImageOpen(false);
               router.refresh();
             }}

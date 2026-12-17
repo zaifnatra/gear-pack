@@ -22,6 +22,11 @@ export function ImageUpload({
   onUploadCreated,
 }: ImageUploadProps) {
   const [isUploading, setIsUploading] = useState(false);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const uncertainObjects = useRef(new Set<string>());
   const [localPreview, setLocalPreview] = useState<{
     source: string | null;
@@ -97,8 +102,10 @@ export function ImageUpload({
       onUploadCreated?.({ path: filePath, url: data.publicUrl });
 
       saveAttempted = true;
+      if (!active.current)
+        throw new ImageSaveRejectedError("The image form was closed before saving.");
       await onUploadComplete(data.publicUrl);
-      setPreviewUrl(data.publicUrl);
+      if (active.current) setPreviewUrl(data.publicUrl);
       // A confirmed replacement lets the server discard older uncertain uploads
       // only after checking that no saved image references still use them.
       if (uncertainObjects.current.size) {
@@ -127,13 +134,15 @@ export function ImageUpload({
           console.error("Failed to clean up unused image:", cleanupError);
         }
       }
-      console.error("Error uploading image:", error);
-      setPreviewUrl(uncertainSave ? uploadedUrl || initialUrl || null : initialUrl || null);
-      toast.error(
-        error instanceof Error ? error.message : "Error uploading image!",
-      );
+      if (active.current) {
+        console.error("Error uploading image:", error);
+        setPreviewUrl(uncertainSave ? uploadedUrl || initialUrl || null : initialUrl || null);
+        toast.error(
+          error instanceof Error ? error.message : "Error uploading image!",
+        );
+      }
     } finally {
-      setIsUploading(false);
+      if (active.current) setIsUploading(false);
       onUploadingChange?.(false);
       e.target.value = "";
     }

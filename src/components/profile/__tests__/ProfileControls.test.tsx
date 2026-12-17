@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   upload: vi.fn(),
   publicUrl: vi.fn(),
   bucket: vi.fn(),
+  storageRemove: vi.fn(),
 }))
 vi.mock('@/app/dashboard/profile/actions', () => ({
   updateProfile: mocks.profile,
@@ -41,7 +42,8 @@ describe('profile and account controls', () => {
     mocks.getUser.mockResolvedValue({ data: { user: { id: 'avatar-owner' } }, error: null })
     mocks.upload.mockResolvedValue({ error: null })
     mocks.publicUrl.mockImplementation((path: string) => ({ data: { publicUrl: `https://example.com/avatars/${path}` } }))
-    mocks.bucket.mockReturnValue({ upload: mocks.upload, getPublicUrl: mocks.publicUrl })
+    mocks.storageRemove.mockResolvedValue({ error: null })
+    mocks.bucket.mockReturnValue({ upload: mocks.upload, getPublicUrl: mocks.publicUrl, remove: mocks.storageRemove })
   })
   const initial = {
     username: 'explorer',
@@ -50,6 +52,32 @@ describe('profile and account controls', () => {
     avatarUrl: null,
     location: 'Toronto',
   }
+  it('starts a fresh draft when the profile account changes', () => {
+    const view = render(<ProfileForm initialData={initial} />)
+    view.rerender(<ProfileForm initialData={{ ...initial, username: 'other', fullName: 'Other Explorer', bio: 'New bio' }} />)
+    expect(screen.getByLabelText('Display Name')).toHaveValue('Other Explorer')
+    expect(screen.getByLabelText('Bio')).toHaveValue('New bio')
+  })
+  it('keeps a late avatar out of a different account and discards the unused object', async () => {
+    let finish!: (value: { error: null }) => void
+    mocks.upload.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const view = render(<ProfileForm initialData={initial} />)
+    await userEvent.upload(screen.getByLabelText(/Change Avatar/), new File(['image'], 'avatar.png', { type: 'image/png' }))
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1))
+    view.rerender(<ProfileForm initialData={{ ...initial, username: 'other', fullName: 'Other Explorer', avatarUrl: 'https://example.com/other.jpg' }} />)
+    mocks.success.mockClear()
+    await act(async () => finish({ error: null }))
+    expect(screen.getByRole('img', { name: 'Avatar preview' })).toHaveAttribute('src', 'https://example.com/other.jpg')
+    expect(screen.getByRole('button', { name: 'Save Profile' })).toBeEnabled()
+    expect(mocks.storageRemove).toHaveBeenCalledWith([mocks.upload.mock.calls[0][0]])
+    expect(mocks.success).not.toHaveBeenCalled()
+  })
+  it('makes the avatar picker reachable by keyboard', async () => {
+    render(<ProfileForm initialData={initial} />)
+    await userEvent.tab()
+    expect(screen.getByLabelText(/Change Avatar/)).toHaveFocus()
+    expect(screen.getByLabelText(/Change Avatar/)).not.toHaveClass('hidden')
+  })
   it('locks profile fields and avatar upload while a save is pending, then preserves edits on failure', async () => {
     let finish!: (value: { error: string }) => void
     mocks.profile.mockImplementation(() => new Promise(resolve => { finish = resolve }))
