@@ -19,7 +19,9 @@ vi.mock("@/lib/services/social", () => ({
   getPublicProfile: mocks.profile,
   areFriends: mocks.friends,
 }));
-vi.mock("@/app/actions/gear", () => ({ getGearItems: mocks.gear }));
+vi.mock("@/lib/services/friendCloset", () => ({
+  getFriendClosetPage: mocks.gear,
+}));
 vi.mock("@/app/actions/social", () => ({
   sendFriendRequest: vi.fn(),
   respondToFriendRequest: vi.fn(),
@@ -53,7 +55,11 @@ describe("friend closet server boundary", () => {
       },
     });
     mocks.friends.mockResolvedValue(true);
-    mocks.gear.mockResolvedValue({ success: true, data: [item] });
+    mocks.gear.mockResolvedValue({
+      success: true,
+      data: [{ ...item, marketplaceStatus: null }],
+      nextCursor: "next-page",
+    });
     mocks.availability.mockResolvedValue([]);
   });
   it("serializes only public closet fields into the client view", async () => {
@@ -73,24 +79,24 @@ describe("friend closet server boundary", () => {
       },
     ]);
     expect(JSON.stringify(page.props)).not.toContain("Private address");
+    expect(page.props.nextCursor).toBe("next-page");
   });
   it("does not request gear after friendship access is denied", async () => {
-    mocks.friends.mockResolvedValue(false);
+    mocks.gear.mockResolvedValue({ success: false, code: "FORBIDDEN" });
     await FriendClosetPage({ params: Promise.resolve({ userId: "friend" }) });
-    expect(mocks.gear).not.toHaveBeenCalled();
+    expect(mocks.gear).toHaveBeenCalledWith("friend", "viewer");
     expect(mocks.availability).not.toHaveBeenCalled();
   });
   it("projects only the authorized owner's loaded gear availability without buyer data", async () => {
-    mocks.availability.mockResolvedValue([
-      { gearId: "tent", status: "RESERVED", reservedById: "private-buyer" },
-    ]);
+    mocks.gear.mockResolvedValue({
+      success: true,
+      data: [{ ...item, marketplaceStatus: "RESERVED" }],
+      nextCursor: null,
+    });
     const page = await FriendClosetPage({
       params: Promise.resolve({ userId: "friend" }),
     });
-    expect(mocks.availability).toHaveBeenCalledWith({
-      where: { sellerId: "friend", gearId: { in: ["tent"] } },
-      select: { gearId: true, status: true },
-    });
+    expect(mocks.availability).not.toHaveBeenCalled();
     expect(page.props.items[0].marketplaceStatus).toBe("RESERVED");
     expect(JSON.stringify(page.props)).not.toContain("private-buyer");
   });

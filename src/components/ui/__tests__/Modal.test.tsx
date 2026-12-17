@@ -20,6 +20,60 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Modal focus and dismissal", () => {
+  it("restores the opener when dialog content uses React autofocus", () => {
+    const opener = document.createElement("button");
+    document.body.append(opener);
+    opener.focus();
+    const view = render(
+      <Modal isOpen onClose={() => {}} title="Search">
+        <input aria-label="Search" autoFocus />
+      </Modal>,
+    );
+    view.rerender(
+      <Modal isOpen={false} onClose={() => {}} title="Search">
+        <input aria-label="Search" autoFocus />
+      </Modal>,
+    );
+    expect(opener).toHaveFocus();
+    opener.remove();
+  });
+  it("captures a fresh opener on each open transition before autofocus", () => {
+    const first = document.createElement("button");
+    const second = document.createElement("button");
+    document.body.append(first, second);
+    const content = <input aria-label="Search" autoFocus />;
+    const view = render(
+      <Modal isOpen={false} onClose={() => {}} title="Search">
+        {content}
+      </Modal>,
+    );
+    first.focus();
+    view.rerender(
+      <Modal isOpen onClose={() => {}} title="Search">
+        {content}
+      </Modal>,
+    );
+    view.rerender(
+      <Modal isOpen={false} onClose={() => {}} title="Search">
+        {content}
+      </Modal>,
+    );
+    expect(first).toHaveFocus();
+    second.focus();
+    view.rerender(
+      <Modal isOpen onClose={() => {}} title="Search">
+        {content}
+      </Modal>,
+    );
+    view.rerender(
+      <Modal isOpen={false} onClose={() => {}} title="Search">
+        {content}
+      </Modal>,
+    );
+    expect(second).toHaveFocus();
+    first.remove();
+    second.remove();
+  });
   it.each(["close", "unmount"])(
     "restores the connected opener on %s",
     (mode) => {

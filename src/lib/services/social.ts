@@ -4,6 +4,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { lockFriendshipPair } from "./friendship-lock";
 
 export async function searchUsers(query: string, currentUserId: string) {
+  query = query.trim();
   if (query.length < 2) return { success: true, data: [] };
 
   try {
@@ -14,7 +15,6 @@ export async function searchUsers(query: string, currentUserId: string) {
             OR: [
               { username: { contains: query, mode: "insensitive" } },
               { fullName: { contains: query, mode: "insensitive" } },
-              { email: { contains: query, mode: "insensitive" } },
             ],
           },
           { id: { not: currentUserId } },
@@ -29,6 +29,7 @@ export async function searchUsers(query: string, currentUserId: string) {
         ],
       },
       take: 10,
+      orderBy: [{ username: "asc" }, { id: "asc" }],
       select: {
         id: true,
         username: true,
@@ -37,10 +38,24 @@ export async function searchUsers(query: string, currentUserId: string) {
       },
     });
 
-    return { success: true, data: users };
+    const deleting = users.length
+      ? await prisma.accountDeletionJob.findMany({
+          where: { userId: { in: users.map((user) => user.id) } },
+          select: { userId: true },
+        })
+      : [];
+    const hidden = new Set(deleting.map((job) => job.userId));
+    return {
+      success: true,
+      data: users.filter((user) => !hidden.has(user.id)),
+    };
   } catch (error) {
     console.error("Search users error:", error);
-    return { success: false, error: "Failed to search users", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to search users",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
@@ -76,7 +91,10 @@ export async function sendFriendRequest(senderId: string, receiverId: string) {
       });
 
       if (existing) {
-        return { success: false, error: "Friendship or request already exists" };
+        return {
+          success: false,
+          error: "Friendship or request already exists",
+        };
       }
 
       const request = await tx.friendship.create({
@@ -99,7 +117,11 @@ export async function sendFriendRequest(senderId: string, receiverId: string) {
     });
   } catch (error) {
     console.error("Send request error:", error);
-    return { success: false, error: "Failed to send request", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to send request",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
@@ -124,10 +146,19 @@ export async function respondToFriendRequest(
       });
       if (request.status !== "PENDING")
         throw new Error("Request is no longer pending");
-      if (await tx.friendship.findFirst({ where: { status: "BLOCKED", OR: [
-        { userId: request.userId, friendId: request.friendId },
-        { userId: request.friendId, friendId: request.userId },
-      ] }, select: { id: true } })) throw new Error("Request is no longer available");
+      if (
+        await tx.friendship.findFirst({
+          where: {
+            status: "BLOCKED",
+            OR: [
+              { userId: request.userId, friendId: request.friendId },
+              { userId: request.friendId, friendId: request.userId },
+            ],
+          },
+          select: { id: true },
+        })
+      )
+        throw new Error("Request is no longer available");
       if (status === "DECLINED")
         await tx.friendship.delete({
           where: { id: requestId, status: "PENDING" },
@@ -161,7 +192,11 @@ export async function respondToFriendRequest(
     return { success: true };
   } catch (error) {
     console.error("Respond request error:", error);
-    return { success: false, error: "Failed to respond to request", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to respond to request",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
@@ -187,16 +222,29 @@ export async function getFriends(userId: string) {
     });
 
     // Map to just the OTHER user
-    const blocked = new Set(friendships.filter(f => f.status === "BLOCKED").map(f => f.userId === userId ? f.friendId : f.userId));
-    const friends = Array.from(new Map(friendships.filter(f => f.status === "ACCEPTED")
-      .map(f => f.userId === userId ? f.friend : f.user)
-      .filter(friend => !blocked.has(friend.id))
-      .map(friend => [friend.id, friend])).values());
+    const blocked = new Set(
+      friendships
+        .filter((f) => f.status === "BLOCKED")
+        .map((f) => (f.userId === userId ? f.friendId : f.userId)),
+    );
+    const friends = Array.from(
+      new Map(
+        friendships
+          .filter((f) => f.status === "ACCEPTED")
+          .map((f) => (f.userId === userId ? f.friend : f.user))
+          .filter((friend) => !blocked.has(friend.id))
+          .map((friend) => [friend.id, friend]),
+      ).values(),
+    );
 
     return { success: true, data: friends };
   } catch (error) {
     console.error("Get friends error:", error);
-    return { success: false, error: "Failed to get friends", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to get friends",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
@@ -218,7 +266,11 @@ export async function getPendingRequests(userId: string) {
     return { success: true, data: requests };
   } catch (error) {
     console.error("Get requests error:", error);
-    return { success: false, error: "Failed to get requests", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to get requests",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
@@ -240,7 +292,11 @@ export async function getSentRequests(userId: string) {
     return { success: true, data: requests };
   } catch (error) {
     console.error("Get sent requests error:", error);
-    return { success: false, error: "Failed to get sent requests", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to get sent requests",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
@@ -255,12 +311,16 @@ export async function cancelFriendRequest(requestId: string, userId: string) {
       return { success: false, error: "Unauthorized" };
     }
 
-    return await prisma.$transaction(async tx => {
+    return await prisma.$transaction(async (tx) => {
       await lockFriendshipPair(tx, request.userId, request.friendId);
-      const current = await tx.friendship.findUnique({ where: { id: requestId } });
+      const current = await tx.friendship.findUnique({
+        where: { id: requestId },
+      });
       if (!current || current.userId !== userId || current.status !== "PENDING")
         return { success: false, error: "Request is no longer pending." };
-      await tx.friendship.delete({ where: { id: requestId, status: "PENDING" } });
+      await tx.friendship.delete({
+        where: { id: requestId, status: "PENDING" },
+      });
       await tx.notification.updateMany({
         where: {
           sourceId: requestId,
@@ -273,7 +333,11 @@ export async function cancelFriendRequest(requestId: string, userId: string) {
     });
   } catch (error) {
     console.error("Cancel request error:", error);
-    return { success: false, error: "Failed to cancel request", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to cancel request",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
@@ -286,12 +350,18 @@ export async function areFriends(userId: string, otherUserId: string) {
 
   const relationships = await prisma.friendship.findMany({
     where: {
-      OR: [{ userId, friendId: otherUserId }, { userId: otherUserId, friendId: userId }],
+      OR: [
+        { userId, friendId: otherUserId },
+        { userId: otherUserId, friendId: userId },
+      ],
       status: { in: ["ACCEPTED", "BLOCKED"] },
     },
     select: { status: true },
   });
-  return relationships.some(r => r.status === "ACCEPTED") && !relationships.some(r => r.status === "BLOCKED");
+  return (
+    relationships.some((r) => r.status === "ACCEPTED") &&
+    !relationships.some((r) => r.status === "BLOCKED")
+  );
 }
 
 /**
@@ -303,55 +373,82 @@ export async function getPublicProfile(
   targetUserId: string,
 ) {
   try {
-    const profile = await prisma.user.findUnique({
-      where: { id: targetUserId },
-      select: {
-        id: true,
-        fullName: true,
-        username: true,
-        avatarUrl: true,
-        bio: true,
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findFirst({
+            where: { userId: { in: [currentUserId, targetUserId] } },
+            select: { id: true },
+          })
+        )
+          return { success: false, data: undefined, error: "User not found" };
+        const profile = await tx.user.findUnique({
+          where: { id: targetUserId },
+          select: {
+            id: true,
+            fullName: true,
+            username: true,
+            avatarUrl: true,
+            bio: true,
+          },
+        });
+
+        if (!profile) {
+          return { success: false, data: undefined, error: "User not found" };
+        }
+
+        const relationships = await tx.friendship.findMany({
+          where: {
+            OR: [
+              { userId: currentUserId, friendId: targetUserId },
+              { userId: targetUserId, friendId: currentUserId },
+            ],
+          },
+          select: { id: true, userId: true, status: true },
+        });
+
+        const friendship =
+          relationships.find((edge) => edge.status === "BLOCKED") ??
+          relationships.find((edge) => edge.status === "ACCEPTED") ??
+          relationships.find((edge) => edge.userId === currentUserId) ??
+          relationships[0];
+
+        let friendshipStatus:
+          | "NONE"
+          | "FRIENDS"
+          | "PENDING_SENT"
+          | "PENDING_RECEIVED"
+          | "BLOCKED" = "NONE";
+        if (friendship) {
+          if (friendship.status === "ACCEPTED") friendshipStatus = "FRIENDS";
+          else if (friendship.status === "BLOCKED")
+            friendshipStatus = "BLOCKED";
+          else
+            friendshipStatus =
+              friendship.userId === currentUserId
+                ? "PENDING_SENT"
+                : "PENDING_RECEIVED";
+        }
+
+        return {
+          success: true,
+          data: {
+            ...profile,
+            friendshipStatus,
+            friendshipId: friendship?.id ?? null,
+          },
+        };
       },
-    });
-
-    if (!profile) {
-      return { success: false, error: "User not found" };
-    }
-
-    const friendship = await prisma.friendship.findFirst({
-      where: {
-        OR: [
-          { userId: currentUserId, friendId: targetUserId },
-          { userId: targetUserId, friendId: currentUserId },
-        ],
-      },
-      select: { id: true, userId: true, status: true },
-    });
-
-    let friendshipStatus:
-      "NONE" | "FRIENDS" | "PENDING_SENT" | "PENDING_RECEIVED" | "BLOCKED" =
-      "NONE";
-    if (friendship) {
-      if (friendship.status === "ACCEPTED") friendshipStatus = "FRIENDS";
-      else if (friendship.status === "BLOCKED") friendshipStatus = "BLOCKED";
-      else
-        friendshipStatus =
-          friendship.userId === currentUserId
-            ? "PENDING_SENT"
-            : "PENDING_RECEIVED";
-    }
-
-    return {
-      success: true,
-      data: {
-        ...profile,
-        friendshipStatus,
-        friendshipId: friendship?.id ?? null,
-      },
-    };
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch (error) {
     console.error("Get public profile error:", error);
-    return { success: false, error: "Failed to fetch profile", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      data: undefined,
+      error: "Failed to fetch profile",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 

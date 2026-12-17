@@ -18,7 +18,9 @@ vi.mock("@/app/actions/social", () => ({
   respondToFriendRequest: vi.fn(),
   cancelFriendRequest: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }),
+}));
 vi.mock("@/app/actions/trips", () => ({ getTrips: mocks.trips }));
 vi.mock("@/app/actions/tripGear", () => ({ addMultipleGearToTrip: mocks.add }));
 const alex = {

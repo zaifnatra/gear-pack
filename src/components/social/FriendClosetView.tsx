@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { filterGear, formatWeight, type ClosetItem } from "@/lib/gear";
 import { canOptimizeImage } from "@/lib/images";
 import { FRIEND_CLOSET_IMAGE_SIZES } from "@/lib/card-image-sizes";
 import { getCategoryDefaultImage } from "@/lib/constants/category-images";
+import { getFriendClosetPage } from "@/app/actions/gear";
 import { SocialAvatar } from "./SocialAvatar";
 import { ClosetTripPicker } from "./ClosetTripPicker";
 import { UserSafetyControls } from "@/components/safety/UserSafetyControls";
@@ -28,6 +29,7 @@ type Props = {
   };
   items: FriendClosetItem[];
   viewerId?: string;
+  nextCursor?: string | null;
 };
 
 export function FriendClosetView(props: Props) {
@@ -42,7 +44,30 @@ export function FriendClosetView(props: Props) {
   );
 }
 
-function FriendClosetSession({ profile, items, viewerId }: Props) {
+function FriendClosetSession({
+  profile,
+  items: initialItems,
+  viewerId,
+  nextCursor = null,
+}: Props) {
+  const [items, setItems] = useState(initialItems);
+  const [cursor, setCursor] = useState(nextCursor);
+  const [loading, setLoading] = useState(false);
+  const [pageError, setPageError] = useState("");
+  const [denied, setDenied] = useState(false);
+  const busy = useRef<{ generation: number; request: number } | null>(null);
+  const mounted = useRef(true);
+  const request = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    const version = request;
+    return () => {
+      mounted.current = false;
+      version.current++;
+    };
+  }, []);
+  const [generation, setGeneration] = useState(0);
+  const [sourceItems, setSourceItems] = useState(initialItems);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -56,8 +81,96 @@ function FriendClosetSession({ profile, items, viewerId }: Props) {
   const [failedImages, setFailedImages] = useState<Set<string>>(
     () => new Set(),
   );
+  if (sourceItems !== initialItems) {
+    setGeneration(generation + 1);
+    setSourceItems(initialItems);
+    setItems(initialItems);
+    setCursor(nextCursor);
+    setLoading(false);
+    setDenied(false);
+    setPageError("");
+    setSelectedIds((previous) =>
+      previous.filter((id) =>
+        initialItems.some((item) => item.id === id && canPack(item)),
+      ),
+    );
+    setChoosingTrip(false);
+    setAdded(null);
+    setReportingGear(null);
+  }
+  const sourceGeneration = useRef(generation);
+  useEffect(() => {
+    sourceGeneration.current = generation;
+  }, [generation]);
+  async function loadMore() {
+    if (
+      !profile.id ||
+      !cursor ||
+      busy.current?.generation === generation ||
+      denied
+    )
+      return;
+    const version = ++request.current;
+    const source = generation;
+    busy.current = { generation: source, request: version };
+    setLoading(true);
+    setPageError("");
+    try {
+      const result = await getFriendClosetPage(profile.id, cursor);
+      if (
+        !mounted.current ||
+        version !== request.current ||
+        source !== sourceGeneration.current
+      )
+        return;
+      if (!result.success) {
+        if (
+          "code" in result &&
+          ["FORBIDDEN", "NOT_FOUND", "UNAUTHENTICATED"].includes(
+            String(result.code),
+          )
+        ) {
+          setDenied(true);
+          setItems([]);
+          setCursor(null);
+          setSelectedIds([]);
+          setChoosingTrip(false);
+          setAdded(null);
+          setReportingGear(null);
+        }
+        setPageError(result.error || "Could not load more gear. Try again.");
+        return;
+      }
+      setItems((previous) => {
+        const incoming = new Map(result.data.map((item) => [item.id, item]));
+        const ids = new Set(previous.map((item) => item.id));
+        return [
+          ...previous.map((item) => incoming.get(item.id) || item),
+          ...result.data.filter((item) => !ids.has(item.id)),
+        ];
+      });
+      setCursor(result.nextCursor);
+    } catch {
+      if (
+        mounted.current &&
+        version === request.current &&
+        source === sourceGeneration.current
+      )
+        setPageError("Could not load more gear. Try again.");
+    } finally {
+      if (
+        busy.current?.request === version &&
+        busy.current.generation === source
+      ) {
+        busy.current = null;
+        if (mounted.current && source === sourceGeneration.current)
+          setLoading(false);
+      }
+    }
+  }
   const name = profile.fullName || profile.username;
-  const canChoose = !!viewerId && !!profile.id && viewerId !== profile.id;
+  const canChoose =
+    !denied && !!viewerId && !!profile.id && viewerId !== profile.id;
   const categories = Array.from(
     new Map(
       items.map((item) => [
@@ -133,9 +246,11 @@ function FriendClosetSession({ profile, items, viewerId }: Props) {
               : ""}
           </p>
         </div>
-        <Link href={planHref} className="secondary-button">
-          Plan a trip together
-        </Link>
+        {!denied && (
+          <Link href={planHref} className="secondary-button">
+            Plan a trip together
+          </Link>
+        )}
       </header>
 
       {added && (
@@ -209,7 +324,12 @@ function FriendClosetSession({ profile, items, viewerId }: Props) {
         </section>
       )}
 
-      {!items.length ? (
+      {pageError && (
+        <p role="alert" className="text-sm text-red-700">
+          {pageError}
+        </p>
+      )}
+      {denied ? null : !items.length ? (
         <div className="rounded-2xl bg-[#f1f3ed] px-6 py-12 dark:bg-neutral-900">
           <h2 className="font-heading text-xl font-medium">
             The closet is still empty.
@@ -364,6 +484,24 @@ function FriendClosetSession({ profile, items, viewerId }: Props) {
         </div>
       )}
 
+      {cursor && !denied && (
+        <div className="space-y-2">
+          <p className="text-xs text-neutral-500">
+            Search and filters apply to loaded gear.
+          </p>
+          <button
+            className="secondary-button"
+            disabled={loading || pickerVisible}
+            onClick={() => void loadMore()}
+          >
+            {loading
+              ? "Loading…"
+              : pageError
+                ? "Try loading more gear again"
+                : "Load more gear"}
+          </button>
+        </div>
+      )}
       {!!selected.length && canChoose && (
         <section
           aria-label="Selected gear"
@@ -441,7 +579,24 @@ function FriendClosetSession({ profile, items, viewerId }: Props) {
       )}
 
       {profile.id && (
-        <UserSafetyControls key={profile.id} userId={profile.id} name={name} />
+        <UserSafetyControls
+          key={profile.id}
+          userId={profile.id}
+          name={name}
+          onChanged={(blocked) => {
+            if (blocked) {
+              request.current++;
+              setDenied(true);
+              setItems([]);
+              setCursor(null);
+              setSelectedIds([]);
+              setChoosingTrip(false);
+              setAdded(null);
+              setReportingGear(null);
+              setPageError("This closet is unavailable.");
+            }
+          }}
+        />
       )}
       {reportingGear && (
         <ReportDialog

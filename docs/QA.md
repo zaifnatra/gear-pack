@@ -1,3 +1,11 @@
+## Closet pagination and search privacy
+
+Friend closets now use 30-item cursor pages with fresh authorization in each repeatable snapshot. Tests cover identical timestamps, complete pagination, block/deletion changes, note omission, failed loads, selection retention, and late responses. The web page and native API share the service; Load more is explicit.
+
+Profile blocks in either direction take precedence. Search excludes pending-deletion candidates using a bounded ID check and discovers people by names/usernames. Search dialogs and message badges isolate account state, reject stale results, and clear private state after authentication loss. Dialogs capture the opener before descendant autofocus and restore it after closing or reopening.
+
+Release-specific CI and runtime evidence is recorded on the pull request. No schema migration is required.
+
 ## Demo recovery and trip proposal follow-up
 
 Demo chat/draft/reservation state survives reload in the current tab, with separate custom-trip histories. Route changes and failed authentication preserve the intended demo destination. Basecamp’s crew-chat shortcut uses its featured trip. Removed the legacy browser-data download recovery menu.

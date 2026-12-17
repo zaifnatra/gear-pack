@@ -71,6 +71,8 @@ Borrowing tracks consent and possession separately. Owners approve lending, carr
 
 Basecamp projects a personal action inbox from current invitations and gear commitments: approvals, pickup, packing, and returns. Bounded database queries recheck membership, blocking, and deleting accounts; actual outstanding returns remain available to the parties involved. Actions link to the exact trip and gear row.
 
+Friends’ closets load 30 items per page and recheck friendship, blocks, and account availability on every page. Load more retains the current selection.
+
 Friends’ closets support photo browsing, category filters, and a reviewable selection with known weight totals. The trip picker offers only ongoing or upcoming trips both people have joined. Adding selected gear creates proposals; the server still checks current membership and friendship, and the owner confirms the commitment. Retired or listed gear cannot be newly packed, including when a closet update races with selection.
 
 Each trip shows a next action based on the current user's role and recorded gear state. Its link opens the correct packing view and focuses the relevant item. After a trip, recorded returns take priority. Crew details remain available behind a disclosure; progress describes the listed gear rather than a trail-readiness score.

@@ -1,13 +1,12 @@
 import { createClient } from "@/lib/supabase/server";
 import { redirect, notFound } from "next/navigation";
-import { getPublicProfile, areFriends } from "@/lib/services/social";
-import { getGearItems } from "@/app/actions/gear";
+import { getPublicProfile } from "@/lib/services/social";
+import { getFriendClosetPage } from "@/lib/services/friendCloset";
 import { FriendClosetView } from "@/components/social/FriendClosetView";
 import { FriendConnection } from "@/components/social/FriendConnection";
 import { SocialAvatar } from "@/components/social/SocialAvatar";
 import Link from "next/link";
 import { UserSafetyControls } from "@/components/safety/UserSafetyControls";
-import { prisma } from "@/lib/prisma";
 
 export default async function FriendClosetPage({
   params,
@@ -24,8 +23,14 @@ export default async function FriendClosetPage({
   if (!result.success || !result.data) notFound();
   const profile = result.data;
   const name = profile.fullName || profile.username;
-  const canView = await areFriends(user.id, userId);
-  if (!canView)
+  const gear = await getFriendClosetPage(userId, user.id);
+  if (
+    !gear.success &&
+    "code" in gear &&
+    !["FORBIDDEN", "NOT_FOUND"].includes(String(gear.code))
+  )
+    throw new Error("Could not load this gear closet");
+  if (!gear.success)
     return (
       <div className="mx-auto flex min-h-[60dvh] max-w-md flex-col items-center justify-center px-4 text-center">
         <SocialAvatar
@@ -59,19 +64,7 @@ export default async function FriendClosetPage({
         </Link>
       </div>
     );
-  const gear = await getGearItems(userId);
-  if (!gear.success) throw new Error("Could not load this gear closet");
-  const gearIds = (gear.data || []).map((item) => item.id);
-  const listings = gearIds.length
-    ? await prisma.marketplaceListing.findMany({
-        where: { sellerId: userId, gearId: { in: gearIds } },
-        select: { gearId: true, status: true },
-      })
-    : [];
-  const availability = new Map(
-    listings.map((listing) => [listing.gearId, listing.status]),
-  );
-  const items = (gear.data || []).map((item) => ({
+  const items = gear.data.map((item) => ({
     id: item.id,
     name: item.name,
     brand: item.brand,
@@ -81,7 +74,7 @@ export default async function FriendClosetPage({
     category: item.category
       ? { id: item.category.id, name: item.category.name }
       : null,
-    marketplaceStatus: availability.get(item.id) || null,
+    marketplaceStatus: item.marketplaceStatus,
   }));
   return (
     <FriendClosetView
@@ -94,6 +87,7 @@ export default async function FriendClosetPage({
         avatarUrl: profile.avatarUrl,
       }}
       items={items}
+      nextCursor={gear.nextCursor}
     />
   );
 }
