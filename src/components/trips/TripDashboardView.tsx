@@ -159,6 +159,15 @@ function TripDashboardSession({
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(initialCreateOpen);
   const router = useRouter();
   const creationBusy = useRef(false);
+  const [creationPending, setCreationPending] = useState(false);
+  const [creationRoute, setCreationRoute] = useState({
+    open: initialCreateOpen,
+    friend: initialFriendId,
+  });
+  if (creationRoute.open !== initialCreateOpen || creationRoute.friend !== initialFriendId) {
+    setCreationRoute({ open: initialCreateOpen, friend: initialFriendId });
+    if (!creationPending) setIsCreateModalOpen(initialCreateOpen);
+  }
   const [query, setQuery] = useState(initialQuery);
   const [filter, setFilter] = useState<TripFilter>(initialFilter);
   const serverSearch = !!counts;
@@ -271,6 +280,7 @@ function TripDashboardSession({
 
   const handleSuccess = () => {
     creationBusy.current = false;
+    setCreationPending(false);
     setIsCreateModalOpen(false);
     router.refresh();
   };
@@ -400,6 +410,7 @@ function TripDashboardSession({
           initialFriendId={initialFriendId}
           onBusyChange={(busy) => {
             creationBusy.current = busy;
+            setCreationPending(busy);
           }}
         />
       </Modal>

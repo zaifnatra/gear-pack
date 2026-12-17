@@ -58,6 +58,23 @@ vi.mock("@/components/layout/PageBanner", () => ({
 }));
 
 describe("trip controls", () => {
+  it("opens and closes creation when its route props change, preserving unrelated drafts", async () => {
+    const trips: never[] = [], invites: never[] = [];
+    const view = render(<TripDashboardView userId="owner" initialTrips={trips} invites={invites} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    view.rerender(<TripDashboardView userId="owner" initialTrips={trips} invites={invites} initialCreateOpen initialFriendId="friend-a" />);
+    expect(await screen.findByRole("checkbox", { name: /Maya/ })).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Continue with 1 friend" }));
+    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Route draft" } });
+    view.rerender(<TripDashboardView userId="owner" initialTrips={[]} invites={[]} initialCreateOpen initialFriendId="friend-a" initialQuery="lake" />);
+    expect(screen.getByLabelText("Trip Name")).toHaveValue("Route draft");
+    view.rerender(<TripDashboardView userId="owner" initialTrips={trips} invites={invites} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    view.rerender(<TripDashboardView userId="owner" initialTrips={trips} invites={invites} initialCreateOpen initialFriendId="friend-b" />);
+    expect(await screen.findByRole("checkbox", { name: /Leo/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Maya/ })).not.toBeChecked();
+  });
+
   it("prevents duplicate creation and modal dismissal while saving, then retains the failed draft", async () => {
     let finish!: (value: unknown) => void;
     mocks.create.mockImplementationOnce(
