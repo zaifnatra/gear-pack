@@ -56,6 +56,7 @@ export async function deleteGearItem(gearId: string, userId: string) {
 export async function getFriendClosetPage(
   targetUserId: string,
   cursor?: string,
+  options: import('@/lib/services/friendCloset').FriendClosetOptions = {},
 ) {
   const callerId = await getActionUserId();
   if (!callerId)
@@ -64,5 +65,5 @@ export async function getFriendClosetPage(
       nextCursor: null,
       code: "UNAUTHENTICATED" as const,
     };
-  return closetPage(targetUserId, callerId, cursor);
+  return closetPage(targetUserId, callerId, cursor, options);
 }

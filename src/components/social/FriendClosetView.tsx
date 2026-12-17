@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { filterGear, formatWeight, type ClosetItem } from "@/lib/gear";
@@ -30,6 +30,10 @@ type Props = {
   items: FriendClosetItem[];
   viewerId?: string;
   nextCursor?: string | null;
+  total?: number;
+  categoryCounts?: { id: string | null; name: string; count: number }[];
+  initialQuery?: string;
+  initialCategory?: string;
 };
 
 export function FriendClosetView(props: Props) {
@@ -49,6 +53,7 @@ function FriendClosetSession({
   items: initialItems,
   viewerId,
   nextCursor = null,
+  total: initialTotal, categoryCounts: initialCounts, initialQuery = "", initialCategory = "",
 }: Props) {
   const [items, setItems] = useState(initialItems);
   const [cursor, setCursor] = useState(nextCursor);
@@ -68,8 +73,13 @@ function FriendClosetSession({
   }, []);
   const [generation, setGeneration] = useState(0);
   const [sourceItems, setSourceItems] = useState(initialItems);
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
+  const [query, setQuery] = useState(initialQuery);
+  const [total, setTotal] = useState(initialTotal);
+  const [counts, setCounts] = useState(initialCounts);
+  const serverSearch = initialTotal !== undefined;
+  const [loadedFilter, setLoadedFilter] = useState(JSON.stringify([initialQuery.trim(), initialCategory]));
+  const [snapshots, setSnapshots] = useState(() => new Map(initialItems.map(item => [item.id, item])));
+  const [category, setCategory] = useState(initialCategory);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [choosingTrip, setChoosingTrip] = useState(false);
   const [added, setAdded] = useState<{
@@ -86,6 +96,10 @@ function FriendClosetSession({
     setSourceItems(initialItems);
     setItems(initialItems);
     setCursor(nextCursor);
+    setTotal(initialTotal); setCounts(initialCounts);
+    setQuery(initialQuery); setCategory(initialCategory);
+    setLoadedFilter(JSON.stringify([initialQuery.trim(), initialCategory]));
+    setSnapshots(new Map(initialItems.map(item => [item.id, item])));
     setLoading(false);
     setDenied(false);
     setPageError("");
@@ -102,10 +116,25 @@ function FriendClosetSession({
   useEffect(() => {
     sourceGeneration.current = generation;
   }, [generation]);
-  async function loadMore() {
+  const filterKey = JSON.stringify([query.trim(), category]);
+  const filterRevision = useRef(filterKey);
+  function changeFilters(nextQuery: string, nextCategory: string) {
+    filterRevision.current = JSON.stringify([nextQuery.trim(), nextCategory]);
+    request.current++; busy.current = null;
+    setLoading(false); setPageError(""); setQuery(nextQuery); setCategory(nextCategory);
+  }
+  const filtersPending = serverSearch && filterKey !== loadedFilter;
+  const loadFiltered = useEffectEvent(() => { void loadMore(true); });
+  useEffect(() => {
+    if (!serverSearch || !profile.id || denied || filterKey === loadedFilter) return;
+    request.current++; busy.current = null;
+    const timer = setTimeout(() => { loadFiltered(); }, 300);
+    return () => clearTimeout(timer);
+  }, [filterKey, serverSearch, profile.id, denied, loadedFilter]);
+  async function loadMore(reset = false) {
     if (
       !profile.id ||
-      !cursor ||
+      (!reset && !cursor) ||
       busy.current?.generation === generation ||
       denied
     )
@@ -116,7 +145,9 @@ function FriendClosetSession({
     setLoading(true);
     setPageError("");
     try {
-      const result = await getFriendClosetPage(profile.id, cursor);
+      const requestedFilter = filterKey;
+      const result = serverSearch ? await getFriendClosetPage(profile.id, reset ? undefined : cursor || undefined, { query: query.trim(), category }) : await getFriendClosetPage(profile.id, cursor || undefined);
+      if (requestedFilter !== filterRevision.current) return;
       if (
         !mounted.current ||
         version !== request.current ||
@@ -133,7 +164,7 @@ function FriendClosetSession({
           setDenied(true);
           setItems([]);
           setCursor(null);
-          setSelectedIds([]);
+          setSelectedIds([]); setSnapshots(new Map()); setTotal(0); setCounts([]);
           setChoosingTrip(false);
           setAdded(null);
           setReportingGear(null);
@@ -141,7 +172,13 @@ function FriendClosetSession({
         setPageError(result.error || "Could not load more gear. Try again.");
         return;
       }
+      setSnapshots(previous => new Map([...(reset ? [...previous].filter(([id]) => selectedIds.includes(id)) : previous), ...result.data.map(item => [item.id, item] as const)]));
+      for (const item of result.data) { if (!canPack(item)) setSelectedIds(previous => previous.filter(id => id !== item.id)); }
+      if (serverSearch && "total" in result) setTotal(result.total);
+      if (serverSearch && "categoryCounts" in result) setCounts(result.categoryCounts);
+      setLoadedFilter(requestedFilter);
       setItems((previous) => {
+        if (reset) return result.data;
         const incoming = new Map(result.data.map((item) => [item.id, item]));
         const ids = new Set(previous.map((item) => item.id));
         return [
@@ -171,7 +208,7 @@ function FriendClosetSession({
   const name = profile.fullName || profile.username;
   const canChoose =
     !denied && !!viewerId && !!profile.id && viewerId !== profile.id;
-  const categories = Array.from(
+  const categories = counts ? counts.map(item => [item.id || "uncategorized", item.name]) : Array.from(
     new Map(
       items.map((item) => [
         item.category?.id || "uncategorized",
@@ -180,13 +217,8 @@ function FriendClosetSession({
     ).entries(),
   ).sort((a, b) => a[1].localeCompare(b[1]));
   const searched = filterGear(items, query, "", "name");
-  const visible: FriendClosetItem[] = filterGear(
-    items,
-    query,
-    category,
-    "name",
-  );
-  const selected = items.filter(
+  const visible: FriendClosetItem[] = filtersPending ? [] : serverSearch ? items : filterGear(items, query, category, "name");
+  const selected = [...snapshots.values()].filter(
     (item) => selectedIds.includes(item.id) && canPack(item),
   );
   const pickerVisible = choosingTrip && canChoose && selected.length > 0;
@@ -235,7 +267,7 @@ function FriendClosetSession({
             {name}’s closet
           </h1>
           <p className="mt-2 text-sm text-neutral-500">
-            {items.length} {items.length === 1 ? "item" : "items"}
+            {total ?? items.length} {query.trim() || category ? "matching " : ""}{(total ?? items.length) === 1 ? "item" : "items"}
             {categories.length
               ? ` · ${categories.length} ${categories.length === 1 ? "category" : "categories"}`
               : ""}
@@ -268,7 +300,7 @@ function FriendClosetSession({
         </div>
       )}
 
-      {items.length > 0 && (
+      {!denied && (
         <section aria-label="Browse closet" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="w-full sm:max-w-sm">
@@ -276,13 +308,13 @@ function FriendClosetSession({
               <input
                 type="search"
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => changeFilters(event.target.value, category)}
                 placeholder="Search gear, brands or categories"
                 className="field"
               />
             </label>
             <p className="text-xs text-neutral-500" aria-live="polite">
-              {visible.length} {visible.length === 1 ? "item" : "items"}
+              {filtersPending ? (pageError ? "Search unavailable" : "Searching…") : `${total ?? visible.length} ${(total ?? visible.length) === 1 ? "item" : "items"}`}
               {query || category ? " found" : ""}
             </p>
           </div>
@@ -291,7 +323,7 @@ function FriendClosetSession({
             className="flex gap-2 overflow-x-auto pb-2"
           >
             {[["", "All gear"], ...categories].map(([id, label]) => {
-              const count = id
+              const count = counts ? (id ? counts.find(item => (item.id || "uncategorized") === id)?.count || 0 : counts.reduce((sum,item) => sum + item.count,0)) : id
                 ? searched.filter(
                     (item) => (item.category?.id || "uncategorized") === id,
                   ).length
@@ -301,7 +333,7 @@ function FriendClosetSession({
                   key={id}
                   type="button"
                   aria-pressed={category === id}
-                  onClick={() => setCategory(id)}
+                  onClick={() => changeFilters(query, id)}
                   className={`min-h-11 shrink-0 rounded-full border px-4 text-sm ${category === id ? "border-emerald-900 bg-emerald-900 text-white dark:border-emerald-700 dark:bg-emerald-800" : "border-neutral-200 text-neutral-600 hover:border-emerald-700 dark:border-neutral-700 dark:text-neutral-300"}`}
                 >
                   {label}
@@ -324,7 +356,7 @@ function FriendClosetSession({
           {pageError}
         </p>
       )}
-      {denied ? null : !items.length ? (
+      {denied ? null : filtersPending ? <p role="status" className="py-10 text-sm text-neutral-500">{pageError ? "Search unavailable. Try again." : "Searching closet…"}</p> : !items.length && !query && !category ? (
         <div className="rounded-2xl bg-[#f1f3ed] px-6 py-12 dark:bg-neutral-900">
           <h2 className="font-heading text-xl font-medium">
             The closet is still empty.
@@ -339,8 +371,7 @@ function FriendClosetSession({
           <button
             type="button"
             onClick={() => {
-              setQuery("");
-              setCategory("");
+              changeFilters("", "");
             }}
             className="mt-3 min-h-11 text-sm font-medium text-emerald-800 dark:text-emerald-400"
           >
@@ -479,15 +510,15 @@ function FriendClosetSession({
         </div>
       )}
 
-      {cursor && !denied && (
+      {(cursor || (serverSearch && pageError)) && !denied && (
         <div className="space-y-2">
           <p className="text-xs text-neutral-500">
-            Search and filters apply to loaded gear.
+            {serverSearch ? (filtersPending ? (pageError ? "Retry this closet search." : "Searching the closet…") : `${items.length} of ${total} matching items loaded.`) : "Search and filters apply to loaded gear."}
           </p>
           <button
             className="secondary-button"
-            disabled={loading || pickerVisible}
-            onClick={() => void loadMore()}
+            disabled={loading || pickerVisible || (filtersPending && !pageError)}
+            onClick={() => void loadMore(filtersPending)}
           >
             {loading
               ? "Loading…"

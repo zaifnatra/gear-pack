@@ -10,8 +10,10 @@ import { UserSafetyControls } from "@/components/safety/UserSafetyControls";
 
 export default async function FriendClosetPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ userId: string }>;
+  searchParams?: Promise<{ q?: string; category?: string }>;
 }) {
   const { userId } = await params;
   const user = await getCurrentUser();
@@ -25,7 +27,8 @@ export default async function FriendClosetPage({
   if (!result.success || !result.data) notFound();
   const profile = result.data;
   const name = profile.fullName || profile.username;
-  const gear = await getFriendClosetPage(userId, user.id);
+  const filters = await searchParams || {};
+  const gear = await getFriendClosetPage(userId, user.id, undefined, { query: filters.q, category: filters.category });
   if (
     !gear.success &&
     "code" in gear &&
@@ -91,6 +94,10 @@ export default async function FriendClosetPage({
       }}
       items={items}
       nextCursor={gear.nextCursor}
+      total={gear.total}
+      categoryCounts={gear.categoryCounts}
+      initialQuery={filters.q || ''}
+      initialCategory={filters.category || ''}
     />
   );
 }

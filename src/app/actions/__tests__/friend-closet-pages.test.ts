@@ -141,3 +141,26 @@ describe("authorized bounded friend closet pages", () => {
     }
   });
 });
+
+it('filters before pagination and binds metadata and cursors to the closet query', async () => {
+  await cleanDatabase(); const owner = await createTestUser(), viewer = await createTestUser(), other = await createTestUser();
+  const a = await createTestCategory('Shelter'), b = await createTestCategory('Cooking');
+  await prisma.friendship.create({ data: { userId: owner.id, friendId: viewer.id, status: 'ACCEPTED' } });
+  await prisma.gearItem.createMany({ data: Array.from({ length: 65 }, (_,i) => ({ userId: owner.id, categoryId: i < 40 ? a.id : b.id, name: i === 64 ? 'Rare stove' : 'Trail kit', brand: 'Trail', notes: 'private', createdAt: new Date('2026-01-01') })) });
+  const rare = await getFriendClosetPage(owner.id, viewer.id, undefined, { query: ' rare ' });
+  expect(rare).toMatchObject({ success: true, total: 1, categoryCounts: [{ id: b.id, name: 'Cooking', count: 1 }] });
+  expect(rare.data?.[0].name).toBe('Rare stove'); expect(rare.data?.[0]).not.toHaveProperty('notes');
+  expect(await getFriendClosetPage(owner.id, viewer.id, undefined, { query: 'Cooking' })).toMatchObject({ success: true, total: 25 });
+  const first = await getFriendClosetPage(owner.id, viewer.id, undefined, { query: 'Trail', category: a.id });
+  expect(first).toMatchObject({ success: true, total: 40 }); expect(first.data).toHaveLength(30);
+  expect('categoryCounts' in first && first.categoryCounts?.reduce((sum,item) => sum+item.count,0)).toBe(65);
+  const next = await getFriendClosetPage(owner.id, viewer.id, first.nextCursor!, { query: 'Trail', category: a.id }); expect(next.data).toHaveLength(10);
+  for (const [target,actor,options] of [[owner.id,viewer.id,{ query: 'Other', category: a.id }],[owner.id,viewer.id,{ query: 'Trail', category: b.id }],[other.id,viewer.id,{ query:'Trail',category:a.id }],[owner.id,owner.id,{ query:'Trail',category:a.id }]] as const)
+    expect(await getFriendClosetPage(target,actor,first.nextCursor!,options)).toMatchObject({ success:false,code:'BAD_REQUEST' });
+  const legacy = Buffer.from(JSON.stringify({ id:first.data![29].id,createdAt:first.data![29].createdAt.toISOString() })).toString('base64url');
+  expect((await getFriendClosetPage(owner.id,viewer.id,legacy)).success).toBe(true);
+  expect(await getFriendClosetPage(owner.id,viewer.id,legacy,{query:'Trail'})).toMatchObject({success:false,code:'BAD_REQUEST'});
+  await prisma.friendship.create({data:{userId:viewer.id,friendId:owner.id,status:'BLOCKED'}});
+  const denied=await getFriendClosetPage(owner.id,viewer.id,undefined,{query:'Trail'}); expect(denied).toMatchObject({success:false,code:'FORBIDDEN'}); expect(denied).not.toHaveProperty('total'); expect(denied).not.toHaveProperty('categoryCounts');
+  await cleanDatabase();
+});
