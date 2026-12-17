@@ -58,6 +58,36 @@ vi.mock("@/components/layout/PageBanner", () => ({
 }));
 
 describe("trip controls", () => {
+  it.each(["success", "failure"])("preserves a pending creation session across friend route changes (%s)", async (outcome) => {
+    let finish!: (value: unknown) => void;
+    mocks.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const trips: never[] = [], invites: never[] = [];
+    const view = render(<TripDashboardView userId="owner" initialTrips={trips} invites={invites} initialCreateOpen initialFriendId="friend-a" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Continue with 1 friend" }));
+    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Active draft" } });
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    const key = mocks.create.mock.calls[0][1].createKey;
+    view.rerender(<TripDashboardView userId="owner" initialTrips={trips} invites={invites} initialFriendId="friend-b" />);
+    expect(screen.getByLabelText("Trip Name")).toHaveValue("Active draft");
+    expect(screen.getByLabelText("Trip Name")).toBeDisabled();
+    await act(async () => finish(outcome === "success"
+      ? { success: true, data: { id: "saved-active-trip" } }
+      : { success: false, error: "Retry active draft" }));
+    if (outcome === "success") {
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips/saved-active-trip"));
+      expect(mocks.invite).toHaveBeenCalledWith("saved-active-trip", "friend-a", "owner");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    } else {
+      expect(await screen.findByRole("alert")).toHaveTextContent("Retry active draft");
+      view.rerender(<TripDashboardView userId="owner" initialTrips={[]} invites={[]} initialFriendId="friend-b" />);
+      expect(screen.getByLabelText("Trip Name")).toHaveValue("Active draft");
+      await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips/new-trip"));
+      expect(mocks.create.mock.calls[1][1].createKey).toBe(key);
+      expect(mocks.invite).toHaveBeenCalledWith("new-trip", "friend-a", "owner");
+    }
+  });
   it("reuses a creation key after a lost response and retries invitations without recreating", async () => {
     mocks.create.mockRejectedValueOnce(new Error("Response lost"));
     mocks.invite.mockResolvedValueOnce({ success: false, error: "Invitation unavailable" });
