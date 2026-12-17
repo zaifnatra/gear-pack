@@ -342,6 +342,38 @@ describe("Marketplace controls", () => {
       vi.useRealTimers();
     }
   });
+  it.each(["buyer", "seller"] as const)("honors a late %s session denial after reservation expiry", async actor => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (result: { success: boolean; code: string; error: string }) => void;
+      (actor === "buyer" ? mocks.cancel : mocks.sold).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      render(<ListingControls listing={{ ...listing, status: "RESERVED", reservedUntil: new Date(Date.now() + 1000) }} viewerId={actor} reservation={actor === "buyer" ? { conversationId: "chat", reservedUntil: new Date(Date.now() + 1000) } : null} saleConfirmation={saleConfirmation} />);
+      if (actor === "buyer") fireEvent.click(screen.getByRole("button", { name: "Cancel reservation" }));
+      else {
+        fireEvent.click(screen.getByRole("button", { name: "Mark as sold" }));
+        fireEvent.click(screen.getByRole("button", { name: "Confirm sold" }));
+      }
+      await act(async () => vi.advanceTimersByTime(1001));
+      await act(async () => finish({ success: false, code: "UNAUTHENTICATED", error: "Sign in again" }));
+      expect(screen.getByRole("alert")).toHaveTextContent("Sign in again");
+      expect(screen.getByRole("link", { name: "Sign in to continue" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Reserve for 24 hours|Withdraw listing|Confirm sold/ })).not.toBeInTheDocument();
+      expect(mocks.refresh).toHaveBeenCalledTimes(2);
+      expect(mocks.push).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it("ignores an old actor's explicit denial after switching listing and viewer", async () => {
+    let finish!: (result: { success: boolean; code: string; error: string }) => void;
+    mocks.chat.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<ListingControls listing={{ ...listing, status: "RESERVED" }} viewerId="buyer" reservation={{ conversationId: "chat", reservedUntil: null }} />);
+    await userEvent.click(screen.getByRole("button", { name: "Message seller" }));
+    view.rerender(<ListingControls listing={{ ...listing, id: "new-listing" }} viewerId="new-buyer" />);
+    await act(async () => finish({ success: false, code: "UNAUTHENTICATED", error: "Old sign in required" }));
+    expect(screen.getByRole("button", { name: "Reserve for 24 hours" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Sign in to continue" })).not.toBeInTheDocument();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
   it("ignores a pickup chat response after the reservation expires", async () => {
     vi.useFakeTimers();
     try {

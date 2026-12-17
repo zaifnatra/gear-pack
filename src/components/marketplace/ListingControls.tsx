@@ -110,9 +110,10 @@ function ListingControlsSession({
     try {
       if (action === "reserve") {
         const result = await reserveListing(listing.id, viewerId);
+        if (!active.current) return;
+        if (!result.success && clearPrivateContext(result)) return;
         if (!current()) return;
         if (!result.success || !result.data) {
-          if (clearPrivateContext(result)) return;
           setError(
             ("error" in result && result.error) ||
               "Could not reserve this item.",
@@ -124,13 +125,14 @@ function ListingControlsSession({
         setReservedUntil(result.data.listing.reservedUntil);
       } else if (action === "chat") {
         const result = await openListingConversation(listing.id, viewerId);
+        if (!active.current) return;
+        if (!result.success && clearPrivateContext(result)) return;
         if (!current()) return;
         if (
           !result.success ||
           !("conversationId" in result) ||
           !result.conversationId
         ) {
-          if (clearPrivateContext(result)) return;
           setError(
             ("error" in result && result.error) ||
               "Could not open the conversation.",
@@ -147,9 +149,10 @@ function ListingControlsSession({
             : await { cancel: cancelReservation, withdraw: withdrawListing }[
                 action
               ](listing.id, viewerId);
+        if (!active.current) return;
+        if (!result.success && clearPrivateContext(result)) return;
         if (!current()) return;
         if (!result.success) {
-          if (clearPrivateContext(result)) return;
           if (action === "cancel" && "code" in result && result.code === "CONFLICT") {
             setReservationStale(true);
             setOwnsReservation(false);
