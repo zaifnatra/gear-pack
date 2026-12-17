@@ -2,6 +2,7 @@
 
 import type { Friend, FriendRequest, SentRequest } from "@/types/entities";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { UserSearch } from "./UserSearch";
 import { FriendRequests } from "./FriendRequests";
 import { FriendList } from "./FriendList";
@@ -22,6 +23,16 @@ export function SocialDashboardView({
   userId,
   initialView = "friends",
 }: SocialDashboardViewProps) {
+  const router = useRouter();
+  const changeTab = (view: "friends" | "requests" | "search") => {
+    setActiveTab(view);
+    router.replace(
+      view === "friends"
+        ? "/dashboard/social"
+        : `/dashboard/social?view=${view}`,
+      { scroll: false },
+    );
+  };
   const [activeTab, setActiveTab] = useState<"friends" | "requests" | "search">(
     initialView,
   );
@@ -54,7 +65,7 @@ export function SocialDashboardView({
             type="button"
             key={view.id}
             aria-pressed={activeTab === view.id}
-            onClick={() => setActiveTab(view.id)}
+            onClick={() => changeTab(view.id)}
             className={`min-h-11 border-b-2 pb-3 text-sm font-medium ${activeTab === view.id ? "border-emerald-700 text-emerald-700 dark:text-emerald-400" : "border-transparent text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"}`}
           >
             {view.label}
@@ -69,7 +80,7 @@ export function SocialDashboardView({
       {activeTab === "friends" && (
         <FriendList
           friends={friends}
-          onFindFriends={() => setActiveTab("search")}
+          onFindFriends={() => changeTab("search")}
         />
       )}
       {activeTab === "requests" && (

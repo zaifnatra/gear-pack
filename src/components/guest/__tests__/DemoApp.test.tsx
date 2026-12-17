@@ -3,12 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DemoApp } from "../DemoApp";
 import { clearSampleGear } from "@/lib/demo-sample-state";
+import { clearDemoSession } from "@/lib/demo-session";
 import { saveDemoTrip } from "@/lib/demo-trip";
 const replace = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
 
 describe("interactive demo", () => {
   beforeEach(() => {
+    clearDemoSession();
     saveDemoTrip(null);
     clearSampleGear();
     replace.mockClear();
@@ -454,5 +456,140 @@ describe("interactive demo", () => {
     expect(
       screen.queryByRole("link", { name: "Make your own packing plan" }),
     ).not.toBeInTheDocument();
+  });
+  it("follows changed route props without losing stored packing", () => {
+    const view = render(<DemoApp />);
+    view.rerender(<DemoApp initialView="Trips" initialTrip="bruce" />);
+    expect(
+      screen.getByRole("heading", { name: "A day on the Bruce Trail" }),
+    ).toBeInTheDocument();
+    view.rerender(<DemoApp initialView="Friends" />);
+    expect(
+      screen.getByRole("heading", { name: "Friends’ closets" }),
+    ).toBeInTheDocument();
+  });
+  it("opens the saved trip's crew chat from its featured Basecamp card", async () => {
+    saveDemoTrip({
+      sessionId: "11111111-1111-4111-8111-111111111111",
+      friends: ["Alex"],
+      items: [{ id: "tent", carrier: "You", packed: false }],
+    });
+    render(<DemoApp />);
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Open crew chat" })[0],
+    );
+    expect(
+      screen.getByRole("heading", { name: "Weekend with the crew" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Algonquin overnight" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("retains sent crew messages and drafts across reloads and isolates custom trips", async () => {
+    const firstTrip = {
+      sessionId: "11111111-1111-4111-8111-111111111111",
+      friends: ["Alex"],
+      items: [{ id: "tent", carrier: "You", packed: false }],
+    };
+    saveDemoTrip(firstTrip);
+    const first = render(<DemoApp initialView="Trips" resumeTrip />);
+    await userEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Demo navigation" }),
+      ).getByRole("button", { name: "Messages" }),
+    );
+    await userEvent.type(
+      screen.getByLabelText("Message the crew"),
+      "Bring spare stakes",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.type(
+      screen.getByLabelText("Message the crew"),
+      "Unsaved compose text",
+    );
+    first.unmount();
+    const second = render(<DemoApp initialView="Trips" resumeTrip />);
+    await userEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Demo navigation" }),
+      ).getByRole("button", { name: "Messages" }),
+    );
+    expect(screen.getByText("Bring spare stakes")).toBeInTheDocument();
+    expect(screen.getByLabelText("Message the crew")).toHaveValue(
+      "Unsaved compose text",
+    );
+    second.unmount();
+    saveDemoTrip({
+      ...firstTrip,
+      sessionId: "22222222-2222-4222-8222-222222222222",
+    });
+    render(<DemoApp initialView="Trips" resumeTrip />);
+    await userEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Demo navigation" }),
+      ).getByRole("button", { name: "Messages" }),
+    );
+    expect(screen.queryByText("Bring spare stakes")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Message the crew")).toHaveValue("");
+  });
+
+  it("retains seller messages and reservations across reload without sharing seller drafts", async () => {
+    const first = render(<DemoApp initialView="Used gear" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open Two-person tent" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Reserve item" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Contact seller" }),
+    );
+    await userEvent.type(
+      screen.getByLabelText("Message the seller"),
+      "Is Saturday pickup okay?",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.type(
+      screen.getByLabelText("Message the seller"),
+      "Tent draft",
+    );
+    first.unmount();
+    render(<DemoApp initialView="Messages" />);
+    expect(screen.getByText("Is Saturday pickup okay?")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open listing" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open Two-person tent" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Cancel reservation" }),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Contact seller" }),
+    );
+    expect(screen.getByText("Is Saturday pickup okay?")).toBeInTheDocument();
+    expect(screen.getByLabelText("Message the seller")).toHaveValue(
+      "Tent draft",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Open listing" }));
+    await userEvent.click(screen.getByRole("button", { name: "All listings" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open Pocket stove" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Contact seller" }),
+    );
+    expect(screen.getByLabelText("Message the seller")).toHaveValue("");
+    expect(
+      screen.queryByText("Is Saturday pickup okay?"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the interactive trip builder open when its navigation props arrive", async () => {
+    const view = render(<DemoApp />);
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Plan a trip" })[0],
+    );
+    expect(screen.getByText("Who’s coming?")).toBeInTheDocument();
+    view.rerender(<DemoApp initialView="Trips" />);
+    expect(screen.getByText("Who’s coming?")).toBeInTheDocument();
   });
 });

@@ -87,14 +87,6 @@ export function GuestPlanner({
     resetForm();
     nameRef.current?.focus();
   };
-  const download = (content: string, filename: string, type: string) => {
-    const url = URL.createObjectURL(new Blob([content], { type }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
   if (!plan || !trip)
     return (
       <Content className="p-6">
@@ -145,16 +137,8 @@ export function GuestPlanner({
           <div role="alert" className="surface p-4">
             <p className="text-sm">
               Your saved plan could not be read. Its original data has been
-              kept. Download it before starting a new plan.
+              kept. You can start a new plan.
             </p>
-            <button
-              onClick={() =>
-                download(recovery, "gearpack-recovery.json", "application/json")
-              }
-              className="secondary-button mt-3"
-            >
-              Download original data
-            </button>
             <button onClick={clearRecovery} className="secondary-button ml-2">
               Start a new browser plan
             </button>

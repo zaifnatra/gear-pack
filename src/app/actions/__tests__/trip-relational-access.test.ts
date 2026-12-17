@@ -232,7 +232,7 @@ describe("relational trip search and participant privacy", () => {
       expect(querySpy).toHaveBeenCalledTimes(4);
       querySpy.mockClear();
       expect((await getTripGear(trip.id, viewer.id)).success).toBe(true);
-      expect(querySpy).toHaveBeenCalledTimes(6);
+      expect(querySpy).toHaveBeenCalledTimes(10);
     } finally {
       querySpy.mockRestore();
     }

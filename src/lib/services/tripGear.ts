@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
+import { lockFriendshipPair } from "./friendship-lock";
 
 const IdSchema = z.string().min(1).max(100);
 const UpdateSchema = z
@@ -59,6 +60,18 @@ async function blockedPairs(
   tx: Prisma.TransactionClient,
   pairs: [string, string][],
 ) {
+  const pairsToLock = [
+    ...new Map(
+      pairs
+        .filter(([a, b]) => a !== b)
+        .map((pair) => {
+          const sorted = [...pair].sort();
+          return [JSON.stringify(sorted), sorted] as const;
+        }),
+    ).entries(),
+  ].sort(([a], [b]) => a.localeCompare(b));
+  for (const [, pair] of pairsToLock)
+    await lockFriendshipPair(tx, pair[0], pair[1]);
   const filters = pairs
     .filter(([a, b]) => a !== b)
     .flatMap(([a, b]) => [
@@ -179,12 +192,43 @@ async function lockedRow(
   rowId: string,
   actorId: string,
   returning = false,
+  nextCarrierId?: string,
 ) {
-  const reference = await tx.tripGear.findUnique({
+  let reference = await tx.tripGear.findUnique({
     where: { id: rowId },
-    select: { gearId: true },
+    select: {
+      gearId: true,
+      tripId: true,
+      carriedById: true,
+      gear: { select: { userId: true } },
+      trip: { select: { organizerId: true } },
+    },
   });
   if (!reference) return null;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${reference.tripId}))`;
+  reference = await tx.tripGear.findUnique({
+    where: { id: rowId },
+    select: {
+      gearId: true,
+      tripId: true,
+      carriedById: true,
+      gear: { select: { userId: true } },
+      trip: { select: { organizerId: true } },
+    },
+  });
+  if (!reference) return null;
+  for (const userId of [
+    ...new Set(
+      [
+        actorId,
+        reference.trip.organizerId,
+        reference.gear.userId,
+        reference.carriedById,
+        nextCarrierId,
+      ].filter((id): id is string => !!id),
+    ),
+  ].sort())
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${reference.gearId}`}, 0))`;
   await tx.$queryRaw`SELECT "id" FROM "TripGear" WHERE "id" = ${rowId} FOR UPDATE`;
   const row = await tx.tripGear.findUnique({
@@ -210,6 +254,12 @@ async function lockedRow(
       [actorId, row.gear.userId],
       [actorId, row.carriedById ?? row.gear.userId],
       [row.gear.userId, row.carriedById ?? row.gear.userId],
+      ...(nextCarrierId
+        ? ([
+            [actorId, nextCarrierId],
+            [row.gear.userId, nextCarrierId],
+          ] as [string, string][])
+        : []),
     ]))
   )
     return null;
@@ -289,6 +339,44 @@ async function eligibleOwners(
   });
   return [userId, ...crew.map((p) => p.userId)];
 }
+/** Hold proposal identities before gear and friendship locks, then revalidate selection. */
+async function lockProposalAccess(
+  tx: Prisma.TransactionClient,
+  tripId: string,
+  actorId: string,
+  items: { gearId: string; carriedById?: string }[],
+) {
+  const trip = await tx.trip.findUnique({
+    where: { id: tripId },
+    select: { organizerId: true },
+  });
+  const gear = await tx.gearItem.findMany({
+    where: { id: { in: items.map((item) => item.gearId) } },
+    select: { id: true, userId: true },
+  });
+  if (!trip || gear.length !== items.length) return false;
+  const owners = new Map(gear.map((item) => [item.id, item.userId]));
+  const carriers = items.map(
+    (item) => item.carriedById ?? owners.get(item.gearId)!,
+  );
+  const accounts = [
+    ...new Set([actorId, trip.organizerId, ...owners.values(), ...carriers]),
+  ].sort();
+  for (const accountId of accounts)
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${accountId}`}, 0))`;
+  for (const gearId of items.map((item) => item.gearId).sort())
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
+  const pairs = items.flatMap((item, index) => {
+    const owner = owners.get(item.gearId)!;
+    return [
+      [actorId, owner],
+      [actorId, carriers[index]],
+      [owner, carriers[index]],
+    ] as [string, string][];
+  });
+  if (await blockedPairs(tx, pairs)) return false;
+  return accountsActive(tx, accounts);
+}
 const selectionError =
   "Choose gear from your own closet or accepted friends who have joined this trip.";
 async function selectableGear(
@@ -361,28 +449,42 @@ export async function getTripClosetGear(
   )
     return { success: false, data: undefined, error: "Choose a valid trip." };
   try {
-    return await prisma.$transaction(async (tx) => {
-      const owners = await eligibleOwners(tx, tripId, userId, includeFriends);
-      if (!owners.length)
-        return {
-          success: false,
-          data: undefined,
-          error: "Join this trip before browsing crew closets.",
-        };
-      const data = await tx.gearItem.findMany({
-        where: {
-          userId: { in: owners },
-          condition: { not: "RETIRED" },
-          OR: [
-            { marketplaceListing: { is: null } },
-            { marketplaceListing: { is: { status: "WITHDRAWN" } } },
-          ],
-        },
-        select: closetSelection,
-        orderBy: [{ userId: "asc" }, { name: "asc" }],
-      });
-      return { success: true, data };
-    });
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return {
+            success: false,
+            data: undefined,
+            error: "This account is being removed.",
+          };
+        const owners = await eligibleOwners(tx, tripId, userId, includeFriends);
+        if (!owners.length)
+          return {
+            success: false,
+            data: undefined,
+            error: "Join this trip before browsing crew closets.",
+          };
+        const data = await tx.gearItem.findMany({
+          where: {
+            userId: { in: owners },
+            condition: { not: "RETIRED" },
+            OR: [
+              { marketplaceListing: { is: null } },
+              { marketplaceListing: { is: { status: "WITHDRAWN" } } },
+            ],
+          },
+          select: closetSelection,
+          orderBy: [{ userId: "asc" }, { name: "asc" }],
+        });
+        return { success: true, data };
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch {
     return {
       success: false,
@@ -419,6 +521,8 @@ export async function addGearPlanToTrip(userId: string, input: unknown) {
   try {
     return await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))::text`;
+      if (!(await lockProposalAccess(tx, tripId, userId, gearItems)))
+        return { success: false, error: selectionError };
       const membership = await tx.participant.findUnique({
         where: { userId_tripId: { userId, tripId } },
       });
@@ -538,53 +642,83 @@ export async function addGearPlanToTrip(userId: string, input: unknown) {
 }
 
 export async function getTripGear(tripId: string, userId?: string) {
+  if (!userId)
+    return {
+      success: false,
+      data: undefined,
+      error: "Join this trip before viewing its gear.",
+    };
   try {
-    if (!userId || !(await fullyJoined(prisma, tripId, [userId])))
-      return {
-        success: false,
-        error: "Join this trip before viewing its gear.",
-      };
-    const relationships = await prisma.friendship.findMany({
-      where: { status: "BLOCKED", OR: [{ userId }, { friendId: userId }] },
-      select: { userId: true, friendId: true },
-    });
-    const blocked = relationships.map((row) =>
-      row.userId === userId ? row.friendId : row.userId,
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          (await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })) ||
+          !(await fullyJoined(tx, tripId, [userId]))
+        )
+          return {
+            success: false,
+            data: undefined,
+            error: "Join this trip before viewing its gear.",
+          };
+        const relationships = await tx.friendship.findMany({
+          where: { status: "BLOCKED", OR: [{ userId }, { friendId: userId }] },
+          select: { userId: true, friendId: true },
+        });
+        const blocked = relationships.map((row) =>
+          row.userId === userId ? row.friendId : row.userId,
+        );
+        const gear = await tx.tripGear.findMany({
+          where: {
+            tripId,
+            OR: [
+              {
+                gear: { userId: { notIn: blocked } },
+                OR: [
+                  { carriedById: null },
+                  { carriedById: { notIn: blocked } },
+                ],
+              },
+              // A block stops sharing, but the actual parties must still be able to settle a physical loan.
+              {
+                handedOverAt: { not: null },
+                OR: [{ gear: { userId } }, { carriedById: userId }],
+              },
+            ],
+          },
+          include: {
+            gear: {
+              omit: { notes: true },
+              include: { category: true },
+            },
+            carrier: {
+              select: {
+                id: true,
+                fullName: true,
+                avatarUrl: true,
+                username: true,
+              },
+            },
+          },
+          orderBy: {
+            gear: {
+              name: "asc",
+            },
+          },
+        });
+        return { success: true, data: gear };
+      },
+      { isolationLevel: "RepeatableRead" },
     );
-    const gear = await prisma.tripGear.findMany({
-      where: {
-        tripId,
-        OR: [
-          {
-            gear: { userId: { notIn: blocked } },
-            OR: [{ carriedById: null }, { carriedById: { notIn: blocked } }],
-          },
-          // A block stops sharing, but the actual parties must still be able to settle a physical loan.
-          {
-            handedOverAt: { not: null },
-            OR: [{ gear: { userId } }, { carriedById: userId }],
-          },
-        ],
-      },
-      include: {
-        gear: {
-          omit: { notes: true },
-          include: { category: true },
-        },
-        carrier: {
-          select: { id: true, fullName: true, avatarUrl: true, username: true },
-        },
-      },
-      orderBy: {
-        gear: {
-          name: "asc",
-        },
-      },
-    });
-    return { success: true, data: gear };
   } catch (error) {
     console.error("Failed to fetch trip gear:", error);
-    return { success: false, error: "Failed to fetch trip gear" };
+    return {
+      success: false,
+      data: undefined,
+      error: "Failed to fetch trip gear",
+    };
   }
 }
 
@@ -603,6 +737,8 @@ export async function addGearToTrip(
     return await prisma.$transaction(async (tx) => {
       // Serialize additions for this trip so simultaneous requests cannot duplicate gear.
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))::text`;
+      if (!(await lockProposalAccess(tx, tripId, userId, [{ gearId }])))
+        return { success: false, error: selectionError };
       const owners = await selectableGear(tx, tripId, userId, [
         { gearId, isShared },
       ]);
@@ -670,7 +806,13 @@ export async function updateTripGear(
     };
   try {
     return await prisma.$transaction(async (tx) => {
-      const row = await lockedRow(tx, tripGearId, actorId);
+      const row = await lockedRow(
+        tx,
+        tripGearId,
+        actorId,
+        false,
+        parsed.data.carriedById,
+      );
       if (!row)
         return {
           success: false,
@@ -1010,6 +1152,15 @@ export async function addMultipleGearToTrip(
     gearIds = [...new Set(parsed.data)];
     return await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))::text`;
+      if (
+        !(await lockProposalAccess(
+          tx,
+          tripId,
+          userId,
+          gearIds.map((gearId) => ({ gearId })),
+        ))
+      )
+        return { success: false, error: selectionError };
       const owners = await selectableGear(
         tx,
         tripId,

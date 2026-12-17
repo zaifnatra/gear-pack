@@ -15,7 +15,7 @@ import {
   addMultipleGearToTrip,
   addGearPlanToTrip,
 } from "@/lib/services/tripGear";
-import { deleteGearItem } from "@/lib/services/gear";
+import { deleteGearItem, updateGearItem } from "@/lib/services/gear";
 import { isConversationParticipant } from "@/lib/services/messages";
 
 describe("marketplace security and lifecycle", () => {
@@ -180,8 +180,12 @@ describe("marketplace security and lifecycle", () => {
   it("links reservation withdrawal notifications to the available marketplace", async () => {
     const row = await listing();
     await service.reserveListing(buyer.id, row.id);
-    expect((await service.withdrawListing(seller.id, row.id)).success).toBe(true);
-    const notification = await prisma.notification.findFirst({ where: { userId: buyer.id, sourceId: row.id } });
+    expect((await service.withdrawListing(seller.id, row.id)).success).toBe(
+      true,
+    );
+    const notification = await prisma.notification.findFirst({
+      where: { userId: buyer.id, sourceId: row.id },
+    });
     expect(notification?.link).toBe("/marketplace");
     expect((await service.getListing(row.id)).data).toBeNull();
   });
@@ -215,68 +219,198 @@ describe("marketplace security and lifecycle", () => {
     expect((await service.getListing(row.id)).data?.status).toBe("ACTIVE");
     expect((await service.getMyReservations(buyer.id)).data).toHaveLength(0);
     expect((await service.getMyListings(seller.id)).data?.[0]).toMatchObject({
-      status: "ACTIVE", reservedBy: null, conversationId: null,
+      status: "ACTIVE",
+      reservedBy: null,
+      conversationId: null,
     });
     expect((await service.reserveListing(stranger.id, row.id)).success).toBe(
       true,
     );
   });
   it("does not publish gear while its owner has an unfinished account deletion", async () => {
-    await prisma.accountDeletionJob.create({ data: { userId: seller.id, status: "FAILED" } });
-    expect((await service.createListing(seller.id, input())).success).toBe(false);
+    await prisma.accountDeletionJob.create({
+      data: { userId: seller.id, status: "FAILED" },
+    });
+    expect((await service.createListing(seller.id, input())).success).toBe(
+      false,
+    );
     expect(await prisma.marketplaceListing.count()).toBe(0);
   });
-  it.each(["seller", "buyer"] as const)("prevents new reservations and inquiries when the %s is being removed", async (account) => {
-    const row = await listing();
-    await prisma.accountDeletionJob.create({ data: { userId: account === "seller" ? seller.id : buyer.id } });
-    expect((await service.reserveListing(buyer.id, row.id)).success).toBe(false);
-    expect((await service.openListingConversation(buyer.id, row.id)).success).toBe(false);
-    expect(await prisma.marketplaceListing.findUnique({ where: { id: row.id } })).toMatchObject({ status: "ACTIVE", reservedById: null });
-    expect(await prisma.conversation.count()).toBe(0);
-    expect(await prisma.notification.count()).toBe(0);
-  });
+  it.each(["seller", "buyer"] as const)(
+    "prevents new reservations and inquiries when the %s is being removed",
+    async (account) => {
+      const row = await listing();
+      await prisma.accountDeletionJob.create({
+        data: { userId: account === "seller" ? seller.id : buyer.id },
+      });
+      expect((await service.reserveListing(buyer.id, row.id)).success).toBe(
+        false,
+      );
+      expect(
+        (await service.openListingConversation(buyer.id, row.id)).success,
+      ).toBe(false);
+      expect(
+        await prisma.marketplaceListing.findUnique({ where: { id: row.id } }),
+      ).toMatchObject({ status: "ACTIVE", reservedById: null });
+      expect(await prisma.conversation.count()).toBe(0);
+      expect(await prisma.notification.count()).toBe(0);
+    },
+  );
   it("does not reopen the reserved buyer's chat while that buyer is being removed", async () => {
     const row = await listing();
     const held = await service.reserveListing(buyer.id, row.id);
     expect(held.success).toBe(true);
-    await prisma.conversationParticipant.updateMany({ data: { isArchived: true } });
+    await prisma.conversationParticipant.updateMany({
+      data: { isArchived: true },
+    });
     await prisma.accountDeletionJob.create({ data: { userId: buyer.id } });
-    expect((await service.openListingConversation(seller.id, row.id)).success).toBe(false);
-    expect(await prisma.conversationParticipant.count({ where: { isArchived: false } })).toBe(0);
+    expect(
+      (await service.openListingConversation(seller.id, row.id)).success,
+    ).toBe(false);
+    expect(
+      await prisma.conversationParticipant.count({
+        where: { isArchived: false },
+      }),
+    ).toBe(0);
   });
-  it.each(["deletion", "block"] as const)("waits for an in-flight %s before creating a reservation", async (change) => {
-    const row = await listing();
+  it.each(["deletion", "block"] as const)(
+    "waits for an in-flight %s before creating a reservation",
+    async (change) => {
+      const row = await listing();
+      const control = new Client({
+        connectionString: process.env.DATABASE_URL,
+      });
+      await control.connect();
+      let reservation: ReturnType<typeof service.reserveListing> | undefined;
+      try {
+        await control.query("BEGIN");
+        const key =
+          change === "deletion"
+            ? `account-delete:${seller.id}`
+            : `friendship:${JSON.stringify([seller.id, buyer.id].sort())}`;
+        await control.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+          [key],
+        );
+        if (change === "deletion")
+          await control.query(
+            'INSERT INTO "AccountDeletionJob" (id, "userId") VALUES ($1, $2)',
+            [randomUUID(), seller.id],
+          );
+        else
+          await control.query(
+            'INSERT INTO "Friendship" (id, "userId", "friendId", status, "updatedAt") VALUES ($1, $2, $3, \'BLOCKED\', now())',
+            [randomUUID(), seller.id, buyer.id],
+          );
+        const {
+          rows: [{ pid }],
+        } = await control.query("SELECT pg_backend_pid() AS pid");
+        let settled = false;
+        reservation = service.reserveListing(buyer.id, row.id).finally(() => {
+          settled = true;
+        });
+        let waiting = false;
+        const deadline = Date.now() + 2000;
+        while (!settled && !waiting && Date.now() < deadline) {
+          const result = await control.query(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'gearpack' AND $1 = ANY(pg_blocking_pids(pid))) AS waiting",
+            [pid],
+          );
+          waiting = result.rows[0].waiting;
+          if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        expect(waiting).toBe(true);
+        await control.query("COMMIT");
+        expect((await reservation).success).toBe(false);
+        expect(
+          await prisma.marketplaceListing.findUnique({ where: { id: row.id } }),
+        ).toMatchObject({ status: "ACTIVE", reservedById: null });
+        expect(await prisma.conversation.count()).toBe(0);
+        expect(await prisma.notification.count()).toBe(0);
+      } finally {
+        await control.query("ROLLBACK");
+        await control.end();
+        await reservation;
+      }
+    },
+  );
+  it.each(["ACTIVE", "RESERVED"] as const)(
+    "rejects retirement while a listing is %s, then permits it after withdrawal",
+    async (status) => {
+      const row = await listing();
+      if (status === "RESERVED")
+        expect((await service.reserveListing(buyer.id, row.id)).success).toBe(
+          true,
+        );
+      const data = {
+        name: gear.name,
+        categoryId: gear.categoryId,
+        condition: "RETIRED",
+      };
+      expect((await updateGearItem(gear.id, seller.id, data)).success).toBe(
+        false,
+      );
+      expect(
+        (await prisma.gearItem.findUniqueOrThrow({ where: { id: gear.id } }))
+          .condition,
+      ).toBe("GOOD");
+      expect((await service.withdrawListing(seller.id, row.id)).success).toBe(
+        true,
+      );
+      expect((await updateGearItem(gear.id, seller.id, data)).success).toBe(
+        true,
+      );
+      expect((await service.createListing(seller.id, input())).success).toBe(
+        false,
+      );
+    },
+  );
+  it("rechecks a concurrently published listing after waiting on the shared gear lock", async () => {
     const control = new Client({ connectionString: process.env.DATABASE_URL });
     await control.connect();
-    let reservation: ReturnType<typeof service.reserveListing> | undefined;
+    let retirement: ReturnType<typeof updateGearItem> | undefined;
     try {
       await control.query("BEGIN");
-      const key = change === "deletion" ? `account-delete:${seller.id}` : `friendship:${JSON.stringify([seller.id, buyer.id].sort())}`;
-      await control.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
-      if (change === "deletion")
-        await control.query('INSERT INTO "AccountDeletionJob" (id, "userId") VALUES ($1, $2)', [randomUUID(), seller.id]);
-      else
-        await control.query('INSERT INTO "Friendship" (id, "userId", "friendId", status, "updatedAt") VALUES ($1, $2, $3, \'BLOCKED\', now())', [randomUUID(), seller.id, buyer.id]);
-      const { rows: [{ pid }] } = await control.query("SELECT pg_backend_pid() AS pid");
+      await control.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [`marketplace:gear:${gear.id}`],
+      );
+      await control.query(
+        `INSERT INTO "MarketplaceListing" (id, "gearId", "sellerId", title, description, "priceCents", "pickupArea", condition, "categoryName", "updatedAt") VALUES ($1, $2, $3, 'Tent', 'Good tent', 100, 'Toronto', 'GOOD', 'Shelter', now())`,
+        [randomUUID(), gear.id, seller.id],
+      );
+      const {
+        rows: [{ pid }],
+      } = await control.query("SELECT pg_backend_pid() AS pid");
       let settled = false;
-      reservation = service.reserveListing(buyer.id, row.id).finally(() => { settled = true; });
+      retirement = updateGearItem(gear.id, seller.id, {
+        name: gear.name,
+        categoryId: gear.categoryId,
+        condition: "RETIRED",
+      }).finally(() => {
+        settled = true;
+      });
       let waiting = false;
       const deadline = Date.now() + 2000;
       while (!settled && !waiting && Date.now() < deadline) {
-        const result = await control.query("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'gearpack' AND $1 = ANY(pg_blocking_pids(pid))) AS waiting", [pid]);
+        const result = await control.query(
+          "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'gearpack' AND $1 = ANY(pg_blocking_pids(pid))) AS waiting",
+          [pid],
+        );
         waiting = result.rows[0].waiting;
-        if (!waiting) await new Promise(resolve => setTimeout(resolve, 10));
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));
       }
       expect(waiting).toBe(true);
       await control.query("COMMIT");
-      expect((await reservation).success).toBe(false);
-      expect(await prisma.marketplaceListing.findUnique({ where: { id: row.id } })).toMatchObject({ status: "ACTIVE", reservedById: null });
-      expect(await prisma.conversation.count()).toBe(0);
-      expect(await prisma.notification.count()).toBe(0);
+      expect((await retirement).success).toBe(false);
+      expect(
+        (await prisma.gearItem.findUniqueOrThrow({ where: { id: gear.id } }))
+          .condition,
+      ).toBe("GOOD");
     } finally {
       await control.query("ROLLBACK");
       await control.end();
-      await reservation;
+      await retirement;
     }
   });
   it("rejects deletion while live, retains withdrawn history when gear is deleted", async () => {
@@ -379,28 +513,74 @@ describe("marketplace security and lifecycle", () => {
     expect((await deleteGearItem(gear.id, seller.id)).success).toBe(true);
   });
   it("blocks publishing and selling overdue physical loans until confirmed return", async () => {
-    const trip = await prisma.trip.create({ data: { organizerId: seller.id, name: "Past trip", startDate: new Date(0), endDate: new Date(86400000) } });
-    const loan = await prisma.tripGear.create({ data: { tripId: trip.id, gearId: gear.id, carriedById: buyer.id, ownerApproval: "ACCEPTED", carrierAcceptance: "ACCEPTED", handedOverAt: new Date(0) } });
-    expect((await service.createListing(seller.id, input())).success).toBe(false);
-    await prisma.tripGear.update({ where: { id: loan.id }, data: { returnedAt: new Date() } });
+    const trip = await prisma.trip.create({
+      data: {
+        organizerId: seller.id,
+        name: "Past trip",
+        startDate: new Date(0),
+        endDate: new Date(86400000),
+      },
+    });
+    const loan = await prisma.tripGear.create({
+      data: {
+        tripId: trip.id,
+        gearId: gear.id,
+        carriedById: buyer.id,
+        ownerApproval: "ACCEPTED",
+        carrierAcceptance: "ACCEPTED",
+        handedOverAt: new Date(0),
+      },
+    });
+    expect((await service.createListing(seller.id, input())).success).toBe(
+      false,
+    );
+    await prisma.tripGear.update({
+      where: { id: loan.id },
+      data: { returnedAt: new Date() },
+    });
     const row = await listing();
     expect((await service.reserveListing(buyer.id, row.id)).success).toBe(true);
-    await prisma.tripGear.update({ where: { id: loan.id }, data: { returnedAt: null } });
+    await prisma.tripGear.update({
+      where: { id: loan.id },
+      data: { returnedAt: null },
+    });
     expect((await service.markSold(seller.id, row.id)).success).toBe(false);
-    await prisma.tripGear.update({ where: { id: loan.id }, data: { returnedAt: new Date() } });
+    await prisma.tripGear.update({
+      where: { id: loan.id },
+      data: { returnedAt: new Date() },
+    });
     expect((await service.markSold(seller.id, row.id)).success).toBe(true);
   });
   it("defaults new listings to CAD and preserves legacy USD prices without displaying them", async () => {
-    const cadInput = { gearId: gear.id, description: "Good tent", priceCents: 12500, pickupArea: "Toronto" };
+    const cadInput = {
+      gearId: gear.id,
+      description: "Good tent",
+      priceCents: 12500,
+      pickupArea: "Toronto",
+    };
     const created = await service.createListing(seller.id, cadInput);
     expect(created.data?.currency).toBe("CAD");
-    await prisma.marketplaceListing.update({ where: { id: created.data!.id }, data: { currency: "USD" } });
+    await prisma.marketplaceListing.update({
+      where: { id: created.data!.id },
+      data: { currency: "USD" },
+    });
     expect((await service.browseListings()).data).toEqual([]);
     expect((await service.getListing(created.data!.id)).data).toBeNull();
-    expect((await service.reserveListing(buyer.id, created.data!.id)).success).toBe(false);
-    expect((await service.openListingConversation(buyer.id, created.data!.id)).success).toBe(false);
-    expect(await prisma.marketplaceListing.findUnique({ where: { id: created.data!.id } })).toMatchObject({ currency: "USD", priceCents: 12500 });
-    expect((await service.withdrawListing(seller.id, created.data!.id)).success).toBe(true);
+    expect(
+      (await service.reserveListing(buyer.id, created.data!.id)).success,
+    ).toBe(false);
+    expect(
+      (await service.openListingConversation(buyer.id, created.data!.id))
+        .success,
+    ).toBe(false);
+    expect(
+      await prisma.marketplaceListing.findUnique({
+        where: { id: created.data!.id },
+      }),
+    ).toMatchObject({ currency: "USD", priceCents: 12500 });
+    expect(
+      (await service.withdrawListing(seller.id, created.data!.id)).success,
+    ).toBe(true);
   });
   it("filters currency and keyset pagination without duplicates", async () => {
     await listing();
@@ -412,8 +592,15 @@ describe("marketplace security and lifecycle", () => {
           name: `Tent ${n}`,
         },
       });
-      const created = await service.createListing(seller.id, { ...input(), gearId: next.id });
-      if (n === 0) await prisma.marketplaceListing.update({ where: { id: created.data!.id }, data: { currency: "USD" } });
+      const created = await service.createListing(seller.id, {
+        ...input(),
+        gearId: next.id,
+      });
+      if (n === 0)
+        await prisma.marketplaceListing.update({
+          where: { id: created.data!.id },
+          data: { currency: "USD" },
+        });
     }
     const first = await service.browseListings({ limit: 1 });
     expect(first.nextCursor).toBeTruthy();

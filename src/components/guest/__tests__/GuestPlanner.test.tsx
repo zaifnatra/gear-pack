@@ -102,6 +102,9 @@ describe("signup-free planner", () => {
       "original data has been kept",
     );
     expect(localStorage.getItem(GUEST_STORAGE_KEY)).toBe("{broken");
+    expect(
+      screen.queryByRole("button", { name: /download|backup|restore/i }),
+    ).not.toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("button", { name: "Start a new browser plan" }),
     );
@@ -116,7 +119,7 @@ describe("signup-free planner", () => {
     render(<GuestPlanner />);
     await add();
     expect(screen.getByLabelText("Packed Group tent")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Download a backup");
+    expect(screen.getByRole("alert")).toHaveTextContent("Keep this tab open");
     write.mockRestore();
   });
   it("ignores malformed cross-tab updates and accepts a valid external plan", async () => {
