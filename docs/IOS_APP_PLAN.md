@@ -1,5 +1,7 @@
 # GearPack iOS App — Implementation Plan
 
+Trip cover updates (`PATCH /api/v1/trips/:id/image`) accept `imageUrl` and an optional `expectedImageUrl` (URL or `null`, at most 2,048 characters). Send the previously displayed cover, including `null` for no cover, to reject an outdated replacement with HTTP 409. Retrying the image already saved succeeds after image and account authorization. Older clients may omit the snapshot and retain the existing replacement behavior. This comparison protects different cover URLs; it is not a complete ordering guarantee if the same URL is reused. Web cover updates require the snapshot.
+
 **Goal:** Ship a production-ready, App Store-approved iOS app with full feature parity to the
 logged-in GearPack web experience — same features, same visual language, adapted only where iOS
 requires it.

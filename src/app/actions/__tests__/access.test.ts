@@ -52,7 +52,7 @@ describe("web action access boundaries", () => {
         difficulty: "EASY",
       }),
       trips.deleteTrip("missing", owner.id),
-      trips.updateTripImage("missing", "https://example.com/a.jpg", owner.id),
+      trips.updateTripImage("missing", "https://example.com/a.jpg", owner.id, null),
       social.getFriends(owner.id),
       social.getPendingRequests(owner.id),
       social.getSentRequests(owner.id),

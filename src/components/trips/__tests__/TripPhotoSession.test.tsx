@@ -40,7 +40,7 @@ it.each(["card", "header"])("does not refresh after a %s photo save finishes on 
     : <TripDetailsHeader trip={trip as unknown as TripDetails} currentUserId="owner" />);
   fireEvent.click(screen.getByRole("button", { name: kind === "card" ? "Change cover for Weekend hike" : "Change trip cover" }));
   const saving = mocks.callbacks.at(-1)!("https://example.com/new.jpg");
-  expect(mocks.save).toHaveBeenCalledWith("trip", "https://example.com/new.jpg", "owner");
+  expect(mocks.save).toHaveBeenCalledWith("trip", "https://example.com/new.jpg", "owner", null);
   view.unmount();
   await act(async () => { finish({ success: true }); await saving; });
   expect(mocks.refresh).not.toHaveBeenCalled();
@@ -61,6 +61,24 @@ it.each(["card", "header"])("keeps a %s retry open after an expired image save f
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   expect(mocks.refresh).not.toHaveBeenCalled();
   await act(async () => upload("https://example.com/retry.jpg", () => true));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(mocks.refresh).toHaveBeenCalledTimes(1);
+});
+
+it.each(["card", "header"])("keeps a %s cover conflict open and retries from the refreshed image snapshot", async (kind) => {
+  mocks.save.mockResolvedValueOnce({ success: false, code: "CONFLICT", error: "The trip cover changed. Refresh before trying again." });
+  const element = (imageUrl: string | null) => kind === "card"
+    ? <TripCard trip={{ ...trip, imageUrl }} currentUserId="owner" />
+    : <TripDetailsHeader trip={{ ...trip, imageUrl } as unknown as TripDetails} currentUserId="owner" />;
+  const view = render(element("https://example.com/original.jpg"));
+  fireEvent.click(screen.getByRole("button", { name: kind === "card" ? "Change cover for Weekend hike" : "Change trip cover" }));
+  await expect(mocks.callbacks.at(-1)!("https://example.com/conflicting.jpg", () => true)).rejects.toThrow("Refresh before trying again");
+  expect(mocks.save).toHaveBeenLastCalledWith("trip", "https://example.com/conflicting.jpg", "owner", "https://example.com/original.jpg");
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(mocks.refresh).not.toHaveBeenCalled();
+  view.rerender(element("https://example.com/latest.jpg"));
+  await act(async () => mocks.callbacks.at(-1)!("https://example.com/retry.jpg", () => true));
+  expect(mocks.save).toHaveBeenLastCalledWith("trip", "https://example.com/retry.jpg", "owner", "https://example.com/latest.jpg");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(mocks.refresh).toHaveBeenCalledTimes(1);
 });

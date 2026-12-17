@@ -94,9 +94,12 @@ export async function updateTripImage(
   tripId: string,
   imageUrl: string,
   userId: string,
+  expectedImageUrl: string | null,
 ) {
-  if (!(await getActionUserId(userId))) return unauthorizedAction;
-  const result = await tripsService.updateTripImage(tripId, imageUrl, userId);
+  if (!(await getActionUserId(userId))) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
+  if (expectedImageUrl === undefined)
+    return { success: false, error: "Refresh the trip before changing its cover.", code: "BAD_REQUEST" as const };
+  const result = await tripsService.updateTripImage(tripId, imageUrl, userId, expectedImageUrl);
   if (result.success) {
     revalidatePath("/dashboard/trips");
     revalidatePath("/dashboard");
