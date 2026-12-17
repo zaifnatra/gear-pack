@@ -26,10 +26,19 @@ export async function getGearItems(userId: string, includePrivateNotes = true) {
         createdAt: "desc",
       },
     });
-    return { success: true, data: includePrivateNotes ? gear : gear.map(item => ({ ...item, notes: null })) };
+    return {
+      success: true,
+      data: includePrivateNotes
+        ? gear
+        : gear.map((item) => ({ ...item, notes: null })),
+    };
   } catch (error) {
     console.error("Failed to fetch gear:", error);
-    return { success: false, error: "Failed to fetch gear", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to fetch gear",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
@@ -37,16 +46,38 @@ export async function createGearItem(userId: string, data: GearItemInput) {
   try {
     const parsed = GearSchema.safeParse(data);
     if (!parsed.success)
-      return { success: false, data: undefined, error: parsed.error.issues[0].message };
+      return {
+        success: false,
+        data: undefined,
+        error: parsed.error.issues[0].message,
+      };
     data = parsed.data;
-    if (!(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, data: undefined, error: "You are changing gear too quickly. Please try again later." };
+    if (
+      !(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000))
+        .allowed
+    )
+      return {
+        success: false,
+        data: undefined,
+        error: "You are changing gear too quickly. Please try again later.",
+      };
     if (data.weightGrams !== undefined && data.weightGrams < 0) {
-      return { success: false, data: undefined, error: "Weight cannot be negative" };
+      return {
+        success: false,
+        data: undefined,
+        error: "Weight cannot be negative",
+      };
     }
 
-    return await prisma.$transaction(async tx => {
+    return await prisma.$transaction(async (tx) => {
       const imageError = await validateGearUpload(tx, userId, data.imageUrl);
-      if (imageError) return { success: false, data: undefined, error: imageError, code: "BAD_REQUEST" as const };
+      if (imageError)
+        return {
+          success: false,
+          data: undefined,
+          error: imageError,
+          code: "BAD_REQUEST" as const,
+        };
       const newItem = await tx.gearItem.create({
         data: {
           user: { connect: { id: userId } },
@@ -62,7 +93,12 @@ export async function createGearItem(userId: string, data: GearItemInput) {
     });
   } catch (error) {
     console.error("Failed to create gear item:", error);
-    return { success: false, data: undefined, error: "Failed to create gear item", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      data: undefined,
+      error: "Failed to create gear item",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
@@ -74,10 +110,22 @@ export async function updateGearItem(
   try {
     const parsed = GearSchema.safeParse(data);
     if (!parsed.success)
-      return { success: false, data: undefined, error: parsed.error.issues[0].message };
+      return {
+        success: false,
+        data: undefined,
+        error: parsed.error.issues[0].message,
+      };
     data = parsed.data;
-    if (!(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, data: undefined, error: "You are changing gear too quickly. Please try again later." };
-    return await prisma.$transaction(async tx => {
+    if (
+      !(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000))
+        .allowed
+    )
+      return {
+        success: false,
+        data: undefined,
+        error: "You are changing gear too quickly. Please try again later.",
+      };
+    return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
       // Verify ownership
       const existing = await tx.gearItem.findUnique({
@@ -85,15 +133,48 @@ export async function updateGearItem(
       });
 
       if (!existing || existing.userId !== userId) {
-        return { success: false, data: undefined, error: "Unauthorized or not found" };
+        return {
+          success: false,
+          data: undefined,
+          error: "Unauthorized or not found",
+        };
+      }
+
+      if (
+        data.condition === "RETIRED" &&
+        (await tx.marketplaceListing.findFirst({
+          where: { gearId, status: { in: ["ACTIVE", "RESERVED"] } },
+          select: { id: true },
+        }))
+      ) {
+        return {
+          success: false,
+          data: undefined,
+          error: "Withdraw the marketplace listing before retiring this gear.",
+        };
       }
 
       if (data.weightGrams !== undefined && data.weightGrams < 0) {
-        return { success: false, data: undefined, error: "Weight cannot be negative" };
+        return {
+          success: false,
+          data: undefined,
+          error: "Weight cannot be negative",
+        };
       }
 
-      const imageError = await validateGearUpload(tx, userId, data.imageUrl, existing.imageUrl);
-      if (imageError) return { success: false, data: undefined, error: imageError, code: "BAD_REQUEST" as const };
+      const imageError = await validateGearUpload(
+        tx,
+        userId,
+        data.imageUrl,
+        existing.imageUrl,
+      );
+      if (imageError)
+        return {
+          success: false,
+          data: undefined,
+          error: imageError,
+          code: "BAD_REQUEST" as const,
+        };
       const updatedItem = await tx.gearItem.update({
         where: { id: gearId },
         data: {
@@ -109,13 +190,25 @@ export async function updateGearItem(
     });
   } catch (error) {
     console.error("Failed to update gear item:", error);
-    return { success: false, data: undefined, error: "Failed to update gear item", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      data: undefined,
+      error: "Failed to update gear item",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
 export async function deleteGearItem(gearId: string, userId: string) {
   try {
-    if (!(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000)).allowed) return { success: false, error: "You are changing gear too quickly. Please try again later." };
+    if (
+      !(await checkRateLimit(`gear-write:${userId}`, 120, 60 * 60 * 1000))
+        .allowed
+    )
+      return {
+        success: false,
+        error: "You are changing gear too quickly. Please try again later.",
+      };
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
       const existing = await tx.gearItem.findUnique({ where: { id: gearId } });
@@ -132,14 +225,26 @@ export async function deleteGearItem(gearId: string, userId: string) {
           error: "Withdraw the marketplace listing before deleting this gear.",
         };
       }
-      if (await tx.tripGear.findFirst({ where: { gearId, handedOverAt: { not: null }, returnedAt: null }, select: { id: true } })) {
-        return { success: false, error: "Confirm this gear has been returned before deleting it." };
+      if (
+        await tx.tripGear.findFirst({
+          where: { gearId, handedOverAt: { not: null }, returnedAt: null },
+          select: { id: true },
+        })
+      ) {
+        return {
+          success: false,
+          error: "Confirm this gear has been returned before deleting it.",
+        };
       }
       await tx.gearItem.delete({ where: { id: gearId } });
       return { success: true };
     });
   } catch (error) {
     console.error("Failed to delete gear item:", error);
-    return { success: false, error: "Failed to delete gear item", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to delete gear item",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }

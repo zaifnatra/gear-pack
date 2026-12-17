@@ -33,7 +33,7 @@ function createStore() {
         ...snapshot,
         saved: false,
         storageError:
-          "Browser storage is unavailable or full. Download a backup to keep your plan.",
+          "Browser storage is unavailable or full. Keep this tab open to keep your plan.",
       };
     }
   };
@@ -71,7 +71,7 @@ function createStore() {
         plan: createGuestPlan(),
         saved: false,
         storageError:
-          "Browser storage is unavailable. Download a backup before leaving.",
+          "Browser storage is unavailable. Keep this tab open before leaving.",
         recovery: "",
       };
     }

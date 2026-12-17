@@ -33,6 +33,14 @@ import {
   subscribeSampleGear,
 } from "@/lib/demo-sample-state";
 import { DemoBasecamp } from "./DemoBasecamp";
+import {
+  clearDemoSession,
+  getDemoSessionSnapshot,
+  getServerDemoSessionSnapshot,
+  readDemoSession,
+  subscribeDemoSession,
+  updateDemoSession,
+} from "@/lib/demo-session";
 import { DemoDestination } from "./DemoDestination";
 
 type View =
@@ -243,6 +251,18 @@ export function DemoApp({
   const [building, setBuilding] = useState(false);
   const [builderFriends, setBuilderFriends] = useState<string[]>([]);
   const [closetFriend, setClosetFriend] = useState<string | null>(null);
+  const routeIdentity = JSON.stringify([initialView, resumeTrip, initialTrip]);
+  const [previousRoute, setPreviousRoute] = useState(routeIdentity);
+  if (previousRoute !== routeIdentity) {
+    setPreviousRoute(routeIdentity);
+    const nextTrip = resumeTrip ? "custom" : initialTrip || null;
+    if (initialView !== view || nextTrip !== selectedTrip) {
+      setView(initialView);
+      setSelected(nextTrip);
+      setBuilding(false);
+      setClosetFriend(null);
+    }
+  }
   const rawTrip = useSyncExternalStore(
     subscribeDemoTrip,
     getDemoTripSnapshot,
@@ -287,18 +307,27 @@ export function DemoApp({
     routeTo("Friends");
   };
   const [activity, setActivity] = useState(initialActivity);
-  const [messages, setMessages] = useState(initialCrewMessages);
-  const [crewChatTripId, setCrewChatTripId] = useState(
-    resumeTrip ? "custom" : "algonquin",
+  const sessionRaw = useSyncExternalStore(
+    subscribeDemoSession,
+    getDemoSessionSnapshot,
+    getServerDemoSessionSnapshot,
   );
-  const [chatContext, setChatContext] = useState("crew");
-  const [sellerName, setSellerName] = useState("Seller");
-  const [sellerItem, setSellerItem] = useState("");
-  const [sellerChats, setSellerChats] = useState<Record<string, DemoMessage[]>>(
-    {},
-  );
+  const demoSession = useMemo(() => readDemoSession(sessionRaw), [sessionRaw]);
+  const savedChat = demoSession.activeChat;
+  const crewChatTripId =
+    demoSession.crewTrip || (resumeTrip ? "custom" : "algonquin");
+  const chatContext = savedChat?.kind || "crew";
+  const sellerName = savedChat?.kind === "seller" ? savedChat.seller : "Seller";
+  const sellerItem = savedChat?.kind === "seller" ? savedChat.item : "";
+  const setCrewChatTripId = (trip: string) => {
+    if (trip === "algonquin" || trip === "bruce" || trip === "custom")
+      updateDemoSession((previous) => ({
+        ...previous,
+        crewTrip: trip,
+        activeChat: { kind: "crew", trip },
+      }));
+  };
   const [demoVersion, setDemoVersion] = useState(0);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
   const openTrip = (id = "algonquin") => {
     setSelected(id);
@@ -369,15 +398,34 @@ export function DemoApp({
         ? ["Sam"]
         : ["Sam", "Alex"];
   const sellerKey = JSON.stringify([sellerName, sellerItem]);
+  const customChatKey =
+    storedTrip?.sessionId ||
+    JSON.stringify([
+      customFriends,
+      customGear.map((item) => item.id),
+      storedTrip?.destination?.id,
+    ]);
   const conversationKey =
-    chatContext === "crew" ? `crew:${chatTrip.id}` : `seller:${sellerKey}`;
-  const draft = drafts[conversationKey] || "";
-  const setDraft = (text: string) =>
-    setDrafts((previous) => ({ ...previous, [conversationKey]: text }));
-  const currentMessages =
     chatContext === "crew"
-      ? messages[chatTrip.id] || []
-      : sellerChats[sellerKey] || [];
+      ? `crew:${chatTrip.id}${chatTrip.id === "custom" ? `:${customChatKey}` : ""}`
+      : `seller:${sellerKey}`;
+  const draft = demoSession.drafts[conversationKey] || "";
+  const setDraft = (text: string) =>
+    updateDemoSession((previous) => ({
+      ...previous,
+      drafts: Object.fromEntries(
+        [
+          ...Object.entries(previous.drafts).filter(
+            ([key]) => key !== conversationKey,
+          ),
+          [conversationKey, text],
+        ].slice(-30),
+      ),
+    }));
+  const currentMessages = [
+    ...(chatContext === "crew" ? initialCrewMessages[chatTrip.id] || [] : []),
+    ...(demoSession.messages[conversationKey] || []),
+  ];
   const packed = activeGear.filter((item) => item.packed).length;
   const weight = activeGear
     .filter((item) => item.carrier === "You")
@@ -386,8 +434,7 @@ export function DemoApp({
     setBuilding(false);
     setView(name);
     if (name === "Messages") {
-      setChatContext("crew");
-      if (selected) setCrewChatTripId(selected);
+      setCrewChatTripId(selected || crewChatTripId);
     }
     setSelected(null);
     if (name === "Friends") setClosetFriend(null);
@@ -399,11 +446,9 @@ export function DemoApp({
     setCustomGear([]);
     clearSampleGear();
     setDemoVersion((previous) => previous + 1);
-    setSellerChats({});
+    clearDemoSession();
     setActivity(initialActivity);
-    setMessages(initialCrewMessages);
-    setCrewChatTripId("algonquin");
-    setDrafts({});
+
     setSection("Basecamp");
   };
 
@@ -525,8 +570,12 @@ export function DemoApp({
                 openTrip={openTrip}
                 openCloset={openCloset}
                 openChat={() => {
-                  setCrewChatTripId("algonquin");
-                  setSection("Messages");
+                  setCrewChatTripId(customGear.length ? "custom" : "algonquin");
+                  setBuilding(false);
+                  setView("Messages");
+                  setSelected(null);
+                  setNotice("");
+                  routeTo("Messages");
                 }}
                 claimFilter={() => {
                   const filter = gear.find((item) => item.id === "filter");
@@ -781,6 +830,7 @@ export function DemoApp({
                 onCancel={() => setBuilding(false)}
                 onCreate={(items, friends) => {
                   saveDemoTrip({
+                    sessionId: crypto.randomUUID(),
                     friends,
                     items: items.map((item) => ({
                       id: item.id,
@@ -803,9 +853,18 @@ export function DemoApp({
               <DemoMarketplace
                 key={demoVersion}
                 onChat={(seller, item) => {
-                  setSellerName(seller);
-                  setSellerItem(item);
-                  setChatContext("seller");
+                  updateDemoSession((previous) => ({
+                    ...previous,
+                    activeChat: {
+                      kind: "seller",
+                      seller: seller as "Alex" | "Sam" | "Riley" | "Jordan",
+                      item: item as
+                        | "Two-person tent"
+                        | "Weekend backpack"
+                        | "Pocket stove"
+                        | "Sleeping bag",
+                    },
+                  }));
                   setView("Messages");
                   routeTo("Messages");
                 }}
@@ -873,22 +932,23 @@ export function DemoApp({
                     event.preventDefault();
                     const text = draft.trim();
                     if (!text) return;
-                    if (chatContext === "crew")
-                      setMessages((previous) => ({
-                        ...previous,
-                        [chatTrip.id]: [
-                          ...(previous[chatTrip.id] || []),
-                          { person: "You", text },
-                        ],
-                      }));
-                    else
-                      setSellerChats((previous) => ({
-                        ...previous,
-                        [sellerKey]: [
-                          ...(previous[sellerKey] || []),
-                          { person: "You", text },
-                        ],
-                      }));
+                    updateDemoSession((previous) => ({
+                      ...previous,
+                      messages: Object.fromEntries(
+                        [
+                          ...Object.entries(previous.messages).filter(
+                            ([key]) => key !== conversationKey,
+                          ),
+                          [
+                            conversationKey,
+                            [
+                              ...(previous.messages[conversationKey] || []),
+                              { person: "You" as const, text },
+                            ].slice(-100),
+                          ],
+                        ].slice(-30),
+                      ),
+                    }));
                     setDraft("");
                     if (chatContext === "crew")
                       announce("sent a message to the crew.");

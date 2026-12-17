@@ -1,3 +1,13 @@
+## Demo recovery and trip proposal follow-up
+
+Demo chat/draft/reservation state survives reload in the current tab, with separate custom-trip histories. Route changes and failed authentication preserve the intended demo destination. Basecamp’s crew-chat shortcut uses its featured trip. Removed the legacy browser-data download recovery menu.
+
+Real PostgreSQL regressions reproduce friendship blocks while trip imports and gear proposals wait on item locks. Writes now hold sorted account, gear, and complete friendship locks, then recheck access; valid third-party carriers remain supported. Physical gear returns still settle after blocking. Gear cannot be retired with an active or reserved listing. Destination search ignores a response that finishes while its form is disabled.
+
+Trip packing and closet reads use one authorization snapshot and reject accounts pending deletion. Settings preserves successful server redirects; social tabs synchronize their URLs. Upload cleanup retains its retry queue when browser storage writes fail.
+
+Release test and deployment evidence is recorded on the pull request.
+
 ## Bounded messaging and rendering release
 
 Message refreshes now use a durable per-conversation revision journal with 100-change pages and 2,000 retained entries. Regression coverage includes concurrent commits, expired cursors, historical edits/reactions/deletions, deleted history anchors, account cascades, access revocation, lost authentication, late send completion, and out-of-page active conversations. Reactions serialize permission checks with writes; history authorization and data share a repeatable snapshot.

@@ -2,8 +2,16 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { publicAsset } from "@/lib/public-assets";
+
+import {
+  getDemoSessionSnapshot,
+  getServerDemoSessionSnapshot,
+  readDemoSession,
+  subscribeDemoSession,
+  updateDemoSession,
+} from "@/lib/demo-session";
 
 const sampleListings = [
   {
@@ -55,7 +63,15 @@ export function DemoMarketplace({
   onChat: (seller: string, item: string) => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [reservations, setReservations] = useState<Record<string, boolean>>({});
+  const sessionRaw = useSyncExternalStore(
+    subscribeDemoSession,
+    getDemoSessionSnapshot,
+    getServerDemoSessionSnapshot,
+  );
+  const reservations = useMemo(
+    () => readDemoSession(sessionRaw).reservations,
+    [sessionRaw],
+  );
   const [notice, setNotice] = useState("");
   const selected = sampleListings.find((item) => item.id === selectedId);
 
@@ -66,8 +82,11 @@ export function DemoMarketplace({
 
   function toggleReservation() {
     if (!selected) return;
-    const reserved = !reservations[selected.id];
-    setReservations((current) => ({ ...current, [selected.id]: reserved }));
+    const reserved = !reservations[selected.id as keyof typeof reservations];
+    updateDemoSession((current) => ({
+      ...current,
+      reservations: { ...current.reservations, [selected.id]: reserved },
+    }));
     setNotice(
       reserved ? "Reserved in this demo." : "Demo reservation cancelled.",
     );
@@ -108,7 +127,9 @@ export function DemoMarketplace({
             </div>
             <div>
               <p className="mb-3 text-xs text-neutral-500">
-                {reservations[selected.id] ? "Reserved by you" : "Available"}
+                {reservations[selected.id as keyof typeof reservations]
+                  ? "Reserved by you"
+                  : "Available"}
               </p>
               <h3 className="font-heading text-2xl font-semibold">
                 {selected.title}
@@ -131,12 +152,12 @@ export function DemoMarketplace({
                   type="button"
                   onClick={toggleReservation}
                   className={
-                    reservations[selected.id]
+                    reservations[selected.id as keyof typeof reservations]
                       ? "secondary-button"
                       : "primary-button"
                   }
                 >
-                  {reservations[selected.id]
+                  {reservations[selected.id as keyof typeof reservations]
                     ? "Cancel reservation"
                     : "Reserve item"}
                 </button>
@@ -181,7 +202,9 @@ export function DemoMarketplace({
               </h3>
               <p className="mt-1 text-sm">${item.price} CAD</p>
               <p className="mt-1 text-xs text-neutral-500">
-                {reservations[item.id] ? "Reserved by you" : item.area}
+                {reservations[item.id as keyof typeof reservations]
+                  ? "Reserved by you"
+                  : item.area}
               </p>
             </button>
           ))}

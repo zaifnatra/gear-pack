@@ -111,6 +111,8 @@ flowchart LR
 
 GPX track points stay on the device; only trip details are saved. Separate track segments remain separate when measuring distance and gain. Place search uses GeoNames via Open-Meteo, not an AllTrails trail catalog. GPX measurements are estimates; difficulty, walking time, closures, and access conditions are not inferred. See [hike import setup](docs/HIKE_PLANNING.md) for the pinned Scrapling importer and data-source limits.
 
+Demo messages, drafts, and reservations are validated and retained in the current tab. Custom plans keep separate conversation histories; sample interactions do not create live transactions.
+
 The demo prioritizes an existing saved plan on Basecamp, supports working overnight and day-hike packing lists that survive reload in the current tab, and keeps navigation URLs aligned with the selected section. Five primary destinations stay visible on mobile; used gear remains a secondary destination.
 
 Guests can also add a destination to their demo trip. Route details survive packing changes and appear in the account import review, alongside a fresh date and explicit mapping to real friends and gear. Review retry identifiers and choices stay available in memory when browser storage writes fail.
