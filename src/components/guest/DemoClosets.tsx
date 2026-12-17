@@ -13,6 +13,16 @@ export function DemoClosets({
   initialFriend?: string | null;
 }) {
   const [friend, setFriend] = useState<string | null>(initialFriend);
+  const previousFriend = useRef(friend);
+  const allFriends = useRef<HTMLButtonElement>(null);
+  const friendCards = useRef(new Map<string, HTMLButtonElement>());
+  useEffect(() => {
+    if (previousFriend.current === friend) return;
+    const prior = previousFriend.current;
+    previousFriend.current = friend;
+    if (friend) allFriends.current?.focus();
+    else if (prior) friendCards.current.get(prior)?.focus();
+  }, [friend]);
   return (
     <section>
       <div className="mb-7 flex items-center justify-between gap-4">
@@ -21,6 +31,7 @@ export function DemoClosets({
         </p>
         {friend && (
           <button
+            ref={allFriends}
             onClick={() => setFriend(null)}
             className="text-sm text-neutral-500"
           >
@@ -33,6 +44,10 @@ export function DemoClosets({
           {["Alex", "Sam"].map((name) => (
             <button
               key={name}
+              ref={node => {
+                if (node) friendCards.current.set(name, node);
+                else friendCards.current.delete(name);
+              }}
               aria-label={`Open ${name}'s closet`}
               onClick={() => setFriend(name)}
               className="flex items-center gap-4 rounded-lg border border-neutral-200 bg-white p-5 text-left hover:border-emerald-400 dark:border-neutral-800 dark:bg-neutral-900"

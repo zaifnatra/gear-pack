@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DemoApp } from "../DemoApp";
+import { DemoClosets } from "../DemoClosets";
 import { clearSampleGear } from "@/lib/demo-sample-state";
 import { clearDemoSession } from "@/lib/demo-session";
 import { saveDemoTrip } from "@/lib/demo-trip";
@@ -14,6 +15,30 @@ describe("interactive demo", () => {
     saveDemoTrip(null);
     clearSampleGear();
     replace.mockClear();
+  });
+  it("keeps keyboard focus through closet entry, return, and trip planning", async () => {
+    render(<DemoApp initialView="Friends" />);
+    screen.getByRole("button", { name: "Open Alex's closet" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "All friends" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Open Alex's closet" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "All friends" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Plan a trip with Alex" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("heading", { name: "Who’s coming?" })).toHaveFocus();
+    expect(screen.getByRole("checkbox", { name: "Invite Alex" })).toBeChecked();
+  });
+  it("keeps the opening card focused when a featured closet mounts already selected", async () => {
+    const view = render(<button>Featured closet</button>);
+    screen.getByRole("button", { name: "Featured closet" }).focus();
+    view.rerender(<><button>Featured closet</button><DemoClosets initialFriend="Alex" onPlan={vi.fn()} /></>);
+    expect(screen.getByRole("button", { name: "Featured closet" })).toHaveFocus();
+    screen.getByRole("button", { name: "All friends" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Open Alex's closet" })).toHaveFocus();
   });
   it("keeps keyboard focus in the trip builder while changing steps and preserves gear choices", async () => {
     render(<DemoApp />);
