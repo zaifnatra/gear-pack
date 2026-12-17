@@ -1,7 +1,7 @@
 import { isTripParticipant } from "./trips";
 import { areFriends } from "./social";
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { lockFriendshipPair } from "./friendship-lock";
 import { checkRateLimit } from "@/lib/rate-limit";
 
@@ -413,34 +413,51 @@ export async function archiveConversation(
   }
 }
 
-export function conversationAccess(
-  userId: string,
-): Prisma.ConversationWhereInput {
-  return {
-    participants: { some: { userId, isArchived: false } },
-    OR: [
-      { tripId: null },
-      { trip: { participants: { some: { userId, status: "ACCEPTED" } } } },
-    ],
-    NOT: {
-      isGroup: false,
-      participants: {
-        some: {
-          user: {
-            OR: [
-              {
-                sentRequests: {
-                  some: { friendId: userId, status: "BLOCKED" },
-                },
-              },
-              { receivedRequests: { some: { userId, status: "BLOCKED" } } },
-            ],
-          },
-        },
-      },
-    },
-  };
+/** Relational lifecycle checks run before pagination; no global deleting-ID list. */
+function availableConversationSql(userId: string) {
+  return Prisma.sql`
+    EXISTS (SELECT 1 FROM "ConversationParticipant" cp WHERE cp."conversationId" = c.id AND cp."userId" = ${userId} AND NOT cp."isArchived")
+    AND (c."tripId" IS NULL OR EXISTS (SELECT 1 FROM "Participant" p WHERE p."tripId" = c."tripId" AND p."userId" = ${userId} AND p.status = 'ACCEPTED'))
+    AND (c."isGroup" OR NOT EXISTS (
+      SELECT 1 FROM "ConversationParticipant" other JOIN "AccountDeletionJob" d ON d."userId" = other."userId"
+      WHERE other."conversationId" = c.id
+    ))
+    AND (c."isGroup" OR NOT EXISTS (
+      SELECT 1 FROM "ConversationParticipant" other JOIN "Friendship" f
+      ON (f."userId" = ${userId} AND f."friendId" = other."userId") OR (f."friendId" = ${userId} AND f."userId" = other."userId")
+      WHERE other."conversationId" = c.id AND f.status = 'BLOCKED'
+    ))`;
 }
+
+export async function availableConversationIds(
+  tx: MessageDb,
+  userId: string,
+  after?: { id: string; updatedAt: Date } | null,
+  conversationId?: string,
+) {
+  const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT c.id FROM "Conversation" c WHERE ${availableConversationSql(userId)}
+    ${conversationId ? Prisma.sql`AND c.id = ${conversationId}` : Prisma.empty}
+    ${after ? Prisma.sql`AND (c."updatedAt" < ${after.updatedAt} OR (c."updatedAt" = ${after.updatedAt} AND c.id < ${after.id}))` : Prisma.empty}
+    ORDER BY c."updatedAt" DESC, c.id DESC LIMIT ${conversationId ? 1 : 31}
+  `);
+  return rows.map((row) => row.id);
+}
+
+async function inboxCallerActive(tx: MessageDb, userId: string) {
+  return !(await tx.accountDeletionJob.findUnique({
+    where: { userId },
+    select: { id: true },
+  }));
+}
+const inboxDenied = {
+  success: false as const,
+  data: undefined,
+  error: "This account is being removed.",
+  code: "FORBIDDEN" as const,
+  nextCursor: null,
+  count: 0,
+};
 
 function conversationSummary(userId: string) {
   return {
@@ -499,42 +516,36 @@ function parseConversationCursor(cursor?: string) {
 export async function getConversationPage(userId: string, cursor?: string) {
   try {
     const after = parseConversationCursor(cursor);
-    const rows = await prisma.conversation.findMany({
-      where: {
-        AND: [
-          conversationAccess(userId),
-          ...(after
-            ? [
-                {
-                  OR: [
-                    { updatedAt: { lt: after.updatedAt } },
-                    { updatedAt: after.updatedAt, id: { lt: after.id } },
-                  ],
-                },
-              ]
-            : []),
-        ],
+    return await prisma.$transaction(
+      async (tx) => {
+        if (!(await inboxCallerActive(tx, userId))) return inboxDenied;
+        const ids = await availableConversationIds(tx, userId, after);
+        const rows = await tx.conversation.findMany({
+          where: { id: { in: ids } },
+          select: conversationSummary(userId),
+          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          take: 31,
+        });
+        const data = rows.slice(0, 30);
+        const last = data.at(-1);
+        return {
+          success: true as const,
+          data,
+          nextCursor:
+            rows.length > 30 && last
+              ? JSON.stringify({
+                  id: last.id,
+                  updatedAt: last.updatedAt.toISOString(),
+                })
+              : null,
+        };
       },
-      select: conversationSummary(userId),
-      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-      take: 31,
-    });
-    const data = rows.slice(0, 30);
-    const last = data.at(-1);
-    return {
-      success: true as const,
-      data,
-      nextCursor:
-        rows.length > 30 && last
-          ? JSON.stringify({
-              id: last.id,
-              updatedAt: last.updatedAt.toISOString(),
-            })
-          : null,
-    };
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch {
     return {
       success: false as const,
+      data: undefined,
       error: "Could not load conversations.",
       nextCursor: null,
     };
@@ -545,60 +556,64 @@ export async function getConversationPage(userId: string, cursor?: string) {
 export async function getConversations(userId: string, cursor?: string) {
   try {
     const after = parseConversationCursor(cursor);
-    const rows = await prisma.conversation.findMany({
-      where: {
-        AND: [
-          conversationAccess(userId),
-          ...(after
-            ? [
-                {
-                  OR: [
-                    { updatedAt: { lt: after.updatedAt } },
-                    { updatedAt: after.updatedAt, id: { lt: after.id } },
-                  ],
-                },
-              ]
-            : []),
-        ],
-      },
-      include: {
-        participants: {
+    return await prisma.$transaction(
+      async (tx) => {
+        if (!(await inboxCallerActive(tx, userId))) return inboxDenied;
+        const ids = await availableConversationIds(tx, userId, after);
+        const activeParticipants = ids.length
+          ? await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT cp.id FROM "ConversationParticipant" cp
+        WHERE cp."conversationId" IN (${Prisma.join(ids)})
+        AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" d WHERE d."userId" = cp."userId")
+      `)
+          : [];
+        const rows = await tx.conversation.findMany({
+          where: { id: { in: ids } },
           include: {
-            user: {
-              select: {
-                id: true,
-                username: true,
-                fullName: true,
-                avatarUrl: true,
+            participants: {
+              where: {
+                id: { in: activeParticipants.map((person) => person.id) },
+              },
+              include: {
+                user: {
+                  select: {
+                    id: true,
+                    username: true,
+                    fullName: true,
+                    avatarUrl: true,
+                  },
+                },
               },
             },
+            messages: {
+              take: 1,
+              where: { deletedAt: null },
+              orderBy: { sequence: "desc" },
+            },
           },
-        },
-        messages: {
-          take: 1,
-          where: { deletedAt: null },
-          orderBy: { sequence: "desc" },
-        },
+          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          take: 31,
+        });
+        const data = rows.slice(0, 30),
+          last = data.at(-1);
+        return {
+          success: true as const,
+          data,
+          nextCursor:
+            rows.length > 30 && last
+              ? JSON.stringify({
+                  id: last.id,
+                  updatedAt: last.updatedAt.toISOString(),
+                })
+              : null,
+        };
       },
-      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-      take: 31,
-    });
-    const data = rows.slice(0, 30),
-      last = data.at(-1);
-    return {
-      success: true as const,
-      data,
-      nextCursor:
-        rows.length > 30 && last
-          ? JSON.stringify({
-              id: last.id,
-              updatedAt: last.updatedAt.toISOString(),
-            })
-          : null,
-    };
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch {
     return {
       success: false as const,
+      data: undefined,
       error: "Could not load conversations.",
       nextCursor: null,
     };
@@ -608,15 +623,35 @@ export async function getConversations(userId: string, cursor?: string) {
 /** Resolve deep links independently of the first sidebar page. */
 export async function getConversation(userId: string, conversationId: string) {
   try {
-    const data = await prisma.conversation.findFirst({
-      where: { AND: [conversationAccess(userId), { id: conversationId }] },
-      select: conversationSummary(userId),
-    });
-    return data
-      ? { success: true as const, data }
-      : { success: false as const, error: "This conversation is unavailable." };
+    return await prisma.$transaction(
+      async (tx) => {
+        if (!(await inboxCallerActive(tx, userId))) return inboxDenied;
+        const ids = await availableConversationIds(
+          tx,
+          userId,
+          null,
+          conversationId,
+        );
+        const data = await tx.conversation.findFirst({
+          where: { id: { in: ids } },
+          select: conversationSummary(userId),
+        });
+        return data
+          ? { success: true as const, data }
+          : {
+              success: false as const,
+              data: undefined,
+              error: "This conversation is unavailable.",
+            };
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch {
-    return { success: false as const, error: "Could not load conversation." };
+    return {
+      success: false as const,
+      data: undefined,
+      error: "Could not load conversation.",
+    };
   }
 }
 
@@ -867,12 +902,8 @@ export async function getAuthorizedMessages(
             where: { userId },
             select: { id: true },
           })) ||
-          !(await tx.conversation.findFirst({
-            where: {
-              AND: [conversationAccess(userId), { id: conversationId }],
-            },
-            select: { id: true },
-          }))
+          !(await availableConversationIds(tx, userId, null, conversationId))
+            .length
         )
           return {
             success: false,
@@ -936,19 +967,20 @@ export async function markAsRead(
 export async function getUnreadMessageCount(userId: string) {
   try {
     // One indexed query instead of one count per conversation.
-    const rows = await prisma.$queryRaw<{ count: bigint }[]>`
-      SELECT COUNT(*) AS count FROM "ConversationParticipant" cp
-      JOIN "Conversation" c ON c.id = cp."conversationId"
-      WHERE cp."userId" = ${userId} AND NOT cp."isArchived"
-      AND (c."tripId" IS NULL OR EXISTS (SELECT 1 FROM "Participant" p WHERE p."tripId" = c."tripId" AND p."userId" = ${userId} AND p.status = 'ACCEPTED'))
-      AND (c."isGroup" OR NOT EXISTS (
-        SELECT 1 FROM "ConversationParticipant" other JOIN "Friendship" f
-        ON (f."userId" = ${userId} AND f."friendId" = other."userId") OR (f."friendId" = ${userId} AND f."userId" = other."userId")
-        WHERE other."conversationId" = c.id AND f.status = 'BLOCKED'
-      ))
-      AND EXISTS (SELECT 1 FROM "Message" m WHERE m."conversationId" = c.id AND m."senderId" <> ${userId} AND m."deletedAt" IS NULL AND m."sequence" > cp."lastReadSequence")
-    `;
-    return { success: true, count: Number(rows[0].count) };
+    return await prisma.$transaction(
+      async (tx) => {
+        if (!(await inboxCallerActive(tx, userId))) return inboxDenied;
+        const rows = await tx.$queryRaw<{ count: bigint }[]>`
+        SELECT COUNT(*) AS count FROM "ConversationParticipant" cp
+        JOIN "Conversation" c ON c.id = cp."conversationId"
+        WHERE cp."userId" = ${userId} AND NOT cp."isArchived"
+        AND ${availableConversationSql(userId)}
+        AND EXISTS (SELECT 1 FROM "Message" m WHERE m."conversationId" = c.id AND m."senderId" <> ${userId} AND m."deletedAt" IS NULL AND m."sequence" > cp."lastReadSequence")
+      `;
+        return { success: true, count: Number(rows[0].count) };
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch {
     console.error(
       JSON.stringify({ event: "failed_to_get_unread_message_count" }),
@@ -1089,16 +1121,45 @@ export async function isConversationParticipant(
 
 export async function getMessage(messageId: string, userId: string) {
   try {
-    if (!(await canAccessMessage(messageId, userId)))
-      return { success: false, error: "Unauthorized" };
-    const data = await prisma.message.findUnique({
-      where: { id: messageId },
-      include: messageInclude,
-    });
-    return data
-      ? { success: true, data }
-      : { success: false, error: "Message unavailable" };
+    return await prisma.$transaction(
+      async (tx) => {
+        if (!(await inboxCallerActive(tx, userId))) return inboxDenied;
+        const message = await tx.message.findUnique({
+          where: { id: messageId },
+          select: { conversationId: true },
+        });
+        if (
+          !message ||
+          !(
+            await availableConversationIds(
+              tx,
+              userId,
+              null,
+              message.conversationId,
+            )
+          ).length
+        )
+          return {
+            success: false,
+            data: undefined,
+            error: "Unauthorized",
+            code: "FORBIDDEN" as const,
+          };
+        const data = await tx.message.findUnique({
+          where: { id: messageId },
+          include: messageInclude,
+        });
+        return data
+          ? { success: true, data }
+          : { success: false, data: undefined, error: "Message unavailable" };
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch {
-    return { success: false, error: "Could not load message." };
+    return {
+      success: false,
+      data: undefined,
+      error: "Could not load message.",
+    };
   }
 }

@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { conversationAccess } from "./messages";
+import { availableConversationIds } from "./messages";
 
 const PAGE_SIZE = 100;
 const MAX_REVISION = BigInt("9223372036854775807");
@@ -47,12 +47,8 @@ export async function syncMessages(
             where: { userId },
             select: { id: true },
           })) ||
-          !(await tx.conversation.findFirst({
-            where: {
-              AND: [conversationAccess(userId), { id: conversationId }],
-            },
-            select: { id: true },
-          }))
+          !(await availableConversationIds(tx, userId, null, conversationId))
+            .length
         )
           return {
             success: false as const,

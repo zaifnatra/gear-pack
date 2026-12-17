@@ -256,3 +256,7 @@ The final broad run passed 307 backend and 286 client/unit tests. An additional 
 PackBot history and assistant lease acquisition, validation and persistence now check durable account deletion intent. History is limited to 30 provider reads per minute per account, checks the caller before dispatch and checks again before returning private content. Assistant local writes acquire the account deletion lock before the lease row; provider requests execute after transactions close. A provider request already dispatched cannot be recalled when deletion begins.
 
 Account deletion currently removes application data, protected photos and the Supabase Auth user. It does not delete Backboard thread data; logout can also clear the local thread reference. Provider-held conversation deletion and retention verification remain deferred with the unavailable PackBot credentials. No real Backboard requests were made for this follow-up.
+
+### Inbox account lifecycle follow-up
+
+Sidebar, native conversation pages, deep links and unread counts now check the caller's durable deletion intent in the same repeatable snapshot as data. Direct-message eligibility excludes deleting participants through a relational anti-join before pagination; message history and delta sync reuse that eligibility check. Native group rosters omit deleting identities. Existing group message sender, reply and reaction identity fields retain their current contract until database deletion; that narrower identity redaction remains a separate limitation.
