@@ -1,10 +1,8 @@
 import { redirect } from "next/navigation";
-import { Suspense } from "react";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { Sidebar } from "@/components/layout/Sidebar";
-import { AIChat } from "@/components/ai/AIChat";
-import { getCurrentUser, getAccountProfile } from "@/lib/server-session";
+import { getCurrentUser } from "@/lib/server-session";
 
 export default async function DashboardLayout({
   children,
@@ -13,13 +11,9 @@ export default async function DashboardLayout({
 }>) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  const dbUser = await getAccountProfile(user.id);
 
   return (
     <>
-      <Suspense fallback={null}>
-        <AIChat isPaid={!!dbUser?.isPaid} />
-      </Suspense>
       <div className="relative flex h-dvh min-h-0 overflow-hidden bg-[#fafbf8] font-sans dark:bg-neutral-950">
         {/* Desktop Sidebar */}
         <div className="z-20 hidden h-dvh shrink-0 md:flex">

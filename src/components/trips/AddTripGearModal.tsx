@@ -2,10 +2,17 @@
 
 import type { TripClosetItem } from "@/lib/services/tripGear";
 import { useState, useEffect, useRef } from "react";
-import { addMultipleGearToTrip, getTripClosetGear } from "@/app/actions/tripGear";
+import {
+  addMultipleGearToTrip,
+  getTripClosetGear,
+} from "@/app/actions/tripGear";
 import { Modal } from "@/components/ui/Modal";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
+import { SocialAvatar } from "@/components/social/SocialAvatar";
+import { formatWeight } from "@/lib/gear";
+import { canOptimizeImage } from "@/lib/images";
 
 interface AddTripGearModalProps {
   isOpen: boolean;
@@ -17,7 +24,36 @@ interface AddTripGearModalProps {
 }
 
 export function AddTripGearModal(props: AddTripGearModalProps) {
-  return <AddTripGearSession key={JSON.stringify([props.tripId, props.userId, props.isShared ?? true])} {...props} />;
+  return props.isOpen ? (
+    <AddTripGearSession
+      key={JSON.stringify([props.tripId, props.userId, props.isShared ?? true])}
+      {...props}
+    />
+  ) : null;
+}
+
+function GearPhoto({ item }: { item: TripClosetItem }) {
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  return (
+    <div className="relative flex h-28 items-center justify-center overflow-hidden rounded-lg bg-neutral-100 dark:bg-neutral-800">
+      {item.imageUrl && failedSource !== item.imageUrl ? (
+        <Image
+          src={item.imageUrl}
+          alt=""
+          width={240}
+          height={160}
+          unoptimized={!canOptimizeImage(item.imageUrl)}
+          onError={() => setFailedSource(item.imageUrl)}
+          className="h-full w-full object-contain p-2"
+        />
+      ) : (
+        <span className="px-3 text-center text-xs text-neutral-500">
+          {item.category?.name || "Gear"}
+          <span className="mt-1 block text-[11px]">No photo</span>
+        </span>
+      )}
+    </div>
+  );
 }
 
 function AddTripGearSession({
@@ -33,6 +69,7 @@ function AddTripGearSession({
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [closetOwner, setClosetOwner] = useState("");
+  const [selectedOnly, setSelectedOnly] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
@@ -42,17 +79,10 @@ function AddTripGearSession({
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+    };
   }, []);
-
-  const [previousOpen, setPreviousOpen] = useState(isOpen);
-  if (isOpen !== previousOpen) {
-    setPreviousOpen(isOpen);
-    setSelectedIds(new Set());
-    setSearch("");
-    setClosetOwner("");
-    setLoading(true);
-  }
 
   useEffect(() => {
     if (!isOpen) return;
@@ -77,16 +107,37 @@ function AddTripGearSession({
     };
   }, [isOpen, tripId, isShared, retry]);
 
-  const availableIds = new Set(gear.filter(item => !existingGearIds.includes(item.id)).map(item => item.id));
-  const selectedGearIds = [...selectedIds].filter(id => availableIds.has(id));
-
-  const closetOwners = Array.from(new Map(gear.map(item => [item.userId, item.user])).values());
+  const availableIds = new Set(
+    gear
+      .filter((item) => !existingGearIds.includes(item.id))
+      .map((item) => item.id),
+  );
+  const selectedGearIds = [...selectedIds].filter((id) => availableIds.has(id));
+  const selectedGear = gear.filter((item) => selectedGearIds.includes(item.id));
+  const knownWeight = selectedGear.reduce(
+    (total, item) => total + (item.weightGrams ?? 0),
+    0,
+  );
+  const unknownWeights = selectedGear.filter(
+    (item) => item.weightGrams == null,
+  ).length;
+  const query = search.trim().toLowerCase();
+  const closetOwners = Array.from(
+    new Map(
+      gear
+        .filter((item) => availableIds.has(item.id))
+        .map((item) => [item.userId, item.user]),
+    ).values(),
+  );
   const filteredGear = gear.filter(
     (item) =>
       !existingGearIds.includes(item.id) &&
-      (!closetOwner || item.userId === closetOwner) &&
-      (item.name.toLowerCase().includes(search.toLowerCase()) ||
-        item.brand?.toLowerCase().includes(search.toLowerCase())),
+      (selectedOnly
+        ? selectedIds.has(item.id)
+        : (!closetOwner || item.userId === closetOwner) &&
+          [item.name, item.brand, item.category?.name].some((value) =>
+            value?.toLowerCase().includes(query),
+          )),
   );
 
   const toggleSelection = (id: string) => {
@@ -95,13 +146,19 @@ function AddTripGearSession({
     if (newSet.has(id)) {
       newSet.delete(id);
     } else {
+      if (selectedGearIds.length >= 100) {
+        setError("Choose up to 100 items at a time.");
+        return;
+      }
       newSet.add(id);
     }
     setSelectedIds(newSet);
+    setError("");
   };
 
   const handleAdd = async () => {
-    if (busy.current || loading || loadError || selectedGearIds.length === 0) return;
+    if (busy.current || loading || loadError || selectedGearIds.length === 0)
+      return;
 
     busy.current = true;
     setAdding(true);
@@ -132,137 +189,259 @@ function AddTripGearSession({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={() => { if (!busy.current) onClose(); }}
+      onClose={() => {
+        if (!busy.current) onClose();
+      }}
       title={isShared ? "Add shared gear" : "Add my gear"}
     >
-      <p className="mb-4 text-sm text-neutral-500">
-        {isShared ? "Choose what to take from your crew’s closets." : "Choose from your closet."} Items already on this trip are hidden.
+      <p className="mb-5 text-sm text-neutral-500">
+        {isShared
+          ? "Choose gear from the friends who’ve joined. Owners confirm what they lend."
+          : "Choose what you’re bringing from your closet."}
       </p>
       {(error || loadError) && (
-        <p role="alert" className="mb-4 text-sm text-red-600">
+        <p
+          role="alert"
+          className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
           {loadError || error}
         </p>
       )}
-      {loadError && !loading && <button type="button" className="secondary-button mb-4" onClick={() => { setLoading(true); setLoadError(""); setRetry(value => value + 1); }}>Retry loading closets</button>}
-      {isShared && closetOwners.length > 1 && (
-        <select disabled={adding || loading || !!loadError} aria-label="Choose a closet" className="field mb-3" value={closetOwner} onChange={event => setClosetOwner(event.target.value)}>
-          <option value="">All crew closets</option>
-          {closetOwners.map(owner => <option key={owner.id} value={owner.id}>{owner.id === userId ? "My closet" : `${owner.fullName || owner.username}’s closet`}</option>)}
-        </select>
+      {loadError && !loading && (
+        <button
+          type="button"
+          className="secondary-button mb-4"
+          onClick={() => {
+            setLoading(true);
+            setLoadError("");
+            setRetry((value) => value + 1);
+          }}
+        >
+          Retry loading closets
+        </button>
       )}
-      <div className="mb-4">
-        <input
-          aria-label={isShared ? "Search crew closets" : "Search your closet"}
-          type="search"
-          disabled={adding || loading || !!loadError}
-          placeholder="Search for tent, stove, etc..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 dark:border-neutral-800 dark:bg-neutral-800"
-          autoFocus
-        />
-      </div>
-
-      <div className="mb-4 h-64 overflow-y-auto space-y-2 rounded-lg border border-neutral-100 bg-neutral-50/50 p-2 dark:border-neutral-800 dark:bg-neutral-800/50">
-        {loading ? (
-          <div className="flex h-full items-center justify-center text-sm text-neutral-500 animate-pulse">
-            Loading closet...
-          </div>
-        ) : loadError ? null : filteredGear.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-sm text-neutral-500">
-            <div className="text-center">
-              {search
-                ? `No matching gear for “${search}”.`
-                : gear.length
-                  ? "No more gear in this view."
-                  : isShared ? "No gear available from your crew yet." : "Your closet is empty."}
-              {gear.length === 0 && isShared && <p className="mt-2">Friends’ gear appears after they join the trip.</p>}
-              {gear.length === 0 && (
-                <Link
-                  href="/dashboard/gear"
-                  className="mt-3 block font-medium text-emerald-700 dark:text-emerald-400"
-                >
-                  Add gear to your closet
-                </Link>
-              )}
-            </div>
-          </div>
-        ) : (
-          filteredGear.map((item) => (
+      {isShared && closetOwners.length > 1 && (
+        <div
+          role="group"
+          aria-label="Choose a closet"
+          className="mb-4 flex gap-2 overflow-x-auto pb-2"
+        >
+          <button
+            type="button"
+            disabled={adding || loading || !!loadError}
+            aria-pressed={!closetOwner && !selectedOnly}
+            className={`min-h-14 shrink-0 rounded-lg border px-3 text-sm font-medium ${!closetOwner && !selectedOnly ? "border-emerald-800 bg-emerald-50 dark:bg-emerald-950" : "border-neutral-200 dark:border-neutral-800"}`}
+            onClick={() => {
+              setClosetOwner("");
+              setSelectedOnly(false);
+            }}
+          >
+            All closets
+          </button>
+          {closetOwners.map((owner) => (
             <button
-              key={item.id}
-              disabled={adding}
-              aria-pressed={selectedIds.has(item.id)}
-              onClick={() => toggleSelection(item.id)}
-              className={`flex w-full items-center gap-3 rounded-lg border p-2 text-left text-sm transition-all ${
-                selectedIds.has(item.id)
-                  ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20"
-                  : "border-transparent hover:bg-white dark:hover:bg-neutral-800"
-              }`}
+              key={owner.id}
+              type="button"
+              disabled={adding || loading || !!loadError}
+              aria-pressed={closetOwner === owner.id && !selectedOnly}
+              onClick={() => {
+                setClosetOwner(owner.id);
+                setSelectedOnly(false);
+              }}
+              className={`flex min-h-14 shrink-0 items-center gap-2 rounded-lg border px-3 text-left text-sm ${closetOwner === owner.id && !selectedOnly ? "border-emerald-800 bg-emerald-50 dark:bg-emerald-950" : "border-neutral-200 dark:border-neutral-800"}`}
             >
-              <div
-                className={`relative flex h-5 w-5 items-center justify-center rounded border ${selectedIds.has(item.id) ? "bg-emerald-500 border-emerald-500" : "border-neutral-300 dark:border-neutral-600"}`}
-              >
-                {selectedIds.has(item.id) && (
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="text-white"
-                  >
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                )}
-              </div>
-              <div className="h-10 w-10 flex-shrink-0 overflow-hidden rounded-md bg-neutral-200 object-cover dark:bg-neutral-700">
-                {item.imageUrl ? (
-                  <img
-                    src={item.imageUrl}
-                    alt=""
-                    className="h-full w-full object-cover"
-                  />
-                ) : null}
-              </div>
-              <div className="flex-1">
-                <div className="font-medium text-neutral-900 dark:text-neutral-100">
-                  {item.name}
-                </div>
-                {isShared && item.user && <p className="text-xs text-neutral-500">{item.userId === userId ? "My closet" : `${item.user.fullName || item.user.username}’s closet`}</p>}
-                <div className="flex items-center gap-2 text-xs text-neutral-500">
-                  <span>{item.brand}</span>
-                  {item.weightGrams != null && (
-                    <span>• {item.weightGrams}g</span>
-                  )}
-                </div>
-              </div>
+              <span aria-hidden="true">
+                <SocialAvatar
+                  src={owner.avatarUrl}
+                  name={owner.fullName || owner.username}
+                  size="sm"
+                />
+              </span>
+              {owner.id === userId
+                ? "My closet"
+                : `${owner.fullName || owner.username}’s closet`}
             </button>
-          ))
+          ))}
+        </div>
+      )}
+      {!selectedOnly && (
+        <div className="mb-4">
+          <input
+            aria-label={isShared ? "Search crew closets" : "Search your closet"}
+            type="search"
+            disabled={adding || loading || !!loadError}
+            placeholder="Search gear or categories"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="field"
+            autoFocus
+          />
+        </div>
+      )}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-neutral-500" aria-live="polite">
+          {loading
+            ? "Loading closets…"
+            : loadError
+              ? "Closets unavailable"
+              : `${filteredGear.length} ${selectedOnly ? "selected" : "available"} item${filteredGear.length === 1 ? "" : "s"}`}
+        </p>
+        {(selectedGearIds.length > 0 || selectedOnly) && (
+          <button
+            type="button"
+            disabled={adding || loading || !!loadError}
+            aria-pressed={selectedOnly}
+            className="min-h-10 text-sm font-medium text-emerald-800 dark:text-emerald-400"
+            onClick={() => setSelectedOnly((value) => !value)}
+          >
+            {selectedOnly
+              ? "Browse all gear"
+              : `Review ${selectedGearIds.length} selected`}
+          </button>
         )}
       </div>
-
-      <div className="flex justify-end gap-3">
-        <button
-          disabled={adding}
-          onClick={() => { if (!busy.current) onClose(); }}
-          className="rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+      <div className="max-h-[45dvh] min-h-48 overflow-y-auto overscroll-contain pb-2">
+        {loading ? (
+          <p
+            role="status"
+            className="py-12 text-center text-sm text-neutral-500"
+          >
+            Loading crew closets…
+          </p>
+        ) : loadError ? null : filteredGear.length === 0 ? (
+          <div className="py-10 text-center text-sm text-neutral-500">
+            <p>
+              {selectedOnly
+                ? "Nothing selected yet."
+                : query
+                  ? `No matching gear for “${search.trim()}”.`
+                  : gear.length
+                    ? "No more gear in this closet."
+                    : isShared
+                      ? "No gear available from your crew yet."
+                      : "Your closet is empty."}
+            </p>
+            {!selectedOnly && (query || closetOwner) && (
+              <button
+                type="button"
+                className="secondary-button mt-4"
+                onClick={() => {
+                  setSearch("");
+                  setClosetOwner("");
+                }}
+              >
+                Show all available gear
+              </button>
+            )}
+            {gear.length === 0 && isShared && (
+              <p className="mt-2">
+                Friends’ gear appears after they join the trip.
+              </p>
+            )}
+            {gear.length === 0 && (
+              <Link
+                href="/dashboard/gear"
+                className="mt-4 inline-block font-medium text-emerald-800 dark:text-emerald-400"
+              >
+                Add gear to your closet
+              </Link>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            {filteredGear.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                disabled={adding}
+                aria-pressed={selectedIds.has(item.id)}
+                onClick={() => toggleSelection(item.id)}
+                className={`relative min-w-0 rounded-xl border p-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 ${selectedIds.has(item.id) ? "border-emerald-800 bg-emerald-50 dark:bg-emerald-950" : "border-neutral-200 bg-white hover:border-neutral-400 dark:border-neutral-800 dark:bg-neutral-900"}`}
+              >
+                <GearPhoto item={item} />
+                <span
+                  aria-hidden="true"
+                  className={`absolute right-4 top-4 flex size-6 items-center justify-center rounded-full border ${selectedIds.has(item.id) ? "border-emerald-800 bg-emerald-800 text-white" : "border-neutral-300 bg-white dark:bg-neutral-900"}`}
+                >
+                  {selectedIds.has(item.id) && (
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="3"
+                    >
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  )}
+                </span>
+                <span className="mt-3 block break-words px-1 text-sm font-medium">
+                  {item.name}
+                </span>
+                {isShared && (
+                  <span className="mt-1 block truncate px-1 text-xs text-neutral-500">
+                    {item.userId === userId
+                      ? "My closet"
+                      : `${item.user.fullName || item.user.username}’s closet`}
+                  </span>
+                )}
+                <span className="mb-1 mt-2 block px-1 text-xs text-neutral-500">
+                  {[
+                    item.brand,
+                    item.weightGrams != null
+                      ? formatWeight(item.weightGrams)
+                      : "Weight not added",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="sticky -bottom-6 -mx-6 mt-4 border-t border-neutral-200 bg-white px-6 pb-6 pt-4 dark:border-neutral-800 dark:bg-neutral-900">
+        <div
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm"
+          aria-live="polite"
         >
-          Cancel
-        </button>
-        <button
-          onClick={handleAdd}
-          disabled={selectedGearIds.length === 0 || adding || loading || !!loadError}
-          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {adding
-            ? "Adding..."
-            : `Add ${selectedGearIds.length} Item${selectedGearIds.length !== 1 ? "s" : ""}`}
-        </button>
+          <p className="font-medium">
+            {selectedGearIds.length} item
+            {selectedGearIds.length === 1 ? "" : "s"} selected
+          </p>
+          {selectedGearIds.length > 0 && (
+            <p className="text-xs text-neutral-500">
+              {unknownWeights === selectedGearIds.length
+                ? "Weights not added"
+                : `${formatWeight(knownWeight)}${unknownWeights ? ` known · ${unknownWeights} missing weight` : " listed weight"}`}
+            </p>
+          )}
+        </div>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            disabled={adding}
+            onClick={() => {
+              if (!busy.current) onClose();
+            }}
+            className="secondary-button"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleAdd}
+            disabled={
+              selectedGearIds.length === 0 || adding || loading || !!loadError
+            }
+            className="primary-button min-w-0 flex-1"
+          >
+            {adding
+              ? "Adding…"
+              : `Add ${selectedGearIds.length} Item${selectedGearIds.length !== 1 ? "s" : ""}`}
+          </button>
+        </div>
       </div>
     </Modal>
   );

@@ -150,11 +150,11 @@ export function NotificationDropdown({ userId }: { userId: string }) {
     <div className="relative" ref={dropdownRef}>
       <button
         ref={triggerRef}
-        aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
+        aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`}
         aria-expanded={isOpen}
         aria-controls="notification-inbox"
         onClick={() => setOpenPath(isOpen ? null : pathname)}
-        className="relative rounded-full p-2 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+        className="relative flex size-11 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
       >
         <Bell size={20} />
         {unreadCount > 0 && (

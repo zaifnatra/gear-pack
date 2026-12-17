@@ -3,15 +3,23 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 
 const IdSchema = z.string().min(1).max(100);
-const UpdateSchema = z.object({
-  quantity: z.number().int().min(1).max(100).optional(),
-  carriedById: IdSchema.optional(),
-  isPacked: z.boolean().optional(),
-}).strict().refine(data => Object.keys(data).length > 0, "Choose a change.");
+const UpdateSchema = z
+  .object({
+    quantity: z.number().int().min(1).max(100).optional(),
+    carriedById: IdSchema.optional(),
+    isPacked: z.boolean().optional(),
+  })
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, "Choose a change.");
 export type TripGearUpdate = z.infer<typeof UpdateSchema>;
 export const GearCommitmentSchema = z.enum([
-  "OWNER_ACCEPT", "OWNER_DECLINE", "CARRIER_ACCEPT", "CARRIER_DECLINE",
-  "OWNER_HANDOFF", "REQUEST_RETURN", "CONFIRM_RETURN",
+  "OWNER_ACCEPT",
+  "OWNER_DECLINE",
+  "CARRIER_ACCEPT",
+  "CARRIER_DECLINE",
+  "OWNER_HANDOFF",
+  "REQUEST_RETURN",
+  "CONFIRM_RETURN",
 ]);
 export type GearCommitmentAction = z.infer<typeof GearCommitmentSchema>;
 type GearMutationResult = {
@@ -23,76 +31,200 @@ type GearMutationResult = {
 
 const detailInclude = {
   gear: { select: { id: true, name: true, userId: true } },
-  trip: { select: { id: true, name: true, organizerId: true, startDate: true, endDate: true } },
+  trip: {
+    select: {
+      id: true,
+      name: true,
+      organizerId: true,
+      startDate: true,
+      endDate: true,
+    },
+  },
 } satisfies Prisma.TripGearInclude;
-type CommitmentRow = Prisma.TripGearGetPayload<{ include: typeof detailInclude }>;
-const initialApprovals = (actorId: string, ownerId: string, carrierId: string) => ({
-  ownerApproval: actorId === ownerId ? "ACCEPTED" as const : "PENDING" as const,
-  carrierAcceptance: actorId === carrierId ? "ACCEPTED" as const : "PENDING" as const,
+type CommitmentRow = Prisma.TripGearGetPayload<{
+  include: typeof detailInclude;
+}>;
+const initialApprovals = (
+  actorId: string,
+  ownerId: string,
+  carrierId: string,
+) => ({
+  ownerApproval:
+    actorId === ownerId ? ("ACCEPTED" as const) : ("PENDING" as const),
+  carrierAcceptance:
+    actorId === carrierId ? ("ACCEPTED" as const) : ("PENDING" as const),
 });
 
-async function blockedPairs(tx: Prisma.TransactionClient, pairs: [string, string][]) {
-  const filters = pairs.filter(([a, b]) => a !== b).flatMap(([a, b]) => [
-    { userId: a, friendId: b }, { userId: b, friendId: a },
-  ]);
-  return filters.length > 0 && !!(await tx.friendship.findFirst({
-    where: { status: "BLOCKED", OR: filters }, select: { id: true },
-  }));
+async function blockedPairs(
+  tx: Prisma.TransactionClient,
+  pairs: [string, string][],
+) {
+  const filters = pairs
+    .filter(([a, b]) => a !== b)
+    .flatMap(([a, b]) => [
+      { userId: a, friendId: b },
+      { userId: b, friendId: a },
+    ]);
+  return (
+    filters.length > 0 &&
+    !!(await tx.friendship.findFirst({
+      where: { status: "BLOCKED", OR: filters },
+      select: { id: true },
+    }))
+  );
 }
 
-async function fullyJoined(tx: Prisma.TransactionClient, tripId: string, ids: string[]) {
+async function fullyJoined(
+  tx: Prisma.TransactionClient,
+  tripId: string,
+  ids: string[],
+) {
   const users = [...new Set(ids)];
-  return await tx.participant.count({ where: { tripId, status: "ACCEPTED", userId: { in: users } } }) === users.length;
+  return (
+    (await tx.participant.count({
+      where: { tripId, status: "ACCEPTED", userId: { in: users } },
+    })) === users.length
+  );
 }
 
 async function accountsActive(tx: Prisma.TransactionClient, ids: string[]) {
-  return !(await tx.accountDeletionJob.findFirst({ where: {
-    userId: { in: [...new Set(ids)] }, status: { in: ["PENDING", "RUNNING", "FAILED"] },
-  }, select: { userId: true } }));
+  return !(await tx.accountDeletionJob.findFirst({
+    where: {
+      userId: { in: [...new Set(ids)] },
+      status: { in: ["PENDING", "RUNNING", "FAILED"] },
+    },
+    select: { userId: true },
+  }));
 }
 
-async function activeProposalAccounts(tx: Prisma.TransactionClient, tripId: string, ids: string[]) {
-  const trip = await tx.trip.findUniqueOrThrow({ where: { id: tripId }, select: { organizerId: true } });
+async function activeProposalAccounts(
+  tx: Prisma.TransactionClient,
+  tripId: string,
+  ids: string[],
+) {
+  const trip = await tx.trip.findUniqueOrThrow({
+    where: { id: tripId },
+    select: { organizerId: true },
+  });
   return accountsActive(tx, [...ids, trip.organizerId]);
 }
 
-async function conflictingCommitment(tx: Prisma.TransactionClient, tripId: string, gearId: string | string[], rowId?: string) {
-  const trip = await tx.trip.findUniqueOrThrow({ where: { id: tripId }, select: { startDate: true, endDate: true } });
+async function conflictingCommitment(
+  tx: Prisma.TransactionClient,
+  tripId: string,
+  gearId: string | string[],
+  rowId?: string,
+) {
+  const trip = await tx.trip.findUniqueOrThrow({
+    where: { id: tripId },
+    select: { startDate: true, endDate: true },
+  });
   const start = new Date(trip.startDate.toISOString().slice(0, 10));
-  const end = new Date(new Date((trip.endDate ?? trip.startDate).toISOString().slice(0, 10)).getTime() + 86_399_999);
-  return !!(await tx.tripGear.findFirst({ where: {
-    gearId: { in: Array.isArray(gearId) ? gearId : [gearId] }, ...(rowId ? { id: { not: rowId } } : {}), returnedAt: null,
-    ownerApproval: "ACCEPTED", carrierAcceptance: "ACCEPTED",
-    OR: [
-      { handedOverAt: { not: null } },
-      { trip: { startDate: { lte: end }, OR: [{ endDate: { gte: start } }, { endDate: null, startDate: { gte: start } }] } },
-    ],
-  }, select: { id: true } }));
+  const end = new Date(
+    new Date(
+      (trip.endDate ?? trip.startDate).toISOString().slice(0, 10),
+    ).getTime() + 86_399_999,
+  );
+  return !!(await tx.tripGear.findFirst({
+    where: {
+      gearId: { in: Array.isArray(gearId) ? gearId : [gearId] },
+      ...(rowId ? { id: { not: rowId } } : {}),
+      returnedAt: null,
+      ownerApproval: "ACCEPTED",
+      carrierAcceptance: "ACCEPTED",
+      OR: [
+        { handedOverAt: { not: null } },
+        {
+          trip: {
+            startDate: { lte: end },
+            OR: [
+              { endDate: { gte: start } },
+              { endDate: null, startDate: { gte: start } },
+            ],
+          },
+        },
+      ],
+    },
+    select: { id: true },
+  }));
 }
 
-async function notifyChange(tx: Prisma.TransactionClient, row: CommitmentRow, actorId: string, detail: string) {
-  const recipients = [...new Set([row.trip.organizerId, row.gear.userId, row.carriedById].filter((id): id is string => !!id && id !== actorId))];
-  if (recipients.length) await tx.notification.createMany({ data: recipients.map(userId => ({
-    userId, type: "SYSTEM" as const, sourceId: row.id,
-    message: `${row.gear.name}: ${detail} for "${row.trip.name}"`, link: `/dashboard/trips/${row.tripId}`,
-  })) });
+async function notifyChange(
+  tx: Prisma.TransactionClient,
+  row: CommitmentRow,
+  actorId: string,
+  detail: string,
+) {
+  const recipients = [
+    ...new Set(
+      [row.trip.organizerId, row.gear.userId, row.carriedById].filter(
+        (id): id is string => !!id && id !== actorId,
+      ),
+    ),
+  ];
+  if (recipients.length)
+    await tx.notification.createMany({
+      data: recipients.map((userId) => ({
+        userId,
+        type: "SYSTEM" as const,
+        sourceId: row.id,
+        message: `${row.gear.name}: ${detail} for "${row.trip.name}"`,
+        link: `/dashboard/trips/${row.tripId}`,
+      })),
+    });
 }
 
-async function lockedRow(tx: Prisma.TransactionClient, rowId: string, actorId: string, returning = false) {
-  const reference = await tx.tripGear.findUnique({ where: { id: rowId }, select: { gearId: true } });
+async function lockedRow(
+  tx: Prisma.TransactionClient,
+  rowId: string,
+  actorId: string,
+  returning = false,
+) {
+  const reference = await tx.tripGear.findUnique({
+    where: { id: rowId },
+    select: { gearId: true },
+  });
   if (!reference) return null;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${reference.gearId}`}, 0))`;
   await tx.$queryRaw`SELECT "id" FROM "TripGear" WHERE "id" = ${rowId} FOR UPDATE`;
-  const row = await tx.tripGear.findUnique({ where: { id: rowId }, include: detailInclude });
+  const row = await tx.tripGear.findUnique({
+    where: { id: rowId },
+    include: detailInclude,
+  });
   if (!row || !(await fullyJoined(tx, row.tripId, [actorId]))) return null;
-  if (!(await accountsActive(tx, [row.trip.organizerId, row.gear.userId, row.carriedById ?? row.gear.userId]))) return null;
-  if (![row.trip.organizerId, row.gear.userId, row.carriedById].includes(actorId)) return null;
-  if (!(returning && row.handedOverAt) && await blockedPairs(tx, [[actorId, row.gear.userId], [actorId, row.carriedById ?? row.gear.userId], [row.gear.userId, row.carriedById ?? row.gear.userId]])) return null;
+  if (
+    !(await accountsActive(tx, [
+      row.trip.organizerId,
+      row.gear.userId,
+      row.carriedById ?? row.gear.userId,
+    ]))
+  )
+    return null;
+  if (
+    ![row.trip.organizerId, row.gear.userId, row.carriedById].includes(actorId)
+  )
+    return null;
+  if (
+    !(returning && row.handedOverAt) &&
+    (await blockedPairs(tx, [
+      [actorId, row.gear.userId],
+      [actorId, row.carriedById ?? row.gear.userId],
+      [row.gear.userId, row.carriedById ?? row.gear.userId],
+    ]))
+  )
+    return null;
   return row;
 }
 
-async function notifyNewProposal(tx: Prisma.TransactionClient, rowId: string, actorId: string) {
-  const row = await tx.tripGear.findUniqueOrThrow({ where: { id: rowId }, include: detailInclude });
+async function notifyNewProposal(
+  tx: Prisma.TransactionClient,
+  rowId: string,
+  actorId: string,
+) {
+  const row = await tx.tripGear.findUniqueOrThrow({
+    where: { id: rowId },
+    include: detailInclude,
+  });
   await notifyChange(tx, row, actorId, "gear proposed; review your commitment");
 }
 
@@ -103,6 +235,15 @@ async function availableForPacking(
   for (const gearId of [...gearIds].sort()) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
   }
+  // Retirement and listing edits use the same gear lock. Recheck here after
+  // locking so a stale closet selection cannot recommit retired equipment.
+  if (
+    await tx.gearItem.findFirst({
+      where: { id: { in: gearIds }, condition: "RETIRED" },
+      select: { id: true },
+    })
+  )
+    return false;
   return !(await tx.marketplaceListing.findFirst({
     where: {
       gearId: { in: gearIds },
@@ -114,40 +255,141 @@ async function availableForPacking(
 
 /** Accepting a trip shares selection of your closet with your accepted friends
  * on that trip. This does not grant permission to edit or transfer closet gear. */
-async function eligibleOwners(tx: Prisma.TransactionClient, tripId: string, userId: string, includeFriends: boolean) {
-  const membership = await tx.participant.findUnique({ where: { userId_tripId: { userId, tripId } }, select: { status: true } });
+async function eligibleOwners(
+  tx: Prisma.TransactionClient,
+  tripId: string,
+  userId: string,
+  includeFriends: boolean,
+) {
+  const membership = await tx.participant.findUnique({
+    where: { userId_tripId: { userId, tripId } },
+    select: { status: true },
+  });
   if (membership?.status !== "ACCEPTED") return [];
   if (!includeFriends) return [userId];
-  const relationships = await tx.friendship.findMany({ where: { OR: [{ userId }, { friendId: userId }], status: { in: ["ACCEPTED", "BLOCKED"] } }, select: { userId: true, friendId: true, status: true } });
-  const blocked = new Set(relationships.filter(r => r.status === "BLOCKED").map(r => r.userId === userId ? r.friendId : r.userId));
-  const friends = relationships.filter(r => r.status === "ACCEPTED").map(r => r.userId === userId ? r.friendId : r.userId).filter(id => !blocked.has(id));
-  const crew = await tx.participant.findMany({ where: { tripId, status: "ACCEPTED", userId: { in: friends } }, select: { userId: true } });
-  return [userId, ...crew.map(p => p.userId)];
+  const relationships = await tx.friendship.findMany({
+    where: {
+      OR: [{ userId }, { friendId: userId }],
+      status: { in: ["ACCEPTED", "BLOCKED"] },
+    },
+    select: { userId: true, friendId: true, status: true },
+  });
+  const blocked = new Set(
+    relationships
+      .filter((r) => r.status === "BLOCKED")
+      .map((r) => (r.userId === userId ? r.friendId : r.userId)),
+  );
+  const friends = relationships
+    .filter((r) => r.status === "ACCEPTED")
+    .map((r) => (r.userId === userId ? r.friendId : r.userId))
+    .filter((id) => !blocked.has(id));
+  const crew = await tx.participant.findMany({
+    where: { tripId, status: "ACCEPTED", userId: { in: friends } },
+    select: { userId: true },
+  });
+  return [userId, ...crew.map((p) => p.userId)];
 }
-const selectionError = "Choose gear from your own closet or accepted friends who have joined this trip.";
-async function selectableGear(tx: Prisma.TransactionClient, tripId: string, userId: string, items: { gearId: string; isShared: boolean }[]) {
-  const owners = await eligibleOwners(tx, tripId, userId, items.some(item => item.isShared));
+const selectionError =
+  "Choose gear from your own closet or accepted friends who have joined this trip.";
+async function selectableGear(
+  tx: Prisma.TransactionClient,
+  tripId: string,
+  userId: string,
+  items: { gearId: string; isShared: boolean }[],
+) {
+  const owners = await eligibleOwners(
+    tx,
+    tripId,
+    userId,
+    items.some((item) => item.isShared),
+  );
   if (!owners.length) return null;
-  const rows = await tx.gearItem.findMany({ where: { id: { in: items.map(item => item.gearId) }, userId: { in: owners } }, select: { id: true, userId: true } });
-  if (rows.length !== items.length || items.some(item => !item.isShared && rows.find(row => row.id === item.gearId)?.userId !== userId)) return null;
-  const trip = await tx.trip.findUniqueOrThrow({ where: { id: tripId }, select: { organizerId: true } });
-  if (!(await accountsActive(tx, [userId, trip.organizerId, ...rows.map(row => row.userId)]))) return null;
-  return new Map(rows.map(row => [row.id, row.userId]));
+  const rows = await tx.gearItem.findMany({
+    where: {
+      id: { in: items.map((item) => item.gearId) },
+      userId: { in: owners },
+    },
+    select: { id: true, userId: true },
+  });
+  if (
+    rows.length !== items.length ||
+    items.some(
+      (item) =>
+        !item.isShared &&
+        rows.find((row) => row.id === item.gearId)?.userId !== userId,
+    )
+  )
+    return null;
+  const trip = await tx.trip.findUniqueOrThrow({
+    where: { id: tripId },
+    select: { organizerId: true },
+  });
+  if (
+    !(await accountsActive(tx, [
+      userId,
+      trip.organizerId,
+      ...rows.map((row) => row.userId),
+    ]))
+  )
+    return null;
+  return new Map(rows.map((row) => [row.id, row.userId]));
 }
 const closetSelection = {
-  id: true, name: true, brand: true, weightGrams: true, imageUrl: true, condition: true, userId: true,
+  id: true,
+  name: true,
+  brand: true,
+  weightGrams: true,
+  imageUrl: true,
+  condition: true,
+  userId: true,
   category: { select: { id: true, name: true } },
-  user: { select: { id: true, username: true, fullName: true, avatarUrl: true } },
+  user: {
+    select: { id: true, username: true, fullName: true, avatarUrl: true },
+  },
 } satisfies Prisma.GearItemSelect;
-export type TripClosetItem = Prisma.GearItemGetPayload<{ select: typeof closetSelection }>;
-export async function getTripClosetGear(tripId: string, userId: string, includeFriends = true) {
-  if (!z.string().min(1).max(100).safeParse(tripId).success || typeof includeFriends !== "boolean") return { success: false, data: undefined, error: "Choose a valid trip." };
-  try { return await prisma.$transaction(async tx => {
-    const owners = await eligibleOwners(tx, tripId, userId, includeFriends);
-    if (!owners.length) return { success: false, data: undefined, error: "Join this trip before browsing crew closets." };
-    const data = await tx.gearItem.findMany({ where: { userId: { in: owners }, OR: [{ marketplaceListing: { is: null } }, { marketplaceListing: { is: { status: "WITHDRAWN" } } }] }, select: closetSelection, orderBy: [{ userId: "asc" }, { name: "asc" }] });
-    return { success: true, data };
-  }) } catch { return { success: false, data: undefined, error: "Could not load crew closets. Try again." }; }
+export type TripClosetItem = Prisma.GearItemGetPayload<{
+  select: typeof closetSelection;
+}>;
+export async function getTripClosetGear(
+  tripId: string,
+  userId: string,
+  includeFriends = true,
+) {
+  if (
+    !z.string().min(1).max(100).safeParse(tripId).success ||
+    typeof includeFriends !== "boolean"
+  )
+    return { success: false, data: undefined, error: "Choose a valid trip." };
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const owners = await eligibleOwners(tx, tripId, userId, includeFriends);
+      if (!owners.length)
+        return {
+          success: false,
+          data: undefined,
+          error: "Join this trip before browsing crew closets.",
+        };
+      const data = await tx.gearItem.findMany({
+        where: {
+          userId: { in: owners },
+          condition: { not: "RETIRED" },
+          OR: [
+            { marketplaceListing: { is: null } },
+            { marketplaceListing: { is: { status: "WITHDRAWN" } } },
+          ],
+        },
+        select: closetSelection,
+        orderBy: [{ userId: "asc" }, { name: "asc" }],
+      });
+      return { success: true, data };
+    });
+  } catch {
+    return {
+      success: false,
+      data: undefined,
+      error: "Could not load crew closets. Try again.",
+    };
+  }
 }
 
 const GearPlanSchema = z.object({
@@ -188,10 +430,12 @@ export async function addGearPlanToTrip(userId: string, input: unknown) {
         return {
           success: false,
           error:
-            "Withdraw listed gear before packing it. Sold gear cannot be added.",
+            "Choose active gear that is not listed for sale. Retired or sold gear cannot be packed.",
         };
       const carrierIds = [
-        ...new Set(gearItems.map((item) => item.carriedById ?? owners.get(item.gearId)!)),
+        ...new Set(
+          gearItems.map((item) => item.carriedById ?? owners.get(item.gearId)!),
+        ),
       ];
       const carriers = await tx.participant.count({
         where: { tripId, status: "ACCEPTED", userId: { in: carrierIds } },
@@ -201,7 +445,11 @@ export async function addGearPlanToTrip(userId: string, input: unknown) {
           success: false,
           error: "Carriers must be accepted trip participants.",
         };
-      if (!(await accountsActive(tx, carrierIds))) return { success: false, error: "An account in this assignment is being removed." };
+      if (!(await accountsActive(tx, carrierIds)))
+        return {
+          success: false,
+          error: "An account in this assignment is being removed.",
+        };
       const existing = await tx.tripGear.findMany({
         where: { tripId, gearId: { in: gearIds } },
         select: { gearId: true },
@@ -211,16 +459,50 @@ export async function addGearPlanToTrip(userId: string, input: unknown) {
         (item) => !existingIds.has(item.gearId),
       );
       if (!additions.length) return { success: true, count: 0 };
-      if (!(await activeProposalAccounts(tx, tripId, [userId, ...owners.values(), ...carrierIds])))
-        return { success: false, error: "An account in this assignment is being removed." };
-      if (await blockedPairs(tx, additions.flatMap(item => {
-        const owner = owners.get(item.gearId)!;
-        const carrier = item.carriedById ?? owner;
-        return [[userId, carrier], [owner, carrier]] as [string, string][];
-      }))) return { success: false, error: "Blocked people cannot share a gear commitment." };
-      const confirmedIds = additions.filter(item => owners.get(item.gearId) === userId && (item.carriedById ?? userId) === userId).map(item => item.gearId);
-      if (confirmedIds.length && await conflictingCommitment(tx, tripId, confirmedIds))
-        return { success: false, error: "This gear is committed to another trip or has not been returned." };
+      if (
+        !(await activeProposalAccounts(tx, tripId, [
+          userId,
+          ...owners.values(),
+          ...carrierIds,
+        ]))
+      )
+        return {
+          success: false,
+          error: "An account in this assignment is being removed.",
+        };
+      if (
+        await blockedPairs(
+          tx,
+          additions.flatMap((item) => {
+            const owner = owners.get(item.gearId)!;
+            const carrier = item.carriedById ?? owner;
+            return [
+              [userId, carrier],
+              [owner, carrier],
+            ] as [string, string][];
+          }),
+        )
+      )
+        return {
+          success: false,
+          error: "Blocked people cannot share a gear commitment.",
+        };
+      const confirmedIds = additions
+        .filter(
+          (item) =>
+            owners.get(item.gearId) === userId &&
+            (item.carriedById ?? userId) === userId,
+        )
+        .map((item) => item.gearId);
+      if (
+        confirmedIds.length &&
+        (await conflictingCommitment(tx, tripId, confirmedIds))
+      )
+        return {
+          success: false,
+          error:
+            "This gear is committed to another trip or has not been returned.",
+        };
       const result = await tx.tripGear.createMany({
         data: additions.map((item) => ({
           tripId,
@@ -228,12 +510,25 @@ export async function addGearPlanToTrip(userId: string, input: unknown) {
           quantity: item.quantity,
           isShared: item.isShared,
           carriedById: item.carriedById ?? owners.get(item.gearId)!,
-          ...initialApprovals(userId, owners.get(item.gearId)!, item.carriedById ?? owners.get(item.gearId)!),
+          ...initialApprovals(
+            userId,
+            owners.get(item.gearId)!,
+            item.carriedById ?? owners.get(item.gearId)!,
+          ),
           isPacked: false,
         })),
       });
-      const proposals = await tx.tripGear.findMany({ where: { tripId, gearId: { in: additions.map(item => item.gearId) } }, include: detailInclude });
-      for (const row of proposals) await notifyChange(tx, row, userId, "gear proposed; review your commitment");
+      const proposals = await tx.tripGear.findMany({
+        where: { tripId, gearId: { in: additions.map((item) => item.gearId) } },
+        include: detailInclude,
+      });
+      for (const row of proposals)
+        await notifyChange(
+          tx,
+          row,
+          userId,
+          "gear proposed; review your commitment",
+        );
       return { success: true, count: result.count };
     });
   } catch (error) {
@@ -245,15 +540,32 @@ export async function addGearPlanToTrip(userId: string, input: unknown) {
 export async function getTripGear(tripId: string, userId?: string) {
   try {
     if (!userId || !(await fullyJoined(prisma, tripId, [userId])))
-      return { success: false, error: "Join this trip before viewing its gear." };
-    const relationships = await prisma.friendship.findMany({ where: { status: "BLOCKED", OR: [{ userId }, { friendId: userId }] }, select: { userId: true, friendId: true } });
-    const blocked = relationships.map(row => row.userId === userId ? row.friendId : row.userId);
+      return {
+        success: false,
+        error: "Join this trip before viewing its gear.",
+      };
+    const relationships = await prisma.friendship.findMany({
+      where: { status: "BLOCKED", OR: [{ userId }, { friendId: userId }] },
+      select: { userId: true, friendId: true },
+    });
+    const blocked = relationships.map((row) =>
+      row.userId === userId ? row.friendId : row.userId,
+    );
     const gear = await prisma.tripGear.findMany({
-      where: { tripId, OR: [
-        { gear: { userId: { notIn: blocked } }, OR: [{ carriedById: null }, { carriedById: { notIn: blocked } }] },
-        // A block stops sharing, but the actual parties must still be able to settle a physical loan.
-        { handedOverAt: { not: null }, OR: [{ gear: { userId } }, { carriedById: userId }] },
-      ] },
+      where: {
+        tripId,
+        OR: [
+          {
+            gear: { userId: { notIn: blocked } },
+            OR: [{ carriedById: null }, { carriedById: { notIn: blocked } }],
+          },
+          // A block stops sharing, but the actual parties must still be able to settle a physical loan.
+          {
+            handedOverAt: { not: null },
+            OR: [{ gear: { userId } }, { carriedById: userId }],
+          },
+        ],
+      },
       include: {
         gear: {
           omit: { notes: true },
@@ -282,18 +594,24 @@ export async function addGearToTrip(
   userId: string,
   isShared: boolean = false,
 ): Promise<GearMutationResult> {
-  if (!z.string().min(1).max(100).safeParse(gearId).success || typeof isShared !== "boolean") return { success: false, error: "Choose valid gear items." };
+  if (
+    !z.string().min(1).max(100).safeParse(gearId).success ||
+    typeof isShared !== "boolean"
+  )
+    return { success: false, error: "Choose valid gear items." };
   try {
     return await prisma.$transaction(async (tx) => {
       // Serialize additions for this trip so simultaneous requests cannot duplicate gear.
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))::text`;
-      const owners = await selectableGear(tx, tripId, userId, [{ gearId, isShared }]);
+      const owners = await selectableGear(tx, tripId, userId, [
+        { gearId, isShared },
+      ]);
       if (!owners) return { success: false, error: selectionError };
       if (!(await availableForPacking(tx, [gearId])))
         return {
           success: false,
           error:
-            "Withdraw listed gear before packing it. Sold gear cannot be added.",
+            "Choose active gear that is not listed for sale. Retired or sold gear cannot be packed.",
         };
       const existing = await tx.tripGear.findFirst({
         where: { tripId, gearId },
@@ -302,9 +620,19 @@ export async function addGearToTrip(
         return { success: false, error: "Item already added to trip" };
       const ownerId = owners.get(gearId)!;
       if (!(await activeProposalAccounts(tx, tripId, [userId, ownerId])))
-        return { success: false, error: "An account in this assignment is being removed." };
-      if (userId === ownerId && await conflictingCommitment(tx, tripId, gearId))
-        return { success: false, error: "This gear is committed to another trip or has not been returned." };
+        return {
+          success: false,
+          error: "An account in this assignment is being removed.",
+        };
+      if (
+        userId === ownerId &&
+        (await conflictingCommitment(tx, tripId, gearId))
+      )
+        return {
+          success: false,
+          error:
+            "This gear is committed to another trip or has not been returned.",
+        };
       const tripGear = await tx.tripGear.create({
         data: {
           tripId,
@@ -325,43 +653,130 @@ export async function addGearToTrip(
   }
 }
 
-export async function updateTripGear(tripGearId: string, actorId: string, input: unknown): Promise<GearMutationResult> {
+export async function updateTripGear(
+  tripGearId: string,
+  actorId: string,
+  input: unknown,
+): Promise<GearMutationResult> {
   const parsed = UpdateSchema.safeParse(input);
-  if (!IdSchema.safeParse(tripGearId).success || !IdSchema.safeParse(actorId).success || !parsed.success)
-    return { success: false, error: "Choose a valid quantity, carrier, or packing state." };
+  if (
+    !IdSchema.safeParse(tripGearId).success ||
+    !IdSchema.safeParse(actorId).success ||
+    !parsed.success
+  )
+    return {
+      success: false,
+      error: "Choose a valid quantity, carrier, or packing state.",
+    };
   try {
-    return await prisma.$transaction(async tx => {
+    return await prisma.$transaction(async (tx) => {
       const row = await lockedRow(tx, tripGearId, actorId);
-      if (!row) return { success: false, error: "Only the organizer, owner, or current carrier can change this gear." };
-      if (row.returnedAt) return { success: false, error: "Returned gear is part of this trip's history." };
-      const carrierId = parsed.data.carriedById ?? row.carriedById ?? row.gear.userId;
+      if (!row)
+        return {
+          success: false,
+          error:
+            "Only the organizer, owner, or current carrier can change this gear.",
+        };
+      if (row.returnedAt)
+        return {
+          success: false,
+          error: "Returned gear is part of this trip's history.",
+        };
+      const carrierId =
+        parsed.data.carriedById ?? row.carriedById ?? row.gear.userId;
       const quantity = parsed.data.quantity ?? row.quantity;
-      const changed = carrierId !== (row.carriedById ?? row.gear.userId) || quantity !== row.quantity;
+      const changed =
+        carrierId !== (row.carriedById ?? row.gear.userId) ||
+        quantity !== row.quantity;
       if (changed && row.handedOverAt)
-        return { success: false, error: "Return this gear before changing its assignment or quantity." };
-      if (!(await fullyJoined(tx, row.tripId, [actorId, row.gear.userId, carrierId])))
-        return { success: false, error: "The owner and carrier must have joined this trip." };
+        return {
+          success: false,
+          error: "Return this gear before changing its assignment or quantity.",
+        };
+      if (
+        !(await fullyJoined(tx, row.tripId, [
+          actorId,
+          row.gear.userId,
+          carrierId,
+        ]))
+      )
+        return {
+          success: false,
+          error: "The owner and carrier must have joined this trip.",
+        };
       if (!(await accountsActive(tx, [carrierId])))
-        return { success: false, error: "This carrier's account is being removed." };
-      if (await blockedPairs(tx, [[actorId, carrierId], [row.gear.userId, carrierId]]))
-        return { success: false, error: "Blocked people cannot share a gear commitment." };
+        return {
+          success: false,
+          error: "This carrier's account is being removed.",
+        };
+      if (
+        await blockedPairs(tx, [
+          [actorId, carrierId],
+          [row.gear.userId, carrierId],
+        ])
+      )
+        return {
+          success: false,
+          error: "Blocked people cannot share a gear commitment.",
+        };
       if (!(await availableForPacking(tx, [row.gearId])))
-        return { success: false, error: "Withdraw listed gear before using it in a trip." };
-      const approvals = changed ? initialApprovals(actorId, row.gear.userId, carrierId) : {
-        ownerApproval: row.ownerApproval, carrierAcceptance: row.carrierAcceptance,
-      };
-      if (approvals.ownerApproval === "ACCEPTED" && approvals.carrierAcceptance === "ACCEPTED" &&
-          await conflictingCommitment(tx, row.tripId, row.gearId, row.id))
-        return { success: false, error: "This gear is committed to another trip or has not been returned." };
-      if (parsed.data.isPacked && (changed || approvals.ownerApproval !== "ACCEPTED" ||
-          approvals.carrierAcceptance !== "ACCEPTED" || row.returnRequestedAt ||
-          (carrierId !== row.gear.userId && !row.handedOverAt)))
-        return { success: false, error: "Confirm the owner and carrier, then record pickup before packing borrowed gear." };
-      const updated = await tx.tripGear.update({ where: { id: row.id }, data: {
-        ...(changed ? { quantity, carriedById: carrierId, ...approvals, isPacked: false } : {}),
-        ...(parsed.data.isPacked !== undefined ? { isPacked: parsed.data.isPacked } : {}),
-      } });
-      if (changed) await notifyChange(tx, { ...row, ...updated }, actorId, "assignment changed; review your commitment again");
+        return {
+          success: false,
+          error:
+            "Choose active gear that is not listed for sale. Retired gear cannot be packed.",
+        };
+      const approvals = changed
+        ? initialApprovals(actorId, row.gear.userId, carrierId)
+        : {
+            ownerApproval: row.ownerApproval,
+            carrierAcceptance: row.carrierAcceptance,
+          };
+      if (
+        approvals.ownerApproval === "ACCEPTED" &&
+        approvals.carrierAcceptance === "ACCEPTED" &&
+        (await conflictingCommitment(tx, row.tripId, row.gearId, row.id))
+      )
+        return {
+          success: false,
+          error:
+            "This gear is committed to another trip or has not been returned.",
+        };
+      if (
+        parsed.data.isPacked &&
+        (changed ||
+          approvals.ownerApproval !== "ACCEPTED" ||
+          approvals.carrierAcceptance !== "ACCEPTED" ||
+          row.returnRequestedAt ||
+          (carrierId !== row.gear.userId && !row.handedOverAt))
+      )
+        return {
+          success: false,
+          error:
+            "Confirm the owner and carrier, then record pickup before packing borrowed gear.",
+        };
+      const updated = await tx.tripGear.update({
+        where: { id: row.id },
+        data: {
+          ...(changed
+            ? {
+                quantity,
+                carriedById: carrierId,
+                ...approvals,
+                isPacked: false,
+              }
+            : {}),
+          ...(parsed.data.isPacked !== undefined
+            ? { isPacked: parsed.data.isPacked }
+            : {}),
+        },
+      });
+      if (changed)
+        await notifyChange(
+          tx,
+          { ...row, ...updated },
+          actorId,
+          "assignment changed; review your commitment again",
+        );
       return { success: true, data: updated, tripId: row.tripId };
     });
   } catch (error) {
@@ -370,61 +785,165 @@ export async function updateTripGear(tripGearId: string, actorId: string, input:
   }
 }
 
-export async function togglePacked(tripGearId: string, isPacked: boolean, actorId?: string): Promise<GearMutationResult> {
+export async function togglePacked(
+  tripGearId: string,
+  isPacked: boolean,
+  actorId?: string,
+): Promise<GearMutationResult> {
   return updateTripGear(tripGearId, actorId ?? "", { isPacked });
 }
 
-export async function setGearCommitment(tripGearId: string, actorId: string, input: unknown): Promise<GearMutationResult> {
+export async function setGearCommitment(
+  tripGearId: string,
+  actorId: string,
+  input: unknown,
+): Promise<GearMutationResult> {
   const parsed = GearCommitmentSchema.safeParse(input);
-  if (!IdSchema.safeParse(tripGearId).success || !IdSchema.safeParse(actorId).success || !parsed.success)
+  if (
+    !IdSchema.safeParse(tripGearId).success ||
+    !IdSchema.safeParse(actorId).success ||
+    !parsed.success
+  )
     return { success: false, error: "Choose a valid gear decision." };
   try {
-    return await prisma.$transaction(async tx => {
-      const row = await lockedRow(tx, tripGearId, actorId, parsed.data === "REQUEST_RETURN" || parsed.data === "CONFIRM_RETURN");
-      if (!row) return { success: false, error: "Join the trip and use your own gear commitment." };
+    return await prisma.$transaction(async (tx) => {
+      const row = await lockedRow(
+        tx,
+        tripGearId,
+        actorId,
+        parsed.data === "REQUEST_RETURN" || parsed.data === "CONFIRM_RETURN",
+      );
+      if (!row)
+        return {
+          success: false,
+          error: "Join the trip and use your own gear commitment.",
+        };
       const ownerId = row.gear.userId;
       const carrierId = row.carriedById ?? ownerId;
       const action = parsed.data;
-      if ((action.startsWith("OWNER_") || action === "CONFIRM_RETURN") && actorId !== ownerId)
-        return { success: false, error: "Only the gear owner can make this decision." };
-      if ((action.startsWith("CARRIER_") || action === "REQUEST_RETURN") && actorId !== carrierId)
-        return { success: false, error: "Only the assigned carrier can make this decision." };
-      if (row.returnedAt) return action === "CONFIRM_RETURN" ? { success: true, data: row, tripId: row.tripId } :
-        { success: false, error: "This gear has already been returned." };
+      if (
+        (action.startsWith("OWNER_") || action === "CONFIRM_RETURN") &&
+        actorId !== ownerId
+      )
+        return {
+          success: false,
+          error: "Only the gear owner can make this decision.",
+        };
+      if (
+        (action.startsWith("CARRIER_") || action === "REQUEST_RETURN") &&
+        actorId !== carrierId
+      )
+        return {
+          success: false,
+          error: "Only the assigned carrier can make this decision.",
+        };
+      if (row.returnedAt)
+        return action === "CONFIRM_RETURN"
+          ? { success: true, data: row, tripId: row.tripId }
+          : { success: false, error: "This gear has already been returned." };
       const data: Prisma.TripGearUpdateInput = {};
       let detail = "commitment updated";
-      if (["OWNER_ACCEPT", "OWNER_DECLINE", "CARRIER_ACCEPT", "CARRIER_DECLINE"].includes(action)) {
+      if (
+        [
+          "OWNER_ACCEPT",
+          "OWNER_DECLINE",
+          "CARRIER_ACCEPT",
+          "CARRIER_DECLINE",
+        ].includes(action)
+      ) {
         const accepted = action.endsWith("ACCEPT");
         if (row.handedOverAt && !accepted)
-          return { success: false, error: "Gear already picked up must be returned, not declined." };
-        const ownerApproval = action.startsWith("OWNER_") || ownerId === carrierId ? (accepted ? "ACCEPTED" : "DECLINED") : row.ownerApproval;
-        const carrierAcceptance = action.startsWith("CARRIER_") || ownerId === carrierId ? (accepted ? "ACCEPTED" : "DECLINED") : row.carrierAcceptance;
-        if (ownerApproval === row.ownerApproval && carrierAcceptance === row.carrierAcceptance)
+          return {
+            success: false,
+            error: "Gear already picked up must be returned, not declined.",
+          };
+        const ownerApproval =
+          action.startsWith("OWNER_") || ownerId === carrierId
+            ? accepted
+              ? "ACCEPTED"
+              : "DECLINED"
+            : row.ownerApproval;
+        const carrierAcceptance =
+          action.startsWith("CARRIER_") || ownerId === carrierId
+            ? accepted
+              ? "ACCEPTED"
+              : "DECLINED"
+            : row.carrierAcceptance;
+        if (
+          ownerApproval === row.ownerApproval &&
+          carrierAcceptance === row.carrierAcceptance
+        )
           return { success: true, data: row, tripId: row.tripId };
-        if (accepted && (!(await fullyJoined(tx, row.tripId, [ownerId, carrierId])) ||
-            !(await availableForPacking(tx, [row.gearId]))))
-          return { success: false, error: "The owner and carrier must be joined, and this gear cannot be listed for sale." };
-        if (ownerApproval === "ACCEPTED" && carrierAcceptance === "ACCEPTED" &&
-            await conflictingCommitment(tx, row.tripId, row.gearId, row.id))
-          return { success: false, error: "This gear is committed to another trip or has not been returned." };
-        Object.assign(data, { ownerApproval, carrierAcceptance, isPacked: false });
-        detail = accepted ? "commitment accepted" : "commitment declined; choose another arrangement";
+        if (
+          accepted &&
+          (!(await fullyJoined(tx, row.tripId, [ownerId, carrierId])) ||
+            !(await availableForPacking(tx, [row.gearId])))
+        )
+          return {
+            success: false,
+            error:
+              "The owner and carrier must be joined, and the gear must be active and not listed for sale.",
+          };
+        if (
+          ownerApproval === "ACCEPTED" &&
+          carrierAcceptance === "ACCEPTED" &&
+          (await conflictingCommitment(tx, row.tripId, row.gearId, row.id))
+        )
+          return {
+            success: false,
+            error:
+              "This gear is committed to another trip or has not been returned.",
+          };
+        Object.assign(data, {
+          ownerApproval,
+          carrierAcceptance,
+          isPacked: false,
+        });
+        detail = accepted
+          ? "commitment accepted"
+          : "commitment declined; choose another arrangement";
       } else if (action === "OWNER_HANDOFF") {
-        if (ownerId === carrierId) return { success: false, error: "Your own gear does not need a pickup." };
-        if (row.handedOverAt) return { success: true, data: row, tripId: row.tripId };
-        if (row.ownerApproval !== "ACCEPTED" || row.carrierAcceptance !== "ACCEPTED" ||
-            !(await fullyJoined(tx, row.tripId, [ownerId, carrierId])) || !(await availableForPacking(tx, [row.gearId])) ||
-            await conflictingCommitment(tx, row.tripId, row.gearId, row.id))
-          return { success: false, error: "Confirm both commitments and resolve other trips before recording pickup." };
-        data.handedOverAt = new Date(); detail = "pickup confirmed by the owner";
+        if (ownerId === carrierId)
+          return {
+            success: false,
+            error: "Your own gear does not need a pickup.",
+          };
+        if (row.handedOverAt)
+          return { success: true, data: row, tripId: row.tripId };
+        if (
+          row.ownerApproval !== "ACCEPTED" ||
+          row.carrierAcceptance !== "ACCEPTED" ||
+          !(await fullyJoined(tx, row.tripId, [ownerId, carrierId])) ||
+          !(await availableForPacking(tx, [row.gearId])) ||
+          (await conflictingCommitment(tx, row.tripId, row.gearId, row.id))
+        )
+          return {
+            success: false,
+            error:
+              "Confirm both commitments and resolve other trips before recording pickup.",
+          };
+        data.handedOverAt = new Date();
+        detail = "pickup confirmed by the owner";
       } else if (action === "REQUEST_RETURN") {
-        if (!row.handedOverAt) return { success: false, error: "Pickup must be recorded before returning gear." };
-        if (row.returnRequestedAt) return { success: true, data: row, tripId: row.tripId };
-        data.returnRequestedAt = new Date(); data.isPacked = false; detail = "carrier is ready to return this gear";
+        if (!row.handedOverAt)
+          return {
+            success: false,
+            error: "Pickup must be recorded before returning gear.",
+          };
+        if (row.returnRequestedAt)
+          return { success: true, data: row, tripId: row.tripId };
+        data.returnRequestedAt = new Date();
+        data.isPacked = false;
+        detail = "carrier is ready to return this gear";
       } else if (action === "CONFIRM_RETURN") {
         if (!row.handedOverAt || !row.returnRequestedAt)
-          return { success: false, error: "The carrier must request a return after pickup first." };
-        data.returnedAt = new Date(); data.isPacked = false; detail = "return confirmed by the owner";
+          return {
+            success: false,
+            error: "The carrier must request a return after pickup first.",
+          };
+        data.returnedAt = new Date();
+        data.isPacked = false;
+        detail = "return confirmed by the owner";
       }
       const updated = await tx.tripGear.update({ where: { id: row.id }, data });
       await notifyChange(tx, { ...row, ...updated }, actorId, detail);
@@ -432,19 +951,33 @@ export async function setGearCommitment(tripGearId: string, actorId: string, inp
     });
   } catch (error) {
     console.error("Failed to update gear commitment:", error);
-    return { success: false, error: "Could not record your decision. Try again." };
+    return {
+      success: false,
+      error: "Could not record your decision. Try again.",
+    };
   }
 }
 
-export async function removeGearFromTrip(tripGearId: string, actorId?: string): Promise<GearMutationResult> {
+export async function removeGearFromTrip(
+  tripGearId: string,
+  actorId?: string,
+): Promise<GearMutationResult> {
   if (!actorId || !IdSchema.safeParse(tripGearId).success)
     return { success: false, error: "Sign in to change trip gear." };
   try {
-    return await prisma.$transaction(async tx => {
+    return await prisma.$transaction(async (tx) => {
       const row = await lockedRow(tx, tripGearId, actorId);
-      if (!row) return { success: false, error: "Only the organizer, owner, or current carrier can remove this gear." };
+      if (!row)
+        return {
+          success: false,
+          error:
+            "Only the organizer, owner, or current carrier can remove this gear.",
+        };
       if (row.handedOverAt && !row.returnedAt)
-        return { success: false, error: "Return borrowed gear before removing it from the trip." };
+        return {
+          success: false,
+          error: "Return borrowed gear before removing it from the trip.",
+        };
       await notifyChange(tx, row, actorId, "gear removed from the trip");
       await tx.tripGear.delete({ where: { id: row.id } });
       return { success: true, tripId: row.tripId };
@@ -467,18 +1000,28 @@ export async function addMultipleGearToTrip(
   message?: string;
 }> {
   try {
-    const parsed = z.array(z.string().min(1).max(100)).min(1).max(100).safeParse(gearIds);
-    if (!parsed.success || typeof isShared !== "boolean") return { success: false, error: "Choose valid gear items." };
+    const parsed = z
+      .array(z.string().min(1).max(100))
+      .min(1)
+      .max(100)
+      .safeParse(gearIds);
+    if (!parsed.success || typeof isShared !== "boolean")
+      return { success: false, error: "Choose valid gear items." };
     gearIds = [...new Set(parsed.data)];
     return await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))::text`;
-      const owners = await selectableGear(tx, tripId, userId, gearIds.map(gearId => ({ gearId, isShared })));
+      const owners = await selectableGear(
+        tx,
+        tripId,
+        userId,
+        gearIds.map((gearId) => ({ gearId, isShared })),
+      );
       if (!owners) return { success: false, error: selectionError };
       if (!(await availableForPacking(tx, gearIds)))
         return {
           success: false,
           error:
-            "Withdraw listed gear before packing it. Sold gear cannot be added.",
+            "Choose active gear that is not listed for sale. Retired or sold gear cannot be packed.",
         };
       const existing = await tx.tripGear.findMany({
         where: { tripId, gearId: { in: gearIds } },
@@ -492,11 +1035,28 @@ export async function addMultipleGearToTrip(
           count: 0,
           message: "All selected items were already in the trip.",
         };
-      const confirmedIds = newIds.filter(gearId => owners.get(gearId) === userId);
-      if (!(await activeProposalAccounts(tx, tripId, [userId, ...owners.values()])))
-        return { success: false, error: "An account in this assignment is being removed." };
-      if (confirmedIds.length && await conflictingCommitment(tx, tripId, confirmedIds))
-        return { success: false, error: "This gear is committed to another trip or has not been returned." };
+      const confirmedIds = newIds.filter(
+        (gearId) => owners.get(gearId) === userId,
+      );
+      if (
+        !(await activeProposalAccounts(tx, tripId, [
+          userId,
+          ...owners.values(),
+        ]))
+      )
+        return {
+          success: false,
+          error: "An account in this assignment is being removed.",
+        };
+      if (
+        confirmedIds.length &&
+        (await conflictingCommitment(tx, tripId, confirmedIds))
+      )
+        return {
+          success: false,
+          error:
+            "This gear is committed to another trip or has not been returned.",
+        };
       const result = await tx.tripGear.createMany({
         data: newIds.map((gearId) => ({
           tripId,
@@ -508,8 +1068,17 @@ export async function addMultipleGearToTrip(
           isPacked: false,
         })),
       });
-      const proposals = await tx.tripGear.findMany({ where: { tripId, gearId: { in: newIds } }, include: detailInclude });
-      for (const row of proposals) await notifyChange(tx, row, userId, "gear proposed; review your commitment");
+      const proposals = await tx.tripGear.findMany({
+        where: { tripId, gearId: { in: newIds } },
+        include: detailInclude,
+      });
+      for (const row of proposals)
+        await notifyChange(
+          tx,
+          row,
+          userId,
+          "gear proposed; review your commitment",
+        );
       return { success: true, count: result.count };
     });
   } catch (error) {
@@ -522,15 +1091,35 @@ export async function addMultipleGearToTrip(
  * Ownership guard used by the API layer: verifies a trip-gear row belongs to
  * a trip the user has joined before allowing mutations.
  */
-export async function isTripGearAccessible(tripGearId: string, userId: string, action?: GearCommitmentAction) {
-  const item = await prisma.tripGear.findUnique({ where: { id: tripGearId }, include: detailInclude });
-  if (!item || !(await fullyJoined(prisma, item.tripId, [userId])) ||
-      ![item.trip.organizerId, item.gear.userId, item.carriedById].includes(userId)) return false;
+export async function isTripGearAccessible(
+  tripGearId: string,
+  userId: string,
+  action?: GearCommitmentAction,
+) {
+  const item = await prisma.tripGear.findUnique({
+    where: { id: tripGearId },
+    include: detailInclude,
+  });
+  if (
+    !item ||
+    !(await fullyJoined(prisma, item.tripId, [userId])) ||
+    ![item.trip.organizerId, item.gear.userId, item.carriedById].includes(
+      userId,
+    )
+  )
+    return false;
   // Returning an existing physical loan must remain possible after a block.
   // The locked service still rechecks membership, account state, and the decision.
-  if (item.handedOverAt && (
-    (action === "REQUEST_RETURN" && userId === (item.carriedById ?? item.gear.userId)) ||
-    (action === "CONFIRM_RETURN" && userId === item.gear.userId)
-  )) return true;
-  return !(await blockedPairs(prisma, [[userId, item.gear.userId], [userId, item.carriedById ?? item.gear.userId], [item.gear.userId, item.carriedById ?? item.gear.userId]]));
+  if (
+    item.handedOverAt &&
+    ((action === "REQUEST_RETURN" &&
+      userId === (item.carriedById ?? item.gear.userId)) ||
+      (action === "CONFIRM_RETURN" && userId === item.gear.userId))
+  )
+    return true;
+  return !(await blockedPairs(prisma, [
+    [userId, item.gear.userId],
+    [userId, item.carriedById ?? item.gear.userId],
+    [item.gear.userId, item.carriedById ?? item.gear.userId],
+  ]));
 }

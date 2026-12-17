@@ -6,7 +6,6 @@ import Image from "next/image";
 import Link from "next/link";
 import {
   Backpack,
-  Check,
   Compass,
   Map,
   MessageCircle,
@@ -18,7 +17,14 @@ import {
 import { publicAsset } from "@/lib/public-assets";
 import { DemoMarketplace } from "./DemoMarketplace";
 import { closetGear, DemoClosets, DemoTripBuilder } from "./DemoClosets";
-import { getDemoTripSnapshot, getServerDemoTripSnapshot, readDemoTrip, saveDemoTrip, subscribeDemoTrip } from "@/lib/demo-trip";
+import {
+  getDemoTripSnapshot,
+  getServerDemoTripSnapshot,
+  readDemoTrip,
+  saveDemoTrip,
+  subscribeDemoTrip,
+} from "@/lib/demo-trip";
+import { DemoBasecamp } from "./DemoBasecamp";
 import { DemoDestination } from "./DemoDestination";
 
 type View =
@@ -108,7 +114,12 @@ const initialActivity = [
 ];
 type DemoMessage = { person: string; text: string };
 const initialCrewMessages: Record<string, DemoMessage[]> = {
-  algonquin: [{ person: "Sam", text: "I’ve got the stove and fuel. Who can bring a water filter?" }],
+  algonquin: [
+    {
+      person: "Sam",
+      text: "I’ve got the stove and fuel. Who can bring a water filter?",
+    },
+  ],
 };
 function Avatar({ name }: { name: string }) {
   return (
@@ -135,21 +146,23 @@ function DemoNav({
       aria-label={mobile ? "Mobile demo navigation" : "Demo navigation"}
       className={mobile ? "flex justify-around" : "space-y-1"}
     >
-      {views.map(({ name, icon: Icon }) => (
-        <button
-          key={name}
-          onClick={() => setSection(name)}
-          aria-current={view === name ? "page" : undefined}
-          className={
-            mobile
-              ? `flex min-h-16 flex-1 flex-col items-center justify-center gap-1 text-[10px] ${view === name ? "text-emerald-800 dark:text-emerald-400" : "text-neutral-500"}`
-              : `flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm ${view === name ? "bg-[#e8ede4] font-medium text-[#294332] dark:bg-emerald-950 dark:text-emerald-300" : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"}`
-          }
-        >
-          <Icon size={18} />
-          {name}
-        </button>
-      ))}
+      {views
+        .filter((item) => !mobile || item.name !== "Used gear")
+        .map(({ name, icon: Icon }) => (
+          <button
+            key={name}
+            onClick={() => setSection(name)}
+            aria-current={view === name ? "page" : undefined}
+            className={
+              mobile
+                ? `flex min-h-16 flex-1 flex-col items-center justify-center gap-1 text-[10px] ${view === name ? "text-emerald-800 dark:text-emerald-400" : "text-neutral-500"}`
+                : `flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm ${view === name ? "bg-[#e8ede4] font-medium text-[#294332] dark:bg-emerald-950 dark:text-emerald-300" : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"}`
+            }
+          >
+            <Icon size={18} />
+            {name}
+          </button>
+        ))}
     </nav>
   );
 }
@@ -157,47 +170,109 @@ function DemoNav({
 export function DemoApp({
   initialView = "Basecamp",
   resumeTrip = false,
-}: { initialView?: View; resumeTrip?: boolean } = {}) {
+  initialTrip,
+}: {
+  initialView?: View;
+  resumeTrip?: boolean;
+  initialTrip?: "algonquin" | "bruce";
+} = {}) {
   const router = useRouter();
   const [view, setView] = useState<View>(initialView);
-  const [selectedTrip, setSelected] = useState<string | null>(resumeTrip ? "custom" : null);
+  const [selectedTrip, setSelected] = useState<string | null>(
+    resumeTrip ? "custom" : initialTrip || null,
+  );
   const [gear, setGear] = useState(sampleGear);
+  const [dayGear, setDayGear] = useState<Item[]>([
+    {
+      id: "filter",
+      name: "Water filter",
+      owner: "Sam",
+      carrier: "Sam",
+      packed: false,
+      weight: 65,
+      image: "/categories/filter.jfif",
+    },
+    {
+      id: "headlamp",
+      name: "Headlamp",
+      owner: "You",
+      carrier: "You",
+      packed: false,
+      weight: 85,
+      image: "/categories/headlamp.jfif",
+    },
+  ]);
+  const routeTo = (name: View, trip?: string) => {
+    const slug = {
+      Basecamp: "",
+      Friends: "friends",
+      Trips: "trips",
+      "Gear closet": "gear",
+      Messages: "messages",
+      "Used gear": "marketplace",
+    }[name];
+    router.replace(
+      slug ? `/try?view=${slug}${trip ? `&trip=${trip}` : ""}` : "/try",
+      { scroll: false },
+    );
+  };
   const [building, setBuilding] = useState(false);
   const [builderFriends, setBuilderFriends] = useState<string[]>([]);
   const [closetFriend, setClosetFriend] = useState<string | null>(null);
-  const rawTrip = useSyncExternalStore(subscribeDemoTrip, getDemoTripSnapshot, getServerDemoTripSnapshot);
+  const rawTrip = useSyncExternalStore(
+    subscribeDemoTrip,
+    getDemoTripSnapshot,
+    getServerDemoTripSnapshot,
+  );
   const storedTrip = useMemo(() => readDemoTrip(rawTrip), [rawTrip]);
   const customFriends = storedTrip?.friends ?? [];
-  const customGear: Item[] = (storedTrip?.items ?? []).flatMap(item => {
-    const owned = closetGear.find(gear => gear.id === item.id && customFriends.includes(gear.owner as "Alex" | "Sam"));
-    return owned ? [{ ...owned, carrier: item.carrier, packed: item.packed }] : [];
+  const customGear: Item[] = (storedTrip?.items ?? []).flatMap((item) => {
+    const owned = closetGear.find(
+      (gear) =>
+        gear.id === item.id &&
+        customFriends.includes(gear.owner as "Alex" | "Sam"),
+    );
+    return owned
+      ? [{ ...owned, carrier: item.carrier, packed: item.packed }]
+      : [];
   });
-  const selected = selectedTrip === "custom" && !customGear.length ? null : selectedTrip;
+  const selected =
+    selectedTrip === "custom" && !customGear.length ? null : selectedTrip;
   const setCustomGear = (update: Item[] | ((items: Item[]) => Item[])) => {
     const items = typeof update === "function" ? update(customGear) : update;
-    if (!items.length) { saveDemoTrip(null); return; }
+    if (!items.length) {
+      saveDemoTrip(null);
+      return;
+    }
     saveDemoTrip({ ...storedTrip, friends: customFriends, items });
   };
-  const activeGear = selected === "custom" ? customGear : gear;
+  const activeGear =
+    selected === "custom" ? customGear : selected === "bruce" ? dayGear : gear;
   const beginTrip = (friends: string[] = []) => {
     setBuilderFriends(friends);
     setBuilding(true);
     setView("Trips");
     setSelected(null);
+    routeTo("Trips");
   };
   const openCloset = (name: string) => {
     setClosetFriend(name);
     setBuilding(false);
     setView("Friends");
     setSelected(null);
+    routeTo("Friends");
   };
   const [activity, setActivity] = useState(initialActivity);
   const [messages, setMessages] = useState(initialCrewMessages);
-  const [crewChatTripId, setCrewChatTripId] = useState(resumeTrip ? "custom" : "algonquin");
+  const [crewChatTripId, setCrewChatTripId] = useState(
+    resumeTrip ? "custom" : "algonquin",
+  );
   const [chatContext, setChatContext] = useState("crew");
   const [sellerName, setSellerName] = useState("Seller");
   const [sellerItem, setSellerItem] = useState("");
-  const [sellerChats, setSellerChats] = useState<Record<string, DemoMessage[]>>({});
+  const [sellerChats, setSellerChats] = useState<Record<string, DemoMessage[]>>(
+    {},
+  );
   const [demoVersion, setDemoVersion] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
@@ -206,6 +281,7 @@ export function DemoApp({
     setCrewChatTripId(id);
     setView("Trips");
     setNotice("");
+    routeTo("Trips", id);
   };
   const announce = (text: string) => {
     setActivity((previous) =>
@@ -215,11 +291,13 @@ export function DemoApp({
   };
   const claim = (item: Item) => {
     const carrier = item.carrier === "You" ? "" : "You";
-    (selected === "custom" ? setCustomGear : setGear)((previous) =>
+    (selected === "custom"
+      ? setCustomGear
+      : selected === "bruce"
+        ? setDayGear
+        : setGear)((previous) =>
       previous.map((entry) =>
-        entry.id === item.id
-          ? { ...entry, carrier, packed: false }
-          : entry,
+        entry.id === item.id ? { ...entry, carrier, packed: false } : entry,
       ),
     );
     announce(
@@ -227,7 +305,11 @@ export function DemoApp({
     );
   };
   const pack = (item: Item) => {
-    (selected === "custom" ? setCustomGear : setGear)((previous) =>
+    (selected === "custom"
+      ? setCustomGear
+      : selected === "bruce"
+        ? setDayGear
+        : setGear)((previous) =>
       previous.map((entry) =>
         entry.id === item.id ? { ...entry, packed: !entry.packed } : entry,
       ),
@@ -248,15 +330,26 @@ export function DemoApp({
     selected === "custom"
       ? customTrip
       : trips.find((trip) => trip.id === selected) || trips[0];
-  const chatTrip = crewChatTripId === "custom" && customGear.length
-    ? customTrip
-    : trips.find(trip => trip.id === crewChatTripId) || trips[0];
-  const chatCrew = chatTrip.id === "custom" ? customFriends : chatTrip.id === "bruce" ? ["Sam"] : ["Sam", "Alex"];
+  const chatTrip =
+    crewChatTripId === "custom" && customGear.length
+      ? customTrip
+      : trips.find((trip) => trip.id === crewChatTripId) || trips[0];
+  const chatCrew =
+    chatTrip.id === "custom"
+      ? customFriends
+      : chatTrip.id === "bruce"
+        ? ["Sam"]
+        : ["Sam", "Alex"];
   const sellerKey = JSON.stringify([sellerName, sellerItem]);
-  const conversationKey = chatContext === "crew" ? `crew:${chatTrip.id}` : `seller:${sellerKey}`;
+  const conversationKey =
+    chatContext === "crew" ? `crew:${chatTrip.id}` : `seller:${sellerKey}`;
   const draft = drafts[conversationKey] || "";
-  const setDraft = (text: string) => setDrafts(previous => ({ ...previous, [conversationKey]: text }));
-  const currentMessages = chatContext === "crew" ? messages[chatTrip.id] || [] : sellerChats[sellerKey] || [];
+  const setDraft = (text: string) =>
+    setDrafts((previous) => ({ ...previous, [conversationKey]: text }));
+  const currentMessages =
+    chatContext === "crew"
+      ? messages[chatTrip.id] || []
+      : sellerChats[sellerKey] || [];
   const packed = activeGear.filter((item) => item.packed).length;
   const weight = activeGear
     .filter((item) => item.carrier === "You")
@@ -269,12 +362,21 @@ export function DemoApp({
       if (selected) setCrewChatTripId(selected);
     }
     setSelected(null);
+    if (name === "Friends") setClosetFriend(null);
     setNotice("");
+    routeTo(name);
   };
   const reset = () => {
     setBuilding(false);
     setCustomGear([]);
     setGear(sampleGear);
+    setDayGear((previous) =>
+      previous.map((item) => ({
+        ...item,
+        carrier: item.owner || "You",
+        packed: false,
+      })),
+    );
     setDemoVersion((previous) => previous + 1);
     setSellerChats({});
     setActivity(initialActivity);
@@ -340,12 +442,26 @@ export function DemoApp({
             <span className="hidden text-neutral-400 md:inline">/</span>
             <span className="hidden md:inline">{view}</span>
           </div>
-          <Link
-            href={customGear.length ? "/login?next=%2Fdashboard%2Ftrips%2Fimport&demo=trip" : "/login"}
-            className="text-sm font-medium text-[#36523b] dark:text-emerald-400"
-          >
-            Sign in
-          </Link>
+          <div className="flex items-center gap-5">
+            <button
+              type="button"
+              onClick={() => setSection("Used gear")}
+              aria-current={view === "Used gear" ? "page" : undefined}
+              className="min-h-11 text-sm text-neutral-500 md:hidden"
+            >
+              Used gear
+            </button>
+            <Link
+              href={
+                customGear.length
+                  ? "/login?next=%2Fdashboard%2Ftrips%2Fimport&demo=trip"
+                  : "/login"
+              }
+              className="text-sm font-medium text-[#36523b] dark:text-emerald-400"
+            >
+              Sign in
+            </Link>
+          </div>
         </header>
         <main className="flex-1 overflow-y-auto px-5 pb-24 pt-7 md:pb-10 lg:px-9 lg:pt-9">
           <div className="mx-auto max-w-6xl">
@@ -379,166 +495,23 @@ export function DemoApp({
               {notice}
             </p>
             {view === "Basecamp" && (
-              <div className="grid gap-8 xl:grid-cols-[1fr_280px]">
-                <div>
-                  <section className="mb-7">
-                    <h2 className="mb-3 text-sm font-medium">
-                      Your friends’ closets
-                    </h2>
-                    <div className="grid grid-cols-2 gap-3">
-                      {["Alex", "Sam"].map((name) => (
-                        <button
-                          key={name}
-                          aria-label={`Open ${name}'s closet`}
-                          onClick={() => openCloset(name)}
-                          className="flex items-center gap-3 rounded-md border border-neutral-200 bg-white p-4 text-left dark:border-neutral-800 dark:bg-neutral-900"
-                        >
-                          <Avatar name={name} />
-                          <span>
-                            <span className="block text-sm font-medium">
-                              {name}
-                            </span>
-                            <span className="mt-1 block text-xs text-neutral-500">
-                              3 items
-                            </span>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                  <div className="mb-5 flex items-center gap-3 xl:hidden">
-                    <Avatar name={activity[0].person} />
-                    <p className="min-w-0 text-sm">
-                      <span className="font-medium">{activity[0].person}</span>{" "}
-                      {activity[0].text}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => openTrip()}
-                    aria-label="Open Alpine weekend"
-                    className="group relative block h-[240px] w-full overflow-hidden rounded-lg bg-neutral-800 text-left text-white sm:h-[360px]"
-                  >
-                    <Image
-                      src={publicAsset("/header2.jpg")}
-                      alt="Mountains and an open trail"
-                      fill
-                      priority
-                      sizes="(min-width:1280px) 60vw, 100vw"
-                      className="object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-black/10" />
-                    <div className="absolute inset-x-6 top-6 flex items-center justify-between text-xs text-white/85">
-                      <span className="rounded bg-black/20 px-2.5 py-1.5">
-                        Next up · {trips[0].date}
-                      </span>
-                      <span>3 people</span>
-                    </div>
-                    <div className="absolute inset-x-6 bottom-6">
-                      <h2 className="font-[Georgia,serif] text-4xl tracking-tight sm:text-5xl">
-                        Alpine weekend
-                      </h2>
-                      <div className="mt-4 flex items-center justify-between">
-                        <span className="text-sm text-white/85">
-                          Canadian Rockies
-                        </span>
-                        <span className="flex items-center gap-2 text-sm">
-                          Open trip
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-                  <div className="mt-6 flex items-center justify-between gap-4 border-b border-neutral-200 pb-4 dark:border-neutral-800">
-                    <div>
-                      <p className="text-sm font-medium">Shared kit</p>
-                      <p className="mt-1 text-sm text-neutral-500">
-                        {gear.find((item) => item.id === "filter")?.carrier
-                          ? "The shared kit is covered."
-                          : "Who’s bringing the water filter?"}
-                      </p>
-                    </div>
-                    {!gear.find((item) => item.id === "filter")?.carrier ? (
-                      <button
-                        onClick={() =>
-                          claim(gear.find((item) => item.id === "filter")!)
-                        }
-                        className="primary-button whitespace-nowrap"
-                      >
-                        I’ll bring it
-                      </button>
-                    ) : (
-                      <span className="flex shrink-0 items-center gap-2 text-sm text-emerald-700">
-                        <Check size={16} />
-                        You’ve got it
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-7 flex items-center justify-between">
-                    <h2 className="text-sm font-medium">
-                      Also on the calendar
-                    </h2>
-                    <button
-                      onClick={() => setSection("Trips")}
-                      className="text-xs text-neutral-500 hover:text-emerald-700"
-                    >
-                      All trips
-                    </button>
-                  </div>
-                  <button
-                    onClick={() => openTrip("bruce")}
-                    className="mt-3 flex w-full items-center gap-4 rounded-md py-3 text-left hover:bg-neutral-100 dark:hover:bg-neutral-900"
-                  >
-                    <span className="relative size-14 shrink-0 overflow-hidden rounded-md">
-                      <Image
-                        src={publicAsset("/header4.jpg")}
-                        alt=""
-                        fill
-                        sizes="56px"
-                        className="object-cover"
-                      />
-                    </span>
-                    <span className="flex-1">
-                      <span className="block text-sm font-medium">
-                        A day on the Bruce Trail
-                      </span>
-                      <span className="mt-1 block text-xs text-neutral-500">
-                        Jun 27 · Sam & you
-                      </span>
-                    </span>
-                  </button>
-                </div>
-                <aside>
-                  <div className="mb-5 flex items-center justify-between">
-                    <h2 className="text-sm font-medium">Crew activity</h2>
-                    <span className="text-[11px] text-neutral-400">Sample</span>
-                  </div>
-                  <ul className="space-y-6">
-                    {activity.map((item, index) => (
-                      <li
-                        key={`${item.person}-${item.text}-${index}`}
-                        className="flex gap-3"
-                      >
-                        <Avatar name={item.person} />
-                        <div>
-                          <p className="text-sm leading-6">
-                            <span className="font-medium">{item.person}</span>{" "}
-                            {item.text}
-                          </p>
-                          <p className="mt-1 text-xs text-neutral-400">
-                            {item.time}
-                          </p>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                  <button
-                    onClick={() => setSection("Messages")}
-                    className="mt-7 flex w-full items-center justify-between border-t border-neutral-200 pt-5 text-sm text-[#36523b] dark:border-neutral-800 dark:text-emerald-400"
-                  >
-                    Open crew chat
-                    <MessageCircle size={16} />
-                  </button>
-                </aside>
-              </div>
+              <DemoBasecamp
+                gear={gear}
+                customTrip={customGear.length ? customTrip : null}
+                customGear={customGear}
+                trips={trips}
+                activity={activity}
+                openTrip={openTrip}
+                openCloset={openCloset}
+                openChat={() => {
+                  setCrewChatTripId("algonquin");
+                  setSection("Messages");
+                }}
+                claimFilter={() => {
+                  const filter = gear.find((item) => item.id === "filter");
+                  if (filter) claim(filter);
+                }}
+              />
             )}
             {view === "Trips" && !selected && !building && (
               <div className="grid gap-6 sm:grid-cols-2">
@@ -593,80 +566,90 @@ export function DemoApp({
                     <div className="mb-2 flex items-center justify-between">
                       <h2 className="text-base font-medium">Packing list</h2>
                       <span className="text-xs text-neutral-500">
-                        {selected !== "bruce"
-                          ? `${packed} of ${activeGear.length} packed`
-                          : "Day hike"}
+                        {`${packed} of ${activeGear.length} packed`}
                       </span>
                     </div>
-                    {selected !== "bruce" ? (
-                      <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                        {activeGear.map((item) => (
-                          <li
-                            key={item.id}
-                            className="flex items-center gap-3 py-4"
-                          >
-                            <input
-                              type="checkbox"
-                              aria-label={`Packed ${item.name}`}
-                              checked={item.packed}
-                              disabled={!item.carrier}
-                              title={!item.carrier ? "Choose who carries this item before packing it" : undefined}
-                              onChange={() => pack(item)}
-                              className="size-5 shrink-0 accent-[#3b5b43]"
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span
-                                className={`block text-sm ${item.packed ? "text-neutral-500 line-through" : "font-medium"}`}
-                              >
-                                {item.name}
-                              </span>
-                              <span className="mt-1 block text-xs text-neutral-400">
-                                {item.weight} g
-                                {item.owner ? ` · ${item.owner}’s closet` : ""}
-                              </span>
+                    <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                      {activeGear.map((item) => (
+                        <li
+                          key={item.id}
+                          className="flex items-center gap-3 py-4"
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={`Packed ${item.name}`}
+                            checked={item.packed}
+                            disabled={!item.carrier}
+                            title={
+                              !item.carrier
+                                ? "Choose who carries this item before packing it"
+                                : undefined
+                            }
+                            onChange={() => pack(item)}
+                            className="size-5 shrink-0 accent-[#3b5b43]"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span
+                              className={`block text-sm ${item.packed ? "text-neutral-500 line-through" : "font-medium"}`}
+                            >
+                              {item.name}
                             </span>
-                            {item.carrier === "You" || !item.carrier ? (
-                              <button
-                                aria-label={
-                                  item.carrier
-                                    ? `Release ${item.name}`
-                                    : `Claim ${item.name}`
-                                }
-                                onClick={() => claim(item)}
-                                className="px-2 py-2 text-xs font-medium text-[#36523b] dark:text-emerald-400"
-                              >
-                                {item.carrier === "You"
-                                  ? "You · release"
-                                  : "I’ll bring it"}
-                              </button>
-                            ) : (
-                              <button
-                                aria-label={`Carry ${item.name}`}
-                                onClick={() => claim(item)}
-                                className="px-2 py-2 text-xs text-[#36523b] dark:text-emerald-400"
-                              >
-                                {item.carrier} · take
-                              </button>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="border-t border-neutral-200 py-6 text-sm text-neutral-500">
-                        Water, a light layer, and a good pair of shoes.
-                      </p>
-                    )}
+                            <span className="mt-1 block text-xs text-neutral-400">
+                              {item.weight} g
+                              {item.owner ? ` · ${item.owner}’s closet` : ""}
+                            </span>
+                          </span>
+                          {item.carrier === "You" || !item.carrier ? (
+                            <button
+                              aria-label={
+                                item.carrier
+                                  ? `Release ${item.name}`
+                                  : `Claim ${item.name}`
+                              }
+                              onClick={() => claim(item)}
+                              className="px-2 py-2 text-xs font-medium text-[#36523b] dark:text-emerald-400"
+                            >
+                              {item.carrier === "You"
+                                ? "You · release"
+                                : "I’ll bring it"}
+                            </button>
+                          ) : (
+                            <button
+                              aria-label={`Carry ${item.name}`}
+                              onClick={() => claim(item)}
+                              className="px-2 py-2 text-xs text-[#36523b] dark:text-emerald-400"
+                            >
+                              {item.carrier} · take
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
                   </section>
                   <aside>
-                    {selected === "custom" && storedTrip && <DemoDestination
-                      destination={storedTrip.destination}
-                      onSelect={destination => saveDemoTrip({ ...storedTrip, destination })}
-                    />}
+                    {selected === "custom" && storedTrip && (
+                      <DemoDestination
+                        destination={storedTrip.destination}
+                        onSelect={(destination) =>
+                          saveDemoTrip({ ...storedTrip, destination })
+                        }
+                      />
+                    )}
                     {selected === "custom" && (
                       <div className="mb-6 border-b border-neutral-200 pb-6 dark:border-neutral-800">
-                        <p className="mb-3 text-sm">Your demo trip is ready. Plan with your real friends next.</p>
-                        <Link href="/login?view=signup&next=%2Fdashboard%2Ftrips%2Fimport&demo=trip" className="primary-button">Create account</Link>
-                        <p className="mt-3 text-xs text-neutral-500">Keep exploring here. This demo stays in this tab.</p>
+                        <p className="mb-3 text-sm">
+                          Your demo trip is ready. Plan with your real friends
+                          next.
+                        </p>
+                        <Link
+                          href="/login?view=signup&next=%2Fdashboard%2Ftrips%2Fimport&demo=trip"
+                          className="primary-button"
+                        >
+                          Create account
+                        </Link>
+                        <p className="mt-3 text-xs text-neutral-500">
+                          Keep exploring here. This demo stays in this tab.
+                        </p>
                       </div>
                     )}
                     <div className="mb-6 border-b border-neutral-200 pb-6 dark:border-neutral-800">
@@ -686,24 +669,26 @@ export function DemoApp({
                         </div>
                       ))}
                       <Link
-                        href={selected === "custom" ? "/login?view=signup&next=%2Fdashboard%2Ftrips%2Fimport&demo=trip" : "/login?view=signup&next=%2Fdashboard%2Ftrips"}
+                        href={
+                          selected === "custom"
+                            ? "/login?view=signup&next=%2Fdashboard%2Ftrips%2Fimport&demo=trip"
+                            : "/login?view=signup&next=%2Fdashboard%2Ftrips"
+                        }
                         className="mt-3 inline-block text-xs text-emerald-700 dark:text-emerald-400"
                       >
                         Invite your crew
                       </Link>
                     </div>
-                    {selected !== "bruce" && (
-                      <>
-                        <h2 className="text-sm font-medium">Your share</h2>
-                        <p className="mt-3 font-heading text-3xl font-medium">
-                          {(weight / 1000).toFixed(2)}{" "}
-                          <span className="text-sm text-neutral-500">kg</span>
-                        </p>
-                        <p className="mt-2 text-xs text-neutral-500">
-                          Listed gear you’re carrying
-                        </p>
-                      </>
-                    )}
+                    <>
+                      <h2 className="text-sm font-medium">Your share</h2>
+                      <p className="mt-3 font-heading text-3xl font-medium">
+                        {(weight / 1000).toFixed(2)}{" "}
+                        <span className="text-sm text-neutral-500">kg</span>
+                      </p>
+                      <p className="mt-2 text-xs text-neutral-500">
+                        Listed gear you’re carrying
+                      </p>
+                    </>
                     <button
                       onClick={() => setSection("Messages")}
                       className="mt-7 flex items-center gap-2 text-sm text-[#36523b] dark:text-emerald-400"
@@ -766,12 +751,21 @@ export function DemoApp({
                 initialFriends={builderFriends}
                 onCancel={() => setBuilding(false)}
                 onCreate={(items, friends) => {
-                  saveDemoTrip({ friends, items: items.map(item => ({ id: item.id, carrier: item.owner, packed: false })) });
+                  saveDemoTrip({
+                    friends,
+                    items: items.map((item) => ({
+                      id: item.id,
+                      carrier: item.owner,
+                      packed: false,
+                    })),
+                  });
                   setBuilding(false);
                   setSelected("custom");
                   setCrewChatTripId("custom");
                   setView("Trips");
-                  router.replace("/try?view=trips&trip=custom", { scroll: false });
+                  router.replace("/try?view=trips&trip=custom", {
+                    scroll: false,
+                  });
                   announce("planned a trip using the crew’s gear.");
                 }}
               />
@@ -784,6 +778,7 @@ export function DemoApp({
                   setSellerItem(item);
                   setChatContext("seller");
                   setView("Messages");
+                  routeTo("Messages");
                 }}
               />
             </div>
@@ -791,7 +786,11 @@ export function DemoApp({
               <div className="max-w-3xl">
                 <div className="mb-7 flex items-center gap-3 border-b border-neutral-200 pb-5 dark:border-neutral-800">
                   <span className="flex -space-x-2">
-                    {(chatContext === "crew" ? chatCrew : [sellerName]).map(name => <Avatar key={name} name={name} />)}
+                    {(chatContext === "crew" ? chatCrew : [sellerName]).map(
+                      (name) => (
+                        <Avatar key={name} name={name} />
+                      ),
+                    )}
                   </span>
                   <div>
                     <h2 className="text-sm font-medium">
@@ -805,7 +804,9 @@ export function DemoApp({
                   </div>
                   <button
                     onClick={() =>
-                      chatContext === "crew" ? openTrip(chatTrip.id) : setView("Used gear")
+                      chatContext === "crew"
+                        ? openTrip(chatTrip.id)
+                        : setSection("Used gear")
                     }
                     className="ml-auto text-xs text-emerald-700 dark:text-emerald-400"
                   >
@@ -843,11 +844,22 @@ export function DemoApp({
                     event.preventDefault();
                     const text = draft.trim();
                     if (!text) return;
-                    if (chatContext === "crew") setMessages(previous => ({
-                      ...previous,
-                      [chatTrip.id]: [...(previous[chatTrip.id] || []), { person: "You", text }],
-                    }));
-                    else setSellerChats(previous => ({ ...previous, [sellerKey]: [...(previous[sellerKey] || []), { person: "You", text }] }));
+                    if (chatContext === "crew")
+                      setMessages((previous) => ({
+                        ...previous,
+                        [chatTrip.id]: [
+                          ...(previous[chatTrip.id] || []),
+                          { person: "You", text },
+                        ],
+                      }));
+                    else
+                      setSellerChats((previous) => ({
+                        ...previous,
+                        [sellerKey]: [
+                          ...(previous[sellerKey] || []),
+                          { person: "You", text },
+                        ],
+                      }));
                     setDraft("");
                     if (chatContext === "crew")
                       announce("sent a message to the crew.");
