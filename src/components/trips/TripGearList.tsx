@@ -38,7 +38,15 @@ export function TripGearList({
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [denied, setDenied] = useState(false);
   const router = useRouter();
+  const clearPrivateGear = (message: string) => {
+    setDenied(true);
+    setError(message);
+    setRemovingId(null);
+    setIsAddModalOpen(false);
+    router.refresh();
+  };
   useEffect(() => {
     const focus = (event: Event) => {
       const detail = (event as CustomEvent<{ tripId?: string; gearId?: string }>).detail;
@@ -71,8 +79,9 @@ export function TripGearList({
 
   const mutateItem = async (
     id: string,
-    operation: () => Promise<{ success: boolean; error?: string }>,
+    operation: () => Promise<{ success: boolean; error?: string; code?: string }>,
   ) => {
+    if (denied) return;
     setPendingIds((previous) => new Set(previous).add(id));
     setError("");
     try {
@@ -80,7 +89,9 @@ export function TripGearList({
       if (result.success) {
         setRemovingId(null);
         router.refresh();
-      } else setError(result.error || "Could not update this item.");
+      } else if (["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
+        clearPrivateGear(result.error || "This gear is unavailable.");
+      else setError(result.error || "Could not update this item.");
     } catch {
       setError("Could not update this item. Try again.");
     } finally {
@@ -91,6 +102,8 @@ export function TripGearList({
       });
     }
   };
+
+  if (denied) return <p role="alert">{error}</p>;
 
   return (
     <section
@@ -198,7 +211,7 @@ export function TripGearList({
                     ? `Carried by ${item.carrier.fullName || item.carrier.username}`
                     : "No carrier assigned"}
                 </p>
-                <TripGearControls item={item} currentUserId={currentUserId} organizerId={organizerId} members={members} />
+                <TripGearControls item={item} currentUserId={currentUserId} organizerId={organizerId} members={members} onAccessDenied={clearPrivateGear} />
               </div>
               {[item.gear.userId, item.carriedById, organizerId].includes(currentUserId) && (!item.handedOverAt || item.returnedAt) && <button
                 aria-label={`Remove ${item.gear.name}`}

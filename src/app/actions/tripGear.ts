@@ -37,11 +37,9 @@ export async function addGearToTrip(
 
 export async function togglePacked(tripGearId: string, isPacked: boolean) {
   const callerId = await getActionUserId();
-  if (
-    !callerId ||
-    !(await tripGearService.isTripGearAccessible(tripGearId, callerId))
-  )
-    return unauthorizedAction;
+  if (!callerId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
+  if (!(await tripGearService.isTripGearAccessible(tripGearId, callerId)))
+    return { ...unauthorizedAction, code: "FORBIDDEN" as const };
   const result = await tripGearService.togglePacked(
     tripGearId,
     isPacked,
@@ -56,20 +54,15 @@ export async function togglePacked(tripGearId: string, isPacked: boolean) {
 
 export async function removeGearFromTrip(tripGearId: string) {
   const callerId = await getActionUserId();
-  if (
-    !callerId ||
-    !(await tripGearService.isTripGearAccessible(tripGearId, callerId))
-  )
-    return unauthorizedAction;
+  if (!callerId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
+  if (!(await tripGearService.isTripGearAccessible(tripGearId, callerId)))
+    return { ...unauthorizedAction, code: "FORBIDDEN" as const };
   const result = await tripGearService.removeGearFromTrip(tripGearId, callerId);
   if (result.success && result.tripId) {
     revalidatePath(`/dashboard/trips/${result.tripId}`);
     revalidatePath("/dashboard");
   }
-  return {
-    success: result.success,
-    ...(result.error ? { error: result.error } : {}),
-  };
+  return result;
 }
 
 export async function addMultipleGearToTrip(
@@ -109,7 +102,9 @@ export async function updateTripGear(
   input: tripGearService.TripGearUpdate,
 ) {
   const callerId = await getActionUserId();
-  if (!callerId) return unauthorizedAction;
+  if (!callerId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
+  if (!(await tripGearService.isTripGearAccessible(tripGearId, callerId)))
+    return { ...unauthorizedAction, code: "FORBIDDEN" as const };
   const result = await tripGearService.updateTripGear(
     tripGearId,
     callerId,
@@ -127,7 +122,9 @@ export async function setGearCommitment(
   action: tripGearService.GearCommitmentAction,
 ) {
   const callerId = await getActionUserId();
-  if (!callerId) return unauthorizedAction;
+  if (!callerId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
+  if (!(await tripGearService.isTripGearAccessible(tripGearId, callerId, action)))
+    return { ...unauthorizedAction, code: "FORBIDDEN" as const };
   const result = await tripGearService.setGearCommitment(
     tripGearId,
     callerId,
