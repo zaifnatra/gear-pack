@@ -40,4 +40,41 @@ describe("trip deletion recovery", () => {
     await act(async () => finish({ success: false, error: "Retry later." }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Retry later.");
   });
+  it.each(["trip", "account", "organizer", "unmount"])(
+    "ignores a completed deletion after the %s changes",
+    async change => {
+      let finish!: (value: { success: true }) => void;
+      mocks.remove.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const view = render(<TripActions tripId="old" currentUserId="owner" organizerId="owner" />);
+      await userEvent.click(screen.getByText("Trip options"));
+      await userEvent.click(screen.getByRole("button", { name: "Delete Trip" }));
+      await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete Trip" }));
+      expect(mocks.remove).toHaveBeenCalledWith("old", "owner");
+      if (change === "unmount") view.unmount();
+      else view.rerender(<TripActions tripId={change === "trip" ? "new" : "old"} currentUserId={change === "account" ? "other" : "owner"} organizerId={change === "organizer" ? "other" : "owner"} />);
+      await act(async () => finish({ success: true }));
+      expect(mocks.push).not.toHaveBeenCalled();
+      expect(mocks.refresh).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    },
+  );
+  it.each(["failure", "rejection"])("keeps a late %s out of the new trip controls", async outcome => {
+    let finish!: (value: { success: false; error: string }) => void;
+    let reject!: (error: Error) => void;
+    mocks.remove.mockImplementationOnce(() => new Promise((resolve, fail) => { finish = resolve; reject = fail; }));
+    const view = render(<TripActions tripId="old" currentUserId="owner" organizerId="owner" />);
+    await userEvent.click(screen.getByText("Trip options"));
+    await userEvent.click(screen.getByRole("button", { name: "Delete Trip" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete Trip" }));
+    view.rerender(<TripActions tripId="new" currentUserId="owner" organizerId="owner" />);
+    await userEvent.click(screen.getByText("Trip options"));
+    await userEvent.click(screen.getByRole("button", { name: "Delete Trip" }));
+    await act(async () => {
+      if (outcome === "failure") finish({ success: false, error: "Old trip failure" });
+      else reject(new Error("offline"));
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete Trip" })).toBeEnabled();
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
 });
