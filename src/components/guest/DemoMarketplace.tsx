@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { publicAsset } from "@/lib/public-assets";
 
 import {
@@ -63,6 +63,16 @@ export function DemoMarketplace({
   onChat: (seller: string, item: string) => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const previousSelection = useRef(selectedId);
+  const allListings = useRef<HTMLButtonElement>(null);
+  const listingCards = useRef(new Map<string, HTMLButtonElement>());
+  useEffect(() => {
+    if (previousSelection.current === selectedId) return;
+    const prior = previousSelection.current;
+    previousSelection.current = selectedId;
+    if (selectedId) allListings.current?.focus();
+    else if (prior) listingCards.current.get(prior)?.focus();
+  }, [selectedId]);
   const sessionRaw = useSyncExternalStore(
     subscribeDemoSession,
     getDemoSessionSnapshot,
@@ -109,6 +119,7 @@ export function DemoMarketplace({
       {selected ? (
         <>
           <button
+            ref={allListings}
             type="button"
             onClick={() => openListing(null)}
             className="mb-6 min-h-10 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
@@ -185,6 +196,10 @@ export function DemoMarketplace({
               key={item.id}
               type="button"
               aria-label={`Open ${item.title}`}
+              ref={node => {
+                if (node) listingCards.current.set(item.id, node);
+                else listingCards.current.delete(item.id);
+              }}
               onClick={() => openListing(item.id)}
               className="group min-w-0 text-left"
             >
