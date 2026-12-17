@@ -24,6 +24,59 @@ const items = ["tent", "pack"].map((id) => ({
 
 describe("listing form sessions", () => {
   beforeEach(() => vi.clearAllMocks());
+  it.each(["UNAUTHENTICATED", "FORBIDDEN"])("clears private fields after %s and keeps the same session denied", async (code) => {
+    mocks.create.mockResolvedValueOnce({ success: false, code, error: "Private provider detail" });
+    const view = render(<ListingForm actorId="seller" items={items} initialGearId="tent" />);
+    await userEvent.type(screen.getByLabelText("Description"), "Private tent draft");
+    await userEvent.type(screen.getByLabelText("Price (CAD)"), "45");
+    await userEvent.type(screen.getByLabelText("Pickup area"), "Toronto");
+    await userEvent.click(screen.getByRole("button", { name: "Publish listing" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(code === "UNAUTHENTICATED" ? "Sign in again" : "no longer have access");
+    expect(screen.getByRole("link", { name: code === "UNAUTHENTICATED" ? "Sign in" : "Try again" })).toHaveAttribute("href", code === "UNAUTHENTICATED" ? "/login?next=%2Fdashboard%2Fmarketplace%2Fnew" : "/dashboard/marketplace/new");
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Publish listing" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Private provider detail")).not.toBeInTheDocument();
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.push).not.toHaveBeenCalled();
+    view.rerender(<ListingForm actorId="seller" items={[...items]} initialGearId="tent" />);
+    expect(screen.queryByLabelText("Description")).not.toBeInTheDocument();
+    view.rerender(<ListingForm actorId="other" items={items} initialGearId="tent" />);
+    expect(screen.getByLabelText("Description")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Publish listing" })).toBeEnabled();
+  });
+  it.each(["UNAUTHENTICATED", "FORBIDDEN"])("ignores a late %s response from the previous actor", async (code) => {
+    let finish!: (value: { success: false; code: string }) => void;
+    mocks.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<ListingForm actorId="seller" items={items} initialGearId="tent" />);
+    await userEvent.type(screen.getByLabelText("Description"), "Old private draft");
+    await userEvent.type(screen.getByLabelText("Price (CAD)"), "45");
+    await userEvent.type(screen.getByLabelText("Pickup area"), "Toronto");
+    fireEvent.submit(screen.getByLabelText("Description").closest("form")!);
+    view.rerender(<ListingForm actorId="other" items={items} initialGearId="tent" />);
+    await userEvent.type(screen.getByLabelText("Description"), "New private draft");
+    await act(async () => finish({ success: false, code }));
+    expect(screen.getByLabelText("Description")).toHaveValue("New private draft");
+    expect(screen.getByRole("button", { name: "Publish listing" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+  it("preserves private draft fields after a temporary unavailable response", async () => {
+    mocks.create.mockResolvedValueOnce({ success: false, code: "UNAVAILABLE", error: "Try shortly" });
+    render(<ListingForm actorId="seller" items={items} initialGearId="tent" />);
+    await userEvent.type(screen.getByLabelText("Description"), "Prepared draft");
+    await userEvent.type(screen.getByLabelText("Price (CAD)"), "45");
+    await userEvent.type(screen.getByLabelText("Pickup area"), "Toronto");
+    await userEvent.click(screen.getByRole("button", { name: "Publish listing" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Try shortly");
+    expect(screen.getByLabelText("Closet item")).toHaveValue("tent");
+    expect(screen.getByLabelText("Description")).toHaveValue("Prepared draft");
+    expect(screen.getByLabelText("Price (CAD)")).toHaveValue("45");
+    expect(screen.getByLabelText("Pickup area")).toHaveValue("Toronto");
+    expect(screen.getByRole("button", { name: "Publish listing" })).toBeEnabled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
   it("preserves an uncertain publication draft and retries identical details", async () => {
     mocks.create.mockRejectedValueOnce(new Error("Response lost")).mockResolvedValueOnce({ success: true, data: { id: "confirmed-listing" } });
     render(<ListingForm actorId="seller" items={items} initialGearId="tent" />);

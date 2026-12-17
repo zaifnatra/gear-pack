@@ -119,6 +119,35 @@ describe("hike and place picker", () => {
     ).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+  it.each(["success", "failure"])("keeps keyboard focus on the query through retry %s", async (outcome) => {
+    let finish!: (value: unknown) => void;
+    fetcher.mockRejectedValueOnce(new Error("Network unavailable"))
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    render(<DestinationPicker onSelect={vi.fn()} />);
+    const query = screen.getByLabelText("Find a hike or place");
+    await userEvent.type(query, "Toronto{Enter}");
+    const retry = await screen.findByRole("button", { name: "Retry destination search" });
+    retry.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Searching…" })).toBeDisabled();
+    expect(query).toHaveFocus();
+    expect(query).toHaveValue("Toronto");
+    await act(async () => finish(outcome === "success"
+      ? { ok: true, json: async () => ({ success: true, data: [place] }) }
+      : { ok: false, json: async () => ({ success: false, error: "Still unavailable" }) }));
+    expect(query).toHaveFocus();
+    if (outcome === "success") {
+      expect(screen.getByRole("button", { name: /Toronto, Ontario, Canada/ })).toBeEnabled();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByRole("alert")).toHaveTextContent("Still unavailable");
+      screen.getByRole("button", { name: "Retry destination search" }).focus();
+      await userEvent.keyboard("{Enter}");
+      expect(await screen.findByRole("button", { name: /Toronto, Ontario, Canada/ })).toBeEnabled();
+      expect(query).toHaveFocus();
+      expect(fetcher).toHaveBeenLastCalledWith("/api/v1/destinations?q=Toronto", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    }
+  });
   it("imports a local GPX route with measured distance and elevation without a network request", async () => {
     const select = vi.fn();
     render(<DestinationPicker onSelect={select} />);

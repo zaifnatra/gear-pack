@@ -29,6 +29,7 @@ export function DestinationPicker({
   const revision = useRef(0);
   const operation = useRef<"search" | "import" | null>(null);
   const request = useRef<AbortController | null>(null);
+  const queryInput = useRef<HTMLInputElement>(null);
   const callbacks = useRef({ onSelect, onBusyChange, disabled });
   useEffect(() => {
     callbacks.current = { onSelect, onBusyChange, disabled };
@@ -167,6 +168,7 @@ export function DestinationPicker({
       </label>
       <div className="flex gap-2">
         <input
+          ref={queryInput}
           id="destination-query"
           className="field min-w-0"
           value={query}
@@ -203,7 +205,10 @@ export function DestinationPicker({
                 type="button"
                 disabled={disabled}
                 className="mt-2 text-sm font-medium text-emerald-800 dark:text-emerald-400"
-                onClick={() => void search()}
+                onClick={() => {
+                  queryInput.current?.focus();
+                  void search();
+                }}
               >
                 Retry destination search
               </button>

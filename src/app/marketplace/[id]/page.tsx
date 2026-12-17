@@ -102,8 +102,10 @@ export default async function ListingPage({
               <p role="alert" className="mb-4 text-sm text-neutral-500">Account options couldn’t load. <Link href={`/marketplace/${encodeURIComponent(id)}`} className="underline">Try again</Link></p>
             ) : ownReservation && !ownReservation.success ? (
               <p role="alert" className="mb-4 text-sm text-red-700">
-                We couldn’t check your reservation. Refresh before reserving
-                again.
+                We couldn’t check your reservation.{" "}
+                <Link href={`/marketplace/${encodeURIComponent(id)}`} className="underline">
+                  Try again
+                </Link>
               </p>
             ) : (
               <ListingControls

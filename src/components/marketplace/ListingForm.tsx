@@ -39,6 +39,7 @@ function ListingFormSession({
   const [price, setPrice] = useState("");
   const [pickupArea, setPickupArea] = useState("");
   const [error, setError] = useState("");
+  const [denied, setDenied] = useState<"UNAUTHENTICATED" | "FORBIDDEN" | null>(null);
   if (gearId && !items.some((item) => item.id === gearId)) {
     setGearId("");
     setTitle("");
@@ -56,7 +57,7 @@ function ListingFormSession({
   const router = useRouter();
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy.current) return;
+    if (busy.current || denied) return;
     const cents = parseListingPrice(price);
     const listingTitle =
       title.trim() ||
@@ -90,6 +91,17 @@ function ListingFormSession({
         actorId,
       );
       if (!active.current) return;
+      if (!result.success && (result.code === "UNAUTHENTICATED" || result.code === "FORBIDDEN")) {
+        setGearId("");
+        setTitle("");
+        setDescription("");
+        setPrice("");
+        setPickupArea("");
+        setError("");
+        setDenied(result.code);
+        router.refresh();
+        return;
+      }
       if (!result.success || !result.data) {
         setError(
           ("error" in result && result.error) ||
@@ -109,6 +121,25 @@ function ListingFormSession({
       if (active.current) setPending(false);
     }
   }
+  if (denied)
+    return (
+      <div className="max-w-xl space-y-4 py-8">
+        <p role="alert" className="text-sm text-neutral-600">
+          {denied === "UNAUTHENTICATED"
+            ? "Sign in again to access your closet and publish a listing."
+            : "You no longer have access to this closet item. Reload your closet before publishing."}
+        </p>
+        {denied === "UNAUTHENTICATED" ? (
+          <Link href="/login?next=%2Fdashboard%2Fmarketplace%2Fnew" className="primary-button">
+            Sign in
+          </Link>
+        ) : (
+          <a href="/dashboard/marketplace/new" className="primary-button">
+            Try again
+          </a>
+        )}
+      </div>
+    );
   if (!items.length)
     return (
       <div className="py-8">

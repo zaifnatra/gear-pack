@@ -57,6 +57,7 @@ function ListingControlsSession({
   }, []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [privateDenial, setPrivateDenial] = useState<"UNAUTHENTICATED" | "FORBIDDEN" | null>(null);
   const [reservationStale, setReservationStale] = useState(false);
   const [saleSnapshotStale, setSaleSnapshotStale] = useState(false);
   const [confirmation, setConfirmation] = useState<"sold" | "withdraw" | null>(
@@ -84,10 +85,21 @@ function ListingControlsSession({
     return () => window.clearTimeout(timer);
   }, [currentStatus, reservedUntil, router]);
   const isSeller = viewerId === listing.seller.id;
+  const clearPrivateContext = (result: { success: boolean; code?: string; error?: string }) => {
+    if (result.code !== "UNAUTHENTICATED" && result.code !== "FORBIDDEN") return false;
+    pickupRevision.current++;
+    setPrivateDenial(result.code);
+    setConfirmation(null);
+    setOwnsReservation(false);
+    setReservedUntil(null);
+    setError(result.error || "Pickup controls are unavailable.");
+    router.refresh();
+    return true;
+  };
   async function run(
     action: "reserve" | "cancel" | "sold" | "withdraw" | "chat",
   ) {
-    if (busy.current || !viewerId) return;
+    if (privateDenial || busy.current || !viewerId) return;
     const revision = pickupRevision.current;
     const current = () =>
       active.current &&
@@ -100,6 +112,7 @@ function ListingControlsSession({
         const result = await reserveListing(listing.id, viewerId);
         if (!current()) return;
         if (!result.success || !result.data) {
+          if (clearPrivateContext(result)) return;
           setError(
             ("error" in result && result.error) ||
               "Could not reserve this item.",
@@ -117,6 +130,7 @@ function ListingControlsSession({
           !("conversationId" in result) ||
           !result.conversationId
         ) {
+          if (clearPrivateContext(result)) return;
           setError(
             ("error" in result && result.error) ||
               "Could not open the conversation.",
@@ -135,6 +149,7 @@ function ListingControlsSession({
               ](listing.id, viewerId);
         if (!current()) return;
         if (!result.success) {
+          if (clearPrivateContext(result)) return;
           if (action === "cancel" && "code" in result && result.code === "CONFLICT") {
             setReservationStale(true);
             setOwnsReservation(false);
@@ -180,6 +195,12 @@ function ListingControlsSession({
     SOLD: "Sale complete",
     WITHDRAWN: "Listing withdrawn",
   }[currentStatus];
+  if (privateDenial) return <div className="space-y-3">
+    <p role="alert" className="text-sm text-red-700">{error}</p>
+    {privateDenial === "UNAUTHENTICATED"
+      ? <Link href={`/login?next=${encodeURIComponent(`/marketplace/${listing.id}`)}`} className="primary-button">Sign in to continue</Link>
+      : <button type="button" onClick={() => router.refresh()} className="secondary-button">Refresh pickup status</button>}
+  </div>;
   return (
     <div className="space-y-3">
       <section

@@ -55,6 +55,42 @@ const saleConfirmation = {
   updatedAt: listing.updatedAt.toISOString(),
 };
 describe("Marketplace controls", () => {
+  it.each(["reserve", "cancel", "chat", "sold", "withdraw"] as const)("clears private pickup controls after an unauthenticated %s", async action => {
+    mocks[action].mockResolvedValueOnce({ success: false, code: "UNAUTHENTICATED", error: "Sign in again" });
+    const held = { ...listing, status: "RESERVED" as const, reservedUntil: new Date(Date.now() + 60000) };
+    render(<><h1>Public trail tent</h1><ListingControls listing={action === "reserve" ? listing : held} viewerId={action === "sold" || action === "withdraw" ? "seller" : "buyer"} reservation={action === "cancel" || action === "chat" ? { conversationId: "private-chat", reservedUntil: held.reservedUntil } : null} saleConfirmation={saleConfirmation} /></>);
+    if (action === "sold" || action === "withdraw") {
+      await userEvent.click(screen.getByRole("button", { name: action === "sold" ? "Mark as sold" : "Withdraw listing" }));
+      await userEvent.click(screen.getByRole("button", { name: action === "sold" ? "Confirm sold" : "Confirm withdrawal" }));
+    } else await userEvent.click(screen.getByRole("button", { name: action === "reserve" ? "Reserve for 24 hours" : action === "cancel" ? "Cancel reservation" : "Message seller" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign in again");
+    expect(screen.getByRole("heading", { name: "Public trail tent" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in to continue" })).toHaveAttribute("href", "/login?next=%2Fmarketplace%2Flisting");
+    expect(screen.queryByText("Reserved for you.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Confirm listing change" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Message seller|Confirm sold|Confirm withdrawal|Cancel reservation/ })).not.toBeInTheDocument();
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+  it("clears only private pickup context after a forbidden chat", async () => {
+    mocks.chat.mockResolvedValueOnce({ success: false, code: "FORBIDDEN", error: "Pickup unavailable" });
+    render(<><h1>Public trail tent</h1><ListingControls listing={{ ...listing, status: "RESERVED", reservedUntil: new Date(Date.now() + 60000) }} viewerId="buyer" reservation={{ conversationId: "private-chat", reservedUntil: new Date(Date.now() + 60000) }} /></>);
+    await userEvent.click(screen.getByRole("button", { name: "Message seller" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pickup unavailable");
+    expect(screen.getByRole("heading", { name: "Public trail tent" })).toBeInTheDocument();
+    expect(screen.queryByText("Reserved for you.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Sign in to continue" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh pickup status" }));
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
+  });
+  it("preserves seller confirmation after temporary unavailability", async () => {
+    mocks.sold.mockResolvedValueOnce({ success: false, code: "UNAVAILABLE", error: "Try again" });
+    render(<ListingControls listing={{ ...listing, status: "RESERVED", reservedUntil: new Date(Date.now() + 60000) }} viewerId="seller" saleConfirmation={saleConfirmation} />);
+    await userEvent.click(screen.getByRole("button", { name: "Mark as sold" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm sold" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    expect(screen.getByRole("button", { name: "Confirm sold" })).toBeEnabled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
   it("lets the actual reservation owner recover a missing conversation", async () => {
     render(
       <ListingControls
