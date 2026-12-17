@@ -1,5 +1,7 @@
 ## Current verification — December 17, 2026
 
+PR #65 merged as `d76037e` and deployed. Stable verification passed 987 client/unit tests and 777 server tests; build, TypeScript, lint and exact-head GitHub CI passed. Production verification passed 200 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts.
+
 PR #64 merged as `7c75bed` and deployed. Stable verification passed 963 client/unit tests and 777 server tests; build, TypeScript, lint and exact-head GitHub CI passed. Production verification passed 200 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts.
 
 PR #63 merged as `9dbe803` and deployed. Final local suites passed 950 client/unit tests and 766 server tests; build, TypeScript, lint and exact-head GitHub CI passed. Production verification passed 200 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts. A signed-in browser check verified friend selection, place search and Banff selection populating trip name/location without creating a real trip.
