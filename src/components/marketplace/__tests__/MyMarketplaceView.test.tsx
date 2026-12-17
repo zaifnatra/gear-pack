@@ -82,9 +82,9 @@ describe("private marketplace pages", () => {
       screen.queryByRole("button", { name: "Load more listings" }),
     ).not.toBeInTheDocument();
   });
-  it("preserves data and retries the same failed cursor", async () => {
+  it.each(["offline", "Authentication provider unavailable"])("preserves both private streams and retries the same cursor after %s throws", async message => {
     mocks.listings
-      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error(message))
       .mockResolvedValueOnce({
         success: true,
         data: [row("Stove")],
@@ -102,11 +102,17 @@ describe("private marketplace pages", () => {
       await screen.findByRole("button", { name: "Retry listings" }),
     ).toBeEnabled();
     expect(screen.getByRole("heading", { name: "Tent" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pack" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load more reservations" })).toBeEnabled();
+    expect(mocks.reservations).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Retry listings" }));
     await screen.findByRole("heading", { name: "Stove" });
-    expect(mocks.listings.mock.calls.map((call) => call[0].cursor)).toEqual([
-      "list-page-2",
-      "list-page-2",
+    expect(screen.getByRole("heading", { name: "Tent" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pack" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry listings" })).not.toBeInTheDocument();
+    expect(mocks.listings.mock.calls).toEqual([
+      [{ cursor: "list-page-2", limit: 30 }, "owner"],
+      [{ cursor: "list-page-2", limit: 30 }, "owner"],
     ]);
   });
   it("ignores an old account page completion", async () => {
@@ -196,7 +202,7 @@ describe("private marketplace pages", () => {
       screen.getByRole("button", { name: "Load more listings" }),
     ).toBeEnabled();
   });
-  it("clears both private streams and rejects another in-flight result on access denial", async () => {
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("clears both private streams and rejects another in-flight result on %s", async code => {
     let finish!: (value: {
       success: true;
       data: PublicListing[];
@@ -208,7 +214,7 @@ describe("private marketplace pages", () => {
           finish = resolve;
         }),
     );
-    mocks.listings.mockResolvedValueOnce({ success: false, code: "FORBIDDEN" });
+    mocks.listings.mockResolvedValueOnce({ success: false, code });
     render(
       <MyMarketplaceView
         viewerId="owner"
