@@ -498,6 +498,7 @@ function ConversationPane({
   const [sending, setSending] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
   const denied = useRef(false);
+  const operationGeneration = useRef(0);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reply, setReply] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
@@ -588,6 +589,24 @@ function ConversationPane({
     },
     [conversation.id, currentUserId],
   );
+  const clearPrivateMessages = useCallback((message: string) => {
+    operationGeneration.current++;
+    requestVersion.current++;
+    denied.current = true;
+    setAccessDenied(true);
+    loadedMessages.current = [];
+    setMessages([]);
+    setCursor(null);
+    revision.current = undefined;
+    setReply(null);
+    setEditing(null);
+    setReportingMessage(null);
+    composeBeforeEdit.current = null;
+    pendingSend.current = null;
+    originalDraftSetter.current("");
+    setLoaded(true);
+    setError(message);
+  }, []);
   const refresh = useCallback(async () => {
     if (syncBusy.current || olderBusy.current) return;
     syncBusy.current = true;
@@ -609,18 +628,7 @@ function ConversationPane({
             "code" in result &&
             (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED")
           ) {
-            denied.current = true;
-            setAccessDenied(true);
-            loadedMessages.current = [];
-            setMessages([]);
-            setCursor(null);
-            revision.current = undefined;
-            setReply(null);
-            setEditing(null);
-            setReportingMessage(null);
-            composeBeforeEdit.current = null;
-            pendingSend.current = null;
-            setLoaded(true);
+            clearPrivateMessages(result.error || "This conversation is unavailable.");
           }
           setError(result.error || "Could not load messages.");
           return;
@@ -660,20 +668,23 @@ function ConversationPane({
     } finally {
       syncBusy.current = false;
     }
-  }, [conversation.id, markVisibleRead]);
+  }, [conversation.id, markVisibleRead, clearPrivateMessages]);
   useVisiblePolling(refresh, 3000);
 
   const older = async () => {
     if (denied.current || !cursor || olderBusy.current || syncBusy.current)
       return;
+    const generation = operationGeneration.current;
     olderBusy.current = true;
     setLoadingOlder(true);
     const height = scrollRef.current?.scrollHeight || 0;
     try {
       const result = await getMessages(conversation.id, cursor);
-      if (!mounted.current) return;
+      if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
-        toast.error(result.error || "Could not load older messages.");
+        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED"))
+          clearPrivateMessages(result.error || "This conversation is unavailable.");
+        else toast.error(result.error || "Could not load older messages.");
         return;
       }
       setMessages((previous) => {
@@ -685,12 +696,12 @@ function ConversationPane({
       });
       setCursor(result.nextCursor || null);
       requestAnimationFrame(() => {
-        if (scrollRef.current)
+        if (mounted.current && !denied.current && generation === operationGeneration.current && scrollRef.current)
           scrollRef.current.scrollTop +=
             scrollRef.current.scrollHeight - height;
       });
     } catch {
-      toast.error("Could not load older messages.");
+      if (mounted.current && !denied.current && generation === operationGeneration.current) toast.error("Could not load older messages.");
     } finally {
       olderBusy.current = false;
       if (mounted.current) setLoadingOlder(false);
@@ -698,6 +709,7 @@ function ConversationPane({
   };
   const send = async () => {
     if (denied.current || !draft.trim() || sendBusy.current) return;
+    const generation = operationGeneration.current;
     sendBusy.current = true;
     const content = draft.trim();
     setSending(true);
@@ -721,9 +733,11 @@ function ConversationPane({
             reply?.id,
             pendingSend.current.id,
           );
-      if (!mounted.current || denied.current) return;
+      if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
-        toast.error(
+        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED"))
+          clearPrivateMessages(result.error || "This conversation is unavailable.");
+        else toast.error(
           result.error || "Could not send your message. Your draft is saved.",
         );
         return;
@@ -736,33 +750,39 @@ function ConversationPane({
       pendingSend.current = null;
       setEditing(null);
       await refresh();
+      if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       refreshInbox();
       requestAnimationFrame(() => {
+        if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
         if (scrollRef.current)
           scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         inputRef.current?.focus();
       });
     } catch {
-      toast.error("Could not send your message. Your draft is saved.");
+      if (mounted.current && !denied.current && generation === operationGeneration.current) toast.error("Could not send your message. Your draft is saved.");
     } finally {
       sendBusy.current = false;
       if (mounted.current) setSending(false);
     }
   };
   const mutate = async (
-    operation: Promise<{ success: boolean; error?: string }>,
+    operation: () => Promise<{ success: boolean; error?: string; code?: string }>,
   ) => {
-    if (denied.current) return;
+    if (!mounted.current || denied.current) return;
+    const generation = operationGeneration.current;
     try {
-      const result = await operation;
+      const result = await operation();
+      if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
-        toast.error(result.error || "Could not update message.");
+        if (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED")
+          clearPrivateMessages(result.error || "This conversation is unavailable.");
+        else toast.error(result.error || "Could not update message.");
         return;
       }
       await refresh();
-      refreshInbox();
+      if (mounted.current && !denied.current && generation === operationGeneration.current) refreshInbox();
     } catch {
-      toast.error("Could not update message.");
+      if (mounted.current && !denied.current && generation === operationGeneration.current) toast.error("Could not update message.");
     }
   };
   const meta = conversationMeta(conversation, currentUserId);
@@ -884,10 +904,10 @@ function ConversationPane({
               inputRef.current?.focus();
             }}
             onDelete={(value) =>
-              void mutate(deleteMessage(value.id, currentUserId))
+              void mutate(() => deleteMessage(value.id, currentUserId))
             }
             onReact={(id, emoji) =>
-              void mutate(reactToMessage(id, currentUserId, emoji))
+              void mutate(() => reactToMessage(id, currentUserId, emoji))
             }
             onReport={setReportingMessage}
           />
