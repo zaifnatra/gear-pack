@@ -1,5 +1,9 @@
 ## Current verification — December 17, 2026
 
+PR #78 merged as `692d69f` and deployed. Final verification passed 1214 client/unit tests and 831 server tests, types, lint, build and exact-head CI. Production verification passed 207 integration checks and 14 public paths, retaining all 60 original core records and zero temporary accounts. The first expanded harness read the trip response under the wrong field; its corrected rerun passed.
+
+PR #79 merged as `9dec42d` after exact-head CI passed 1216 client/unit tests, 831 server tests, types, lint and build. Local full tests were interrupted after host-load timeouts; 25 auth regressions passed on rerun. A focused client rerun exposed a test assertion checking before the invitation transition settled; the follow-up waits for the retained alert. Production verification follows deployment.
+
 PR #77 merged as `2cddbed` and deployed. Final verification passed 1212 client/unit tests and 827 server tests; TypeScript, lint, production build and exact-head GitHub CI passed. Production verification passed 203 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts. A live browser verified unsigned demo trip navigation, unpacking, reload persistence and the optional account-creation link.
 
 PR #76 merged as `231b364` and deployed. Final verification passed 1206 client/unit tests and 827 server tests; TypeScript, lint, production build and exact-head GitHub CI passed. Production verification passed 203 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts.

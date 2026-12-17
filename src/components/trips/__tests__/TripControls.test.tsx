@@ -442,8 +442,8 @@ describe("trip controls", () => {
     await screen.findByText("Friendship changed");
     mocks.invite.mockResolvedValue({ success: true });
     await userEvent.click(screen.getByRole("button", { name: "Retry failed invitations" }));
-    await waitFor(() => expect(screen.queryByText("Provider unavailable")).not.toBeInTheDocument());
-    expect(screen.getByRole("alert")).toHaveTextContent("Friendship changed");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Friendship changed");
+    expect(screen.queryByText("Provider unavailable")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry failed invitations" })).not.toBeInTheDocument();
     expect(mocks.invite).toHaveBeenCalledTimes(4);
     expect(mocks.invite).toHaveBeenLastCalledWith("new-trip", "friend-b", "owner");
