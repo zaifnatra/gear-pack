@@ -24,6 +24,25 @@ const items = ["tent", "pack"].map((id) => ({
 
 describe("listing form sessions", () => {
   beforeEach(() => vi.clearAllMocks());
+  it("preserves an uncertain publication draft and retries identical details", async () => {
+    mocks.create.mockRejectedValueOnce(new Error("Response lost")).mockResolvedValueOnce({ success: true, data: { id: "confirmed-listing" } });
+    render(<ListingForm actorId="seller" items={items} initialGearId="tent" />);
+    await userEvent.type(screen.getByLabelText("Description"), "Good condition tent");
+    await userEvent.type(screen.getByLabelText("Price (CAD)"), "45");
+    await userEvent.type(screen.getByLabelText("Pickup area"), "Toronto");
+    await userEvent.click(screen.getByRole("button", { name: "Publish listing" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Retry with the same details to confirm your listing");
+    expect(screen.getByLabelText("Closet item")).toHaveValue("tent");
+    expect(screen.getByLabelText("Description")).toHaveValue("Good condition tent");
+    expect(screen.getByLabelText("Price (CAD)")).toHaveValue("45");
+    expect(screen.getByLabelText("Pickup area")).toHaveValue("Toronto");
+    expect(mocks.push).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Publish listing" }));
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(mocks.create.mock.calls[1]).toEqual(mocks.create.mock.calls[0]);
+    expect(mocks.push).toHaveBeenCalledWith("/marketplace/confirmed-listing");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
   it("clears removed gear without losing the listing draft or restoring old selection", async () => {
     mocks.create.mockResolvedValue({ success: true, data: { id: "pack-listing" } });
     const view = render(<ListingForm actorId="seller" items={items} initialGearId="tent" />);

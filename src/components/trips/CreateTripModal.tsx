@@ -93,6 +93,10 @@ function CreateTripSession({
     initialFriendId ? [initialFriendId] : [],
   );
   const [savedTripId, setSavedTripId] = useState<string | null>(null);
+  const savedHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (savedTripId) savedHeading.current?.focus();
+  }, [savedTripId]);
   const [inviteErrors, setInviteErrors] = useState<
     { id: string; error: string }[]
   >([]);
@@ -250,7 +254,7 @@ function CreateTripSession({
   if (savedTripId)
     return (
       <div className="space-y-5">
-        <h2 className="font-heading text-xl font-semibold">
+        <h2 ref={savedHeading} tabIndex={-1} className="font-heading text-xl font-semibold outline-none">
           Your trip is created
         </h2>
         {isPending ? (
