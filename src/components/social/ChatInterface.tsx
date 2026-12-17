@@ -43,6 +43,13 @@ function conversationMeta(conversation: ChatConversation, userId: string) {
   };
 }
 
+type PendingDelivery = { content: string; replyId?: string; id: string; rejected?: boolean };
+class DeliverySlot {
+  private value: PendingDelivery | null = null;
+  read() { return this.value; }
+  write(value: PendingDelivery | null) { this.value = value; }
+}
+
 export function ChatInterface(props: { currentUserId: string; initialConversationId?: string }) {
   return <ChatSession key={props.currentUserId} {...props} />;
 }
@@ -65,6 +72,7 @@ function ChatSession({
   const sessionRevision = useRef(0);
   const archiveBusy = useRef(new Set<string>());
   const [archiving, setArchiving] = useState<string[]>([]);
+  const [deliveries] = useState(() => new Map<string, DeliverySlot>());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [newChat, setNewChat] = useState(false);
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -88,6 +96,7 @@ function ChatSession({
     setConversationCursor(null);
     setActiveId("");
     setDrafts({});
+    deliveries.clear();
     setFriends([]);
     setSelected([]);
     setGroupName("");
@@ -98,7 +107,7 @@ function ChatSession({
     setArchiving([]);
     setLoaded(true);
     setError(message);
-  }, [setDrafts]);
+  }, [setDrafts, deliveries]);
   const loadConversations = useCallback(async () => {
     const version = ++sidebarVersion.current;
     try {
@@ -461,6 +470,7 @@ function ChatSession({
           key={active.id}
           conversation={active}
           currentUserId={currentUserId}
+          deliveries={deliveries}
           draft={drafts[active.id] || ""}
           setDraft={(value) =>
             setDrafts((previous) => ({ ...previous, [active.id]: value }))
@@ -479,18 +489,25 @@ function ChatSession({
 }
 
 function ConversationPane({
+  deliveries,
   conversation,
   currentUserId,
   draft,
   setDraft,
   back,
 }: {
+  deliveries: Map<string, DeliverySlot>;
   conversation: ChatConversation;
   currentUserId: string;
   draft: string;
   setDraft: (value: string) => void;
   back: () => void;
 }) {
+  const [pendingSendRef] = useState(() => {
+    const slot = deliveries.get(conversation.id) ?? new DeliverySlot();
+    deliveries.set(conversation.id, slot);
+    return slot;
+  });
   const [messages, setMessages] = useState<Message[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -553,16 +570,11 @@ function ConversationPane({
   useEffect(() => {
     loadedMessages.current = messages;
   }, [messages]);
-  const [retryDelivery, setRetryDelivery] = useState(false);
-  const [deliveryRejected, setDeliveryRejected] = useState(false);
-  const deliveryBlocked = useRef(false);
+  const [retryDelivery, setRetryDelivery] = useState(() => !!pendingSendRef.read());
+  const [deliveryRejected, setDeliveryRejected] = useState(() => !!pendingSendRef.read()?.rejected);
+  const deliveryBlocked = useRef(!!pendingSendRef.read()?.rejected);
   const currentDraft = useRef(draft);
   useEffect(() => { currentDraft.current = draft; }, [draft]);
-  const pendingSend = useRef<{
-    content: string;
-    replyId?: string;
-    id: string;
-  } | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -589,14 +601,14 @@ function ConversationPane({
     setEditUnavailable(false);
     unavailableEdit.current = false;
     composeBeforeEdit.current = null;
-    pendingSend.current = null;
+    pendingSendRef.write(null);
     setRetryDelivery(false);
     deliveryBlocked.current = false;
     setDeliveryRejected(false);
     originalDraftSetter.current("");
     setLoaded(true);
     setError(message);
-  }, []);
+  }, [pendingSendRef]);
   const markVisibleRead = useCallback(
     async (latest?: Message) => {
       const scroll = scrollRef.current;
@@ -670,9 +682,9 @@ function ConversationPane({
                 result.createdIds,
                 result.removedIds,
               );
-        const delivery = pendingSend.current;
+        const delivery = pendingSendRef.read();
         if (delivery && result.data.some(message => message.senderId === currentUserId && message.clientMessageId === delivery.id)) {
-          pendingSend.current = null;
+          pendingSendRef.write(null);
           setRetryDelivery(false);
           deliveryBlocked.current = false;
           setDeliveryRejected(false);
@@ -732,7 +744,7 @@ function ConversationPane({
     } finally {
       syncBusy.current = false;
     }
-  }, [conversation.id, currentUserId, markVisibleRead, clearPrivateMessages]);
+  }, [conversation.id, currentUserId, pendingSendRef, markVisibleRead, clearPrivateMessages]);
   useVisiblePolling(refresh, 3000);
 
   const older = async () => {
@@ -772,9 +784,9 @@ function ConversationPane({
     }
   };
   const send = async (withoutReply = false) => {
-    if (denied.current || unavailableEdit.current || (!draft.trim() && !pendingSend.current) || sendBusy.current || (deliveryBlocked.current && !withoutReply)) return;
+    if (denied.current || unavailableEdit.current || (!draft.trim() && !pendingSendRef.read()) || sendBusy.current || (deliveryBlocked.current && !withoutReply)) return;
     if (withoutReply) {
-      pendingSend.current = null;
+      pendingSendRef.write(null);
       setRetryDelivery(false);
       deliveryBlocked.current = false;
       setDeliveryRejected(false);
@@ -786,16 +798,17 @@ function ConversationPane({
     const content = draft.trim();
     setSending(true);
     try {
-      if (!editing && !pendingSend.current)
-        pendingSend.current = { content, replyId: withoutReply ? undefined : reply?.id, id: crypto.randomUUID() };
-      const delivery = editing ? null : pendingSend.current;
+      if (!editing && !pendingSendRef.read())
+        pendingSendRef.write({ content, replyId: withoutReply ? undefined : reply?.id, id: crypto.randomUUID() });
+      const delivery = editing ? null : pendingSendRef.read();
       const result = editing
         ? await editMessage(editing.id, currentUserId, content)
         : await sendMessage(conversation.id, currentUserId, delivery!.content, delivery!.replyId, delivery!.id);
       if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
-        if (delivery && pendingSend.current !== delivery) return;
+        if (delivery && pendingSendRef.read() !== delivery) return;
         if (delivery?.replyId && "code" in result && result.code === "BAD_REQUEST") {
+          pendingSendRef.write({ ...delivery, rejected: true });
           deliveryBlocked.current = true;
           setDeliveryRejected(true);
           setComposerNotice("Your reply was not delivered. You can send your draft without a reply.");
@@ -806,14 +819,14 @@ function ConversationPane({
           if (delivery) setRetryDelivery(true);
           if (delivery && "code" in result && ["BAD_REQUEST", "RATE_LIMITED"].includes(result.code || "") && !deliveryBlocked.current)
           {
-            pendingSend.current = null;
+            pendingSendRef.write(null);
             setRetryDelivery(false);
           }
           toast.error(result.error || "Could not send your message. Your draft is saved.");
         }
         return;
       }
-      if (delivery && pendingSend.current !== delivery) return;
+      if (delivery && pendingSendRef.read() !== delivery) return;
       if (editing) cancelEditing();
       else if (currentDraft.current.trim() === delivery!.content) {
         currentDraft.current = "";
@@ -823,7 +836,7 @@ function ConversationPane({
         setComposerNotice("");
       }
       if (!editing) {
-        pendingSend.current = null;
+        pendingSendRef.write(null);
         setRetryDelivery(false);
       }
       deliveryBlocked.current = false;
@@ -839,7 +852,7 @@ function ConversationPane({
         inputRef.current?.focus();
       });
     } catch {
-      if (mounted.current && !denied.current && generation === operationGeneration.current && (editing || pendingSend.current)) {
+      if (mounted.current && !denied.current && generation === operationGeneration.current && (editing || pendingSendRef.read())) {
         if (!editing) setRetryDelivery(true);
         setComposerNotice("Delivery is unconfirmed. Retry sends the same message; your draft is kept.");
         toast.error("Could not send your message. Your draft is saved.");
@@ -849,10 +862,13 @@ function ConversationPane({
       if (mounted.current) setSending(false);
     }
   };
+  const mutations = useRef(new Set<string>());
   const mutate = async (
+    key: string,
     operation: () => Promise<{ success: boolean; error?: string; code?: string }>,
   ) => {
-    if (!mounted.current || denied.current) return;
+    if (!mounted.current || denied.current || mutations.current.has(key)) return;
+    mutations.current.add(key);
     const generation = operationGeneration.current;
     try {
       const result = await operation();
@@ -867,6 +883,8 @@ function ConversationPane({
       if (mounted.current && !denied.current && generation === operationGeneration.current) refreshInbox();
     } catch {
       if (mounted.current && !denied.current && generation === operationGeneration.current) toast.error("Could not update message.");
+    } finally {
+      mutations.current.delete(key);
     }
   };
   const meta = conversationMeta(conversation, currentUserId);
@@ -969,7 +987,7 @@ function ConversationPane({
               index === 0 || messages[index - 1].senderId !== message.senderId
             }
             onReply={(value) => {
-              if (sendBusy.current || pendingSend.current) return;
+              if (sendBusy.current || pendingSendRef.read()) return;
               if (composeBeforeEdit.current) {
                 setDraft(composeBeforeEdit.current.draft);
                 composeBeforeEdit.current = null;
@@ -983,7 +1001,7 @@ function ConversationPane({
               inputRef.current?.focus();
             }}
             onEdit={(value) => {
-              if (sendBusy.current || pendingSend.current) return;
+              if (sendBusy.current || pendingSendRef.read()) return;
               if (!composeBeforeEdit.current)
                 composeBeforeEdit.current = { draft, reply };
               setComposerNotice("");
@@ -996,10 +1014,10 @@ function ConversationPane({
               inputRef.current?.focus();
             }}
             onDelete={(value) =>
-              void mutate(() => deleteMessage(value.id, currentUserId))
+              void mutate(`delete:${value.id}`, () => deleteMessage(value.id, currentUserId))
             }
             onReact={(id, emoji) =>
-              void mutate(() => reactToMessage(id, currentUserId, emoji))
+              void mutate(JSON.stringify(["reaction", id, emoji]), () => reactToMessage(id, currentUserId, emoji))
             }
             onReport={setReportingMessage}
           />

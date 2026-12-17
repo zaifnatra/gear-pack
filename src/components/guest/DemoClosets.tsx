@@ -1,6 +1,6 @@
 "use client";
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { publicAsset } from "@/lib/public-assets";
 import { closetGear, type ClosetGear } from "@/lib/demo-closets";
 export { closetGear };
@@ -100,11 +100,15 @@ export function DemoTripBuilder({
   const [step, setStep] = useState<"friends" | "gear">("friends");
   const [friends, setFriends] = useState(initialFriends);
   const [items, setItems] = useState<string[]>([]);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    stepHeading.current?.focus();
+  }, [step]);
   const available = closetGear.filter((item) => friends.includes(item.owner));
   return (
     <section className="max-w-3xl">
       <div className="mb-7 flex items-center justify-between">
-        <h2 className="font-heading text-xl font-medium">
+        <h2 ref={stepHeading} tabIndex={-1} className="font-heading text-xl font-medium outline-none">
           {step === "friends" ? "Who’s coming?" : "Choose from their closets"}
         </h2>
         <button onClick={onCancel} className="text-sm text-neutral-500">
