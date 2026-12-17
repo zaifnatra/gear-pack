@@ -1,7 +1,7 @@
 "use client";
 
 import type { TripClosetItem } from "@/lib/services/tripGear";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { addMultipleGearToTrip, getTripClosetGear } from "@/app/actions/tripGear";
 import { Modal } from "@/components/ui/Modal";
 import { useRouter } from "next/navigation";
@@ -16,7 +16,11 @@ interface AddTripGearModalProps {
   existingGearIds?: string[];
 }
 
-export function AddTripGearModal({
+export function AddTripGearModal(props: AddTripGearModalProps) {
+  return <AddTripGearSession key={JSON.stringify([props.tripId, props.userId, props.isShared ?? true])} {...props} />;
+}
+
+function AddTripGearSession({
   isOpen,
   onClose,
   tripId,
@@ -32,6 +36,14 @@ export function AddTripGearModal({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const busy = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const [previousOpen, setPreviousOpen] = useState(isOpen);
   if (isOpen !== previousOpen) {
@@ -50,20 +62,23 @@ export function AddTripGearModal({
         if (!active) return;
         if (res.success && res.data) {
           setGear(res.data);
-          setError("");
-        } else setError(res.error || "Could not load crew closets.");
+          setLoadError("");
+        } else setLoadError(res.error || "Could not load crew closets.");
         setLoading(false);
       })
       .catch(() => {
         if (active) {
-          setError("Could not load crew closets. Try again.");
+          setLoadError("Could not load crew closets. Try again.");
           setLoading(false);
         }
       });
     return () => {
       active = false;
     };
-  }, [isOpen, tripId, isShared]);
+  }, [isOpen, tripId, isShared, retry]);
+
+  const availableIds = new Set(gear.filter(item => !existingGearIds.includes(item.id)).map(item => item.id));
+  const selectedGearIds = [...selectedIds].filter(id => availableIds.has(id));
 
   const closetOwners = Array.from(new Map(gear.map(item => [item.userId, item.user])).values());
   const filteredGear = gear.filter(
@@ -75,6 +90,7 @@ export function AddTripGearModal({
   );
 
   const toggleSelection = (id: string) => {
+    if (busy.current || !availableIds.has(id)) return;
     const newSet = new Set(selectedIds);
     if (newSet.has(id)) {
       newSet.delete(id);
@@ -85,25 +101,29 @@ export function AddTripGearModal({
   };
 
   const handleAdd = async () => {
-    if (selectedIds.size === 0) return;
+    if (busy.current || loading || loadError || selectedGearIds.length === 0) return;
 
+    busy.current = true;
     setAdding(true);
+    setError("");
     try {
       const res = await addMultipleGearToTrip(
         tripId,
-        Array.from(selectedIds),
+        selectedGearIds,
         userId,
         isShared,
       );
+      if (!mounted.current) return;
       if (res.success) {
         router.refresh();
         onClose();
         setSelectedIds(new Set());
       } else setError(res.error || "Failed to add gear");
     } catch {
-      setError("Could not add gear. Try again.");
+      if (mounted.current) setError("Could not add gear. Try again.");
     } finally {
-      setAdding(false);
+      busy.current = false;
+      if (mounted.current) setAdding(false);
     }
   };
 
@@ -112,19 +132,20 @@ export function AddTripGearModal({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => { if (!busy.current) onClose(); }}
       title={isShared ? "Add shared gear" : "Add my gear"}
     >
       <p className="mb-4 text-sm text-neutral-500">
         {isShared ? "Choose what to take from your crew’s closets." : "Choose from your closet."} Items already on this trip are hidden.
       </p>
-      {error && (
+      {(error || loadError) && (
         <p role="alert" className="mb-4 text-sm text-red-600">
-          {error}
+          {loadError || error}
         </p>
       )}
+      {loadError && !loading && <button type="button" className="secondary-button mb-4" onClick={() => { setLoading(true); setLoadError(""); setRetry(value => value + 1); }}>Retry loading closets</button>}
       {isShared && closetOwners.length > 1 && (
-        <select aria-label="Choose a closet" className="field mb-3" value={closetOwner} onChange={event => setClosetOwner(event.target.value)}>
+        <select disabled={adding || loading || !!loadError} aria-label="Choose a closet" className="field mb-3" value={closetOwner} onChange={event => setClosetOwner(event.target.value)}>
           <option value="">All crew closets</option>
           {closetOwners.map(owner => <option key={owner.id} value={owner.id}>{owner.id === userId ? "My closet" : `${owner.fullName || owner.username}’s closet`}</option>)}
         </select>
@@ -133,6 +154,7 @@ export function AddTripGearModal({
         <input
           aria-label={isShared ? "Search crew closets" : "Search your closet"}
           type="search"
+          disabled={adding || loading || !!loadError}
           placeholder="Search for tent, stove, etc..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -146,7 +168,7 @@ export function AddTripGearModal({
           <div className="flex h-full items-center justify-center text-sm text-neutral-500 animate-pulse">
             Loading closet...
           </div>
-        ) : filteredGear.length === 0 ? (
+        ) : loadError ? null : filteredGear.length === 0 ? (
           <div className="flex h-full items-center justify-center text-sm text-neutral-500">
             <div className="text-center">
               {search
@@ -226,19 +248,20 @@ export function AddTripGearModal({
 
       <div className="flex justify-end gap-3">
         <button
-          onClick={onClose}
+          disabled={adding}
+          onClick={() => { if (!busy.current) onClose(); }}
           className="rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
         >
           Cancel
         </button>
         <button
           onClick={handleAdd}
-          disabled={selectedIds.size === 0 || adding}
+          disabled={selectedGearIds.length === 0 || adding || loading || !!loadError}
           className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {adding
             ? "Adding..."
-            : `Add ${selectedIds.size} Item${selectedIds.size !== 1 ? "s" : ""}`}
+            : `Add ${selectedGearIds.length} Item${selectedGearIds.length !== 1 ? "s" : ""}`}
         </button>
       </div>
     </Modal>

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TripPlanReview } from '@/components/trips/TripPlanReview'
 import { saveDemoTrip, getDemoTripSnapshot } from '@/lib/demo-trip'
@@ -12,6 +12,41 @@ const friendId = 'a8e9ae3c-d714-4240-a4fd-6d82e38a15d7'
 const base = { success: true as const, mode: 'demo' as const, source: null, friends: [{ id: friendId, username: 'maya', fullName: 'Maya', avatarUrl: null }], items: [{ gearId, name: 'My real tent', ownerId, ownerName: 'You', quantity: 1, isShared: true, joined: true }] }
 beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); saveDemoTrip(null); mocks.create.mockResolvedValue({ success: true, tripId: 'created-trip' }); mocks.apply.mockResolvedValue({ success: true, tripId: 'kit-trip' }) })
 describe('trip plan review', () => {
+  it('ignores a previous source review completion after opening a different source trip', async () => {
+    let finish!: (value: { success: true; tripId: string }) => void
+    mocks.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const context = { ...base, mode: 'reuse' as const, source: { id: 'first-source', name: 'First weekend' } }
+    const view = render(<TripPlanReview context={context} />)
+    fireEvent.change(screen.getByLabelText('New trip date'), { target: { value: '2027-04-01' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Create reviewed trip' }))
+    view.rerender(<TripPlanReview context={{ ...context, source: { id: 'second-source', name: 'Second weekend' } }} />)
+    await act(async () => finish({ success: true, tripId: 'first-created' }))
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.refresh).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Trip name')).toHaveValue('Second weekend')
+    expect(screen.getByLabelText('Trip name')).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Saved' })).not.toBeInTheDocument()
+  })
+  it('locks review choices while saving and preserves the submitted draft after failure', async () => {
+    let finish!: (value: { success: false; error: string }) => void
+    mocks.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const context = { ...base, mode: 'reuse' as const, source: { id: 'source-trip', name: 'Old weekend' } }
+    const view = render(<TripPlanReview context={context} />)
+    fireEvent.change(screen.getByLabelText('New trip date'), { target: { value: '2027-04-01' } })
+    await userEvent.click(screen.getByRole('checkbox', { name: /My real tent/ }))
+    const form = view.container.querySelector('form')!
+    act(() => { fireEvent.submit(form); fireEvent.submit(form) })
+    expect(mocks.create).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('Trip name')).toBeDisabled()
+    expect(screen.getByLabelText('New trip date')).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: 'Maya' })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /My real tent/ })).toBeDisabled()
+    await act(async () => finish({ success: false, error: 'Try again' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Try again')
+    expect(screen.getByLabelText('Trip name')).toHaveValue('Old weekend')
+    expect(screen.getByRole('checkbox', { name: /My real tent/ })).toBeChecked()
+    expect(screen.getByLabelText('Trip name')).toBeEnabled()
+  })
   it('maps demo labels explicitly to real gear and clears the demo only after successful creation', async () => {
     saveDemoTrip({ friends: ['Alex'], items: [{ id: 'tent', carrier: 'Alex', packed: true }] })
     mocks.create.mockResolvedValueOnce({ success: false, error: 'Friendship changed. Review again.' })

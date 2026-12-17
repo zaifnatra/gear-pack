@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -11,6 +11,63 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: mocks.refresh }),
 }));
 import { AddTripGearModal } from "../AddTripGearModal";
+it("keeps pending gear additions open and submits the selected gear only once", async () => {
+  let finish!: (value: { success: false; error: string }) => void;
+  mocks.add.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const close = vi.fn();
+  render(<AddTripGearModal isOpen onClose={close} tripId="trip" userId="owner" />);
+  await userEvent.click(await screen.findByRole("button", { name: /New stove/ }));
+  const add = screen.getByRole("button", { name: "Add 1 Item" });
+  act(() => { fireEvent.click(add); fireEvent.click(add); });
+  expect(mocks.add).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByRole("button", { name: "Close" }));
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Search crew closets")).toBeDisabled();
+  await act(async () => finish({ success: false, error: "Try again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+  expect(screen.getByRole("button", { name: /New stove/ })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Add 1 Item" })).toBeEnabled();
+});
+it("retries a failed closet load without claiming the closet is empty", async () => {
+  mocks.get.mockRejectedValueOnce(new Error("offline"));
+  render(<AddTripGearModal isOpen onClose={vi.fn()} tripId="trip" userId="owner" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load");
+  expect(screen.queryByText("No gear available from your crew yet.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Add gear to your closet" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Retry loading closets" }));
+  expect(await screen.findByRole("button", { name: /New stove/ })).toBeEnabled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+it("drops selections when the active trip changes", async () => {
+  const props = { isOpen: true, onClose: vi.fn(), userId: "owner" };
+  const view = render(<AddTripGearModal {...props} tripId="first" />);
+  await userEvent.click(await screen.findByRole("button", { name: /New stove/ }));
+  view.rerender(<AddTripGearModal {...props} tripId="second" />);
+  await waitFor(() => expect(mocks.get).toHaveBeenCalledWith("second", true));
+  expect(screen.getByRole("button", { name: "Add 0 Items" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /New stove/ })).toHaveAttribute("aria-pressed", "false");
+});
+it("removes selections already added by refreshed trip data", async () => {
+  const props = { isOpen: true, onClose: vi.fn(), userId: "owner", tripId: "trip" };
+  const view = render(<AddTripGearModal {...props} />);
+  await userEvent.click(await screen.findByRole("button", { name: /New stove/ }));
+  view.rerender(<AddTripGearModal {...props} existingGearIds={["stove"]} />);
+  expect(screen.getByRole("button", { name: "Add 0 Items" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /New stove/ })).not.toBeInTheDocument();
+});
+it("does not let a previous trip's pending completion close the new trip picker", async () => {
+  let finish!: (value: { success: true }) => void;
+  mocks.add.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const props = { isOpen: true, onClose: vi.fn(), userId: "owner" };
+  const view = render(<AddTripGearModal {...props} tripId="first" />);
+  await userEvent.click(await screen.findByRole("button", { name: /New stove/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Add 1 Item" }));
+  view.rerender(<AddTripGearModal {...props} tripId="second" />);
+  await act(async () => finish({ success: true }));
+  expect(props.onClose).not.toHaveBeenCalled();
+  expect(mocks.refresh).not.toHaveBeenCalled();
+});
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.get.mockResolvedValue({
