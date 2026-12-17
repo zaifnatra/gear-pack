@@ -62,3 +62,7 @@ The security migration enables RLS and revokes browser-role/PUBLIC access to app
 ## Verification limits
 
 See [QA.md](QA.md) for the latest automated and browser results. Backend services/API handlers use real isolated PostgreSQL fixtures; provider-dependent operations are mocked. Component tests exercise chat and notification interactions, race/failure cases, and the guest planner. Live multi-account browser messaging, OAuth, email, storage policies, and actual PackBot responses cannot be verified without a configured staging environment. The initial pass was local; the subsequent launch preparation is recorded in QA.md.
+
+## Trip page query measurement — December 17
+
+A disposable transaction with 30,000 accepted trips measured the new trip feed's SQL using EXPLAIN ANALYZE: counts 39.53 ms, all page 43.47 ms, upcoming page 37.10 ms, selective search 33.23 ms. Existing participant and trip indexes were used. Top-N sorts used 41 KB and 32 KB without disk spills; all fixture writes were rolled back. These are single local warm-cache measurements, not production latency or a sustained load test. No additional index was justified by this run.

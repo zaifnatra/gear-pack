@@ -1,5 +1,7 @@
 ## Current verification — December 17, 2026
 
+PR #60 merged as `aa7d2b8` and deployed. Local suites passed 890 client/unit tests and 645 server tests; build, TypeScript, lint and CI passed. Expanded production verification passed 197 checks and 14 public paths, preserving all 60 original core records with no temporary accounts left.
+
 PR #59 merged as `3a99b0d` and deployed. Local suites passed 868 client/unit tests and 635 server tests before the additional 11-test kit selection fix. Build, TypeScript, lint and updated GitHub CI passed. Production verification passed 197 integration checks and 14 public paths, with all 60 original core records retained and zero temporary accounts.
 
 PR #58 merged as `572ce03` and deployed. Final local suites passed 843 client/unit tests and 626 server tests; build and CI passed. Expanded production verification passed 197 checks including trip/notification paging contracts, plus 14 public paths, with the same retention result.
@@ -10,7 +12,7 @@ PR #56 merged as `151c991` and deployed to the canonical production site. The re
 
 PR #55 passed 189 production integration checks and 14 public path checks. Cleanup preserved all 60 pre-existing core records and left zero temporary accounts. Hosted Storage lifecycle protection separately passed 16 deletion-state and late-upload checks.
 
-**Unresolved browser result:** the current in-app browser renders the demo and can load routes, but several button clicks leave the visible state unchanged, including demo navigation and trip entry. The signed-in trip controls showed the same symptom. No source cause or console error has been established; compiler-transformed component tests passed. These controls need an independent real-browser check before claiming all live interactions work.
+**Unresolved browser result:** the current in-app browser renders the demo and can load routes, but several button clicks leave the visible state unchanged, including demo navigation and trip entry. The signed-in trip controls showed the same symptom. No source cause or console error has been established; compiler-transformed component tests and a temporary SSR hydration/navigation test passed. Independent Chrome native control also timed out. These controls need an independent real-browser check before claiming all live interactions work.
 
 Public email confirmation and password-recovery delivery remain unverified with a controlled mailbox. PackBot remains unavailable by request because its configured provider credentials are rejected. Provider-side conversation deletion and sustained production load remain outside the verified coverage.
 
