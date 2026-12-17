@@ -14,7 +14,6 @@ import {
   NotificationType,
 } from "@prisma/client";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { getFriends } from "./social";
 import { lockFriendshipPair } from "./friendship-lock";
 
 function tripForViewer<T extends { organizerId: string }>(
@@ -58,7 +57,11 @@ export async function createTrip(userId: string, data: TripInput) {
       endDate: data.endDate ? serializeDate(data.endDate) : undefined,
     });
     if (!parsed.success)
-      return { success: false, error: parsed.error.issues[0].message };
+      return {
+        success: false,
+        data: undefined,
+        error: parsed.error.issues[0].message,
+      };
     data = parsed.data;
     const { allowed } = await checkRateLimit(
       `trip:${userId}`,
@@ -68,42 +71,58 @@ export async function createTrip(userId: string, data: TripInput) {
     if (!allowed) {
       return {
         success: false,
+        data: undefined,
         error:
           "You have created too many trips recently. Please wait before creating another.",
       };
     }
 
-    const trip = await prisma.trip.create({
-      data: {
-        organizer: { connect: { id: userId } },
-        name: data.name,
-        location: data.location || null,
-        latitude: parsed.data.latitude ?? null,
-        longitude: parsed.data.longitude ?? null,
-        startDate: new Date(data.startDate),
-        endDate: data.endDate ? new Date(data.endDate) : null,
-        type: data.type,
-        difficulty: data.difficulty,
-        distance: data.distance ?? null,
-        elevationGain: data.elevationGain ?? null,
-        description: data.description || null,
-        externalUrl: data.externalUrl || null,
-        visibility: data.visibility || "FRIENDS_ONLY",
+    return await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+      if (
+        await tx.accountDeletionJob.findUnique({
+          where: { userId },
+          select: { id: true },
+        })
+      )
+        return {
+          success: false,
+          data: undefined,
+          error: "This account is being removed.",
+          code: "FORBIDDEN" as const,
+        };
+      const trip = await tx.trip.create({
+        data: {
+          organizer: { connect: { id: userId } },
+          name: data.name,
+          location: data.location || null,
+          latitude: parsed.data.latitude ?? null,
+          longitude: parsed.data.longitude ?? null,
+          startDate: new Date(data.startDate),
+          endDate: data.endDate ? new Date(data.endDate) : null,
+          type: data.type,
+          difficulty: data.difficulty,
+          distance: data.distance ?? null,
+          elevationGain: data.elevationGain ?? null,
+          description: data.description || null,
+          externalUrl: data.externalUrl || null,
+          visibility: data.visibility || "FRIENDS_ONLY",
 
-        // Add organizer as a participant automatically
-        participants: {
-          create: {
-            userId: userId,
-            role: "ORGANIZER",
-            status: "ACCEPTED",
+          // Add organizer as a participant automatically
+          participants: {
+            create: {
+              userId: userId,
+              role: "ORGANIZER",
+              status: "ACCEPTED",
+            },
           },
         },
-      },
+      });
+      return { success: true, data: trip };
     });
-    return { success: true, data: trip };
   } catch (error) {
     console.error("Failed to create trip:", error);
-    return { success: false, error: "Failed to create trip" };
+    return { success: false, data: undefined, error: "Failed to create trip" };
   }
 }
 
@@ -653,43 +672,60 @@ export async function deleteTrip(tripId: string, userId: string) {
 
 export async function getFriendTrips(userId: string) {
   try {
-    // Use the same either-direction block rule as friends' closet access.
-    const friends = await getFriends(userId);
-    if (!friends.success || !friends.data)
-      return { success: false, error: "Failed to get friend trips" };
-    const friendIds = friends.data.map((friend) => friend.id);
-
-    if (friendIds.length === 0) {
-      return { success: true, data: [] };
-    }
-
-    // 2. Get trips organized by friends that are not PRIVATE
-    const trips = await prisma.trip.findMany({
-      where: {
-        organizerId: { in: friendIds },
-        visibility: { not: "PRIVATE" },
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return {
+            success: false,
+            data: undefined,
+            error: "This account is being removed.",
+            code: "FORBIDDEN" as const,
+          };
+        const eligible = await tx.$queryRaw<{ id: string }[]>`
+        SELECT t.id FROM "Trip" t
+        WHERE t."organizerId" <> ${userId} AND t.visibility <> 'PRIVATE'
+          AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" d WHERE d."userId" = t."organizerId")
+          AND EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'ACCEPTED'
+            AND ((f."userId" = ${userId} AND f."friendId" = t."organizerId") OR (f."friendId" = ${userId} AND f."userId" = t."organizerId")))
+          AND NOT EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'BLOCKED'
+            AND ((f."userId" = ${userId} AND f."friendId" = t."organizerId") OR (f."friendId" = ${userId} AND f."userId" = t."organizerId")))
+        ORDER BY t."startDate" DESC, t.id DESC LIMIT 20
+      `;
+        const trips = await tx.trip.findMany({
+          where: { id: { in: eligible.map((row) => row.id) } },
+          include: {
+            organizer: {
+              select: {
+                id: true,
+                fullName: true,
+                username: true,
+                avatarUrl: true,
+              },
+            },
+            _count: { select: { participants: true } },
+          },
+          orderBy: [{ startDate: "desc" }, { id: "desc" }],
+          take: 20,
+        });
+        return {
+          success: true,
+          data: trips.map((trip) => tripForViewer(trip, userId)),
+        };
       },
-      include: {
-        organizer: {
-          select: { id: true, fullName: true, username: true, avatarUrl: true },
-        },
-        _count: {
-          select: { participants: true },
-        },
-      },
-      orderBy: {
-        startDate: "desc", // Most recent created/starting
-      },
-      take: 20,
-    });
-
-    return {
-      success: true,
-      data: trips.map((trip) => tripForViewer(trip, userId)),
-    };
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch (error) {
     console.error("Failed to get friend trips:", error);
-    return { success: false, error: "Failed to get friend trips" };
+    return {
+      success: false,
+      data: undefined,
+      error: "Failed to get friend trips",
+    };
   }
 }
 

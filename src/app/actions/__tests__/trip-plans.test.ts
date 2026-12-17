@@ -240,6 +240,96 @@ describe("reviewed demo import and reusable crew kits", () => {
       ).success,
     ).toBe(false);
   });
+  it.each(["PENDING", "RUNNING", "FAILED", "COMPLETE"] as const)(
+    "denies reviewed import retries and kit cleanup during %s deletion",
+    async (status) => {
+      const reviewed = input();
+      const created = await createReviewedTrip(owner.id, reviewed);
+      expect(created.success).toBe(true);
+      if (!created.success) throw new Error("fixture import failed");
+      const kit = [
+        { gearId: ownGear.id, ownerId: owner.id, quantity: 1, isShared: true },
+      ];
+      await prisma.trip.update({
+        where: { id: created.tripId },
+        data: { plannedKit: kit },
+      });
+      await prisma.accountDeletionJob.create({
+        data: { userId: owner.id, status },
+      });
+      expect(await createReviewedTrip(owner.id, reviewed)).toMatchObject({
+        success: false,
+        code: "FORBIDDEN",
+      });
+      expect(await createReviewedTrip(owner.id, input())).toMatchObject({
+        success: false,
+        code: "FORBIDDEN",
+      });
+      expect(
+        await applyPlannedKit(owner.id, created.tripId, [ownGear.id]),
+      ).toMatchObject({ success: false, code: "FORBIDDEN" });
+      expect(
+        (await prisma.trip.findUniqueOrThrow({ where: { id: created.tripId } }))
+          .plannedKit,
+      ).toEqual(kit);
+      expect(
+        await prisma.trip.count({
+          where: { organizerId: owner.id, name: "Reviewed trip" },
+        }),
+      ).toBe(1);
+    },
+  );
+
+  it("rechecks deletion intent after waiting to finish an already applied kit", async () => {
+    const reviewed = input();
+    const created = await createReviewedTrip(owner.id, reviewed);
+    if (!created.success) throw new Error("fixture import failed");
+    const kit = [
+      { gearId: ownGear.id, ownerId: owner.id, quantity: 1, isShared: true },
+    ];
+    await prisma.trip.update({
+      where: { id: created.tripId },
+      data: { plannedKit: kit },
+    });
+    const connection = new URL(process.env.DATABASE_URL!);
+    const pool = new Pool({ connectionString: connection.toString(), max: 1 });
+    const blocker = await pool.connect();
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+        created.tripId,
+      ]);
+      const pending = applyPlannedKit(owner.id, created.tripId, [ownGear.id]);
+      await vi.waitFor(
+        async () => {
+          await blocker.query("SELECT pg_stat_clear_snapshot()");
+          const waiting = await blocker.query(
+            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name='gearpack' AND wait_event='advisory' AND query LIKE '%hashtext%'",
+          );
+          expect(waiting.rows[0].n).toBeGreaterThan(0);
+        },
+        { timeout: 5000 },
+      );
+      await blocker.query(
+        'INSERT INTO "AccountDeletionJob" (id,"userId",status,"updatedAt") VALUES ($1,$2,$3,now())',
+        [randomUUID(), owner.id, "FAILED"],
+      );
+      await blocker.query("COMMIT");
+      expect(await pending).toMatchObject({
+        success: false,
+        code: "FORBIDDEN",
+      });
+      expect(
+        (await prisma.trip.findUniqueOrThrow({ where: { id: created.tripId } }))
+          .plannedKit,
+      ).toEqual(kit);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+      await pool.end();
+    }
+  });
+
   it("retains friend kit proposals until they join and starts fresh commitments", async () => {
     const result = await createReviewedTrip(
       owner.id,

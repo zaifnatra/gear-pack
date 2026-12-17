@@ -234,36 +234,38 @@ export async function respondToFriendRequest(
 
 export async function getFriends(userId: string) {
   try {
-    if (
-      await prisma.accountDeletionJob.findUnique({
-        where: { userId },
-        select: { id: true },
-      })
-    )
-      return {
-        success: false,
-        data: undefined,
-        error: "This account is being removed.",
-        code: "FORBIDDEN" as const,
-      };
-    const friends = await prisma.$queryRaw<
-      {
-        id: string;
-        username: string;
-        fullName: string | null;
-        avatarUrl: string | null;
-      }[]
-    >`
-      SELECT u.id, u.username, u."fullName", u."avatarUrl" FROM "User" u
-      WHERE u.id <> ${userId}
-        AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" d WHERE d."userId" = u.id)
-        AND EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'ACCEPTED'
-          AND ((f."userId" = ${userId} AND f."friendId" = u.id) OR (f."friendId" = ${userId} AND f."userId" = u.id)))
-        AND NOT EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'BLOCKED'
-          AND ((f."userId" = ${userId} AND f."friendId" = u.id) OR (f."friendId" = ${userId} AND f."userId" = u.id)))
-      ORDER BY u.username, u.id
-    `;
-    return { success: true, data: friends };
+    return await prisma.$transaction(async tx => {
+      if (
+        await tx.accountDeletionJob.findUnique({
+          where: { userId },
+          select: { id: true },
+        })
+      )
+        return {
+          success: false,
+          data: undefined,
+          error: "This account is being removed.",
+          code: "FORBIDDEN" as const,
+        };
+      const friends = await tx.$queryRaw<
+        {
+          id: string;
+          username: string;
+          fullName: string | null;
+          avatarUrl: string | null;
+        }[]
+      >`
+        SELECT u.id, u.username, u."fullName", u."avatarUrl" FROM "User" u
+        WHERE u.id <> ${userId}
+          AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" d WHERE d."userId" = u.id)
+          AND EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'ACCEPTED'
+            AND ((f."userId" = ${userId} AND f."friendId" = u.id) OR (f."friendId" = ${userId} AND f."userId" = u.id)))
+          AND NOT EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'BLOCKED'
+            AND ((f."userId" = ${userId} AND f."friendId" = u.id) OR (f."friendId" = ${userId} AND f."userId" = u.id)))
+        ORDER BY u.username, u.id
+      `;
+      return { success: true, data: friends };
+    }, { isolationLevel: "RepeatableRead" });
   } catch (error) {
     console.error("Get friends error:", error);
     return {

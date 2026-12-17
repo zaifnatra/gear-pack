@@ -1,9 +1,7 @@
 import { prisma } from '@/lib/prisma'
 import { ReportTargetType, ReportStatus, type Prisma } from '@prisma/client'
 import { checkRateLimit } from '@/lib/rate-limit'
-import { canAccessMessage } from './messages'
-import { canViewTrip } from './tripAccess'
-import { areFriends } from './social'
+import { visibleTripsWhere } from './tripAccess'
 import { z } from 'zod'
 import { lockFriendshipPair } from './friendship-lock'
 
@@ -16,31 +14,68 @@ export type ReportInput = z.infer<typeof ReportInputSchema>
 export const ReportStatusSchema = z.enum(ReportStatus)
 const publicIdentity = { id: true, username: true, fullName: true, avatarUrl: true } as const
 
-/** Moderator access is server-configured and denied when no immutable IDs are listed. */
-export async function isModerator(userId: string) {
+type ModerationDb = Prisma.TransactionClient
+
+async function lockAccounts(tx: ModerationDb, ids: string[]) {
+  for (const id of [...new Set(ids)].sort())
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${id}`}, 0))`
+}
+async function accountActive(tx: ModerationDb, userId: string) {
+  return !(await tx.accountDeletionJob.findUnique({ where: { userId }, select: { id: true } })) &&
+    !!(await tx.user.findUnique({ where: { id: userId }, select: { id: true } }))
+}
+async function moderatorActive(tx: ModerationDb, userId: string) {
   const configured = (process.env.GEARPACK_MODERATOR_IDS ?? '').split(',').map(id => id.trim()).filter(Boolean)
-  if (!configured.includes(userId)) return false
-  try { return !!(await prisma.user.findUnique({ where: { id: userId }, select: { id: true } })) }
+  return configured.includes(userId) && await accountActive(tx, userId)
+}
+
+/** Moderator access is server-configured and denied once deletion intent exists. */
+export async function isModerator(userId: string) {
+  try { return await moderatorActive(prisma, userId) }
   catch { return false }
 }
 
-async function canReportTarget(reporterId: string, input: ReportInput) {
+async function canReportTarget(tx: ModerationDb, reporterId: string, input: ReportInput) {
   switch (input.targetType) {
     case 'USER':
-      return input.targetId !== reporterId && !!(await prisma.user.findUnique({ where: { id: input.targetId }, select: { id: true } }))
+      return input.targetId !== reporterId && !!(await tx.user.findUnique({ where: { id: input.targetId }, select: { id: true } }))
     case 'MESSAGE': {
-      const message = await prisma.message.findUnique({ where: { id: input.targetId }, select: { deletedAt: true, senderId: true } })
-      return !!message && !message.deletedAt && message.senderId !== reporterId && await canAccessMessage(input.targetId, reporterId)
+      // Read mutable message and conversation access together at the report's
+      // serialization point, without reversing the inbox/account lock order.
+      const message = await tx.message.findFirst({ where: {
+        id: input.targetId, deletedAt: null, senderId: { not: reporterId },
+        conversation: {
+          participants: { some: { userId: reporterId } },
+          AND: [
+            { OR: [{ tripId: null }, { trip: { participants: { some: { userId: reporterId, status: 'ACCEPTED' } } } }] },
+            { OR: [{ isGroup: true }, { participants: { none: { user: {
+              OR: [
+                { sentRequests: { some: { friendId: reporterId, status: 'BLOCKED' } } },
+                { receivedRequests: { some: { userId: reporterId, status: 'BLOCKED' } } },
+              ],
+            } } } }] },
+          ],
+        },
+      }, select: { id: true } })
+      return !!message
     }
-    case 'TRIP': return await canViewTrip(input.targetId, reporterId)
-    case 'GEAR_ITEM': {
-      const gear = await prisma.gearItem.findUnique({ where: { id: input.targetId }, select: { userId: true } })
-      return !!gear && await areFriends(reporterId, gear.userId)
-    }
-    case 'MARKETPLACE_LISTING': {
-      const listing = await prisma.marketplaceListing.findUnique({ where: { id: input.targetId }, select: { sellerId: true, status: true } })
-      return !!listing && (listing.sellerId === reporterId || listing.status !== 'WITHDRAWN')
-    }
+    case 'TRIP': return (await tx.trip.count({ where: { id: input.targetId, AND: [visibleTripsWhere(reporterId)] } })) > 0
+    case 'GEAR_ITEM':
+      return !!(await tx.gearItem.findFirst({ where: { id: input.targetId, OR: [
+        { userId: reporterId },
+        { user: {
+          AND: [
+            { OR: [
+              { sentRequests: { some: { friendId: reporterId, status: 'ACCEPTED' } } },
+              { receivedRequests: { some: { userId: reporterId, status: 'ACCEPTED' } } },
+            ] },
+            { sentRequests: { none: { friendId: reporterId, status: 'BLOCKED' } } },
+            { receivedRequests: { none: { userId: reporterId, status: 'BLOCKED' } } },
+          ],
+        } },
+      ] }, select: { id: true } }))
+    case 'MARKETPLACE_LISTING':
+      return !!(await tx.marketplaceListing.findFirst({ where: { id: input.targetId, OR: [{ sellerId: reporterId }, { status: { not: 'WITHDRAWN' } }] }, select: { id: true } }))
   }
 }
 
@@ -50,9 +85,11 @@ export async function createReport(reporterId: string, input: ReportInput): Prom
   try {
     const { allowed } = await checkRateLimit(`report:${reporterId}`, 10, 24 * 60 * 60 * 1000)
     if (!allowed) return { success: false, error: 'You have submitted too many reports recently. Please try again later.' }
-    if (!(await canReportTarget(reporterId, parsed.data))) return { success: false, error: 'This content is unavailable or cannot be reported from your account.' }
     return await prisma.$transaction(async tx => {
+      await lockAccounts(tx, [reporterId])
+      if (!(await accountActive(tx, reporterId))) return { success: false, error: 'This account is unavailable.', code: 'FORBIDDEN' as const }
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`report:${reporterId}:${parsed.data.targetType}:${parsed.data.targetId}`}, 0))`
+      if (!(await canReportTarget(tx, reporterId, parsed.data))) return { success: false, error: 'This content is unavailable or cannot be reported from your account.', code: 'FORBIDDEN' as const }
       const existing = await tx.report.findFirst({ where: { reporterId, targetType: parsed.data.targetType, targetId: parsed.data.targetId, status: 'OPEN' }, select: { id: true } })
       if (existing) return { success: true, data: existing }
       const report = await tx.report.create({ data: { reporterId, ...parsed.data }, select: { id: true } })
@@ -64,26 +101,26 @@ export async function createReport(reporterId: string, input: ReportInput): Prom
   }
 }
 
-async function reportedPreview(targetType: ReportTargetType, targetId: string): Promise<{ preview: string | null; targetUrl: string | null; canWithdrawListing?: boolean }> {
+async function reportedPreview(tx: ModerationDb, targetType: ReportTargetType, targetId: string): Promise<{ preview: string | null; targetUrl: string | null; canWithdrawListing?: boolean }> {
   switch (targetType) {
     case 'USER': {
-      const row = await prisma.user.findUnique({ where: { id: targetId }, select: { username: true, fullName: true } })
+      const row = await tx.user.findUnique({ where: { id: targetId }, select: { username: true, fullName: true } })
       return { preview: row ? `${row.fullName || row.username} (@${row.username})` : null, targetUrl: row ? `/dashboard/social/${targetId}/closet` : null }
     }
     case 'MESSAGE': {
-      const row = await prisma.message.findUnique({ where: { id: targetId }, select: { content: true, deletedAt: true } })
+      const row = await tx.message.findUnique({ where: { id: targetId }, select: { content: true, deletedAt: true } })
       return { preview: row ? row.deletedAt ? 'Message removed' : row.content.slice(0, 500) : null, targetUrl: null }
     }
     case 'TRIP': {
-      const row = await prisma.trip.findUnique({ where: { id: targetId }, select: { name: true } })
+      const row = await tx.trip.findUnique({ where: { id: targetId }, select: { name: true } })
       return { preview: row?.name ?? null, targetUrl: row ? `/dashboard/trips/${targetId}` : null }
     }
     case 'GEAR_ITEM': {
-      const row = await prisma.gearItem.findUnique({ where: { id: targetId }, select: { name: true } })
+      const row = await tx.gearItem.findUnique({ where: { id: targetId }, select: { name: true } })
       return { preview: row?.name ?? null, targetUrl: null }
     }
     case 'MARKETPLACE_LISTING': {
-      const row = await prisma.marketplaceListing.findUnique({ where: { id: targetId }, select: { title: true, status: true } })
+      const row = await tx.marketplaceListing.findUnique({ where: { id: targetId }, select: { title: true, status: true } })
       return { preview: row?.title ?? null, targetUrl: row && row.status !== 'WITHDRAWN' ? `/marketplace/${targetId}` : null, canWithdrawListing: !!row && (row.status === 'ACTIVE' || row.status === 'RESERVED') }
     }
   }
@@ -92,15 +129,18 @@ async function reportedPreview(targetType: ReportTargetType, targetId: string): 
 export type ModerationReport = Prisma.ReportGetPayload<{include:{reporter:{select:typeof publicIdentity}}}> & {preview:string|null;targetUrl:string|null;canWithdrawListing?:boolean}
 export async function getModerationReports(actorId: string, status: ReportStatus = 'OPEN', cursor?: string): Promise<{success:boolean;authorized:boolean;code?:"UNAVAILABLE"|"FORBIDDEN";error?:string;data?:ModerationReport[];nextCursor?:string|null;operationalCounts?:{failedAccountDeletions:number;pendingAccountDeletions:number}}> {
   try {
-    if (!(await isModerator(actorId))) return { success: false, authorized: false, error: 'Moderator access required.', code: 'FORBIDDEN' as const }
-    if (!ReportStatusSchema.safeParse(status).success || (cursor !== undefined && !z.string().min(1).max(100).safeParse(cursor).success))
-      return { success: false, authorized: true, error: 'Choose a valid queue filter.' }
-    const reports = await prisma.report.findMany({ where: { status }, include: { reporter: { select: publicIdentity } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 26, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) })
-    const data = await Promise.all(reports.slice(0, 25).map(async report => ({ ...report, ...await reportedPreview(report.targetType, report.targetId) })))
-    const jobs = await prisma.accountDeletionJob.groupBy({ by: ['status'], where: { status: { in: ['FAILED', 'PENDING', 'RUNNING'] } }, _count: { _all: true } })
-    const operationalCounts = { failedAccountDeletions: jobs.find(job => job.status === 'FAILED')?._count._all ?? 0,
-      pendingAccountDeletions: jobs.filter(job => job.status !== 'FAILED').reduce((sum, job) => sum + job._count._all, 0) }
-    return { success: true, authorized: true, data, nextCursor: reports.length > 25 ? data.at(-1)?.id ?? null : null, operationalCounts }
+    return await prisma.$transaction(async tx => {
+      await lockAccounts(tx, [actorId])
+      if (!(await moderatorActive(tx, actorId))) return { success: false, authorized: false, error: 'Moderator access required.', code: 'FORBIDDEN' as const }
+      if (!ReportStatusSchema.safeParse(status).success || (cursor !== undefined && !z.string().min(1).max(100).safeParse(cursor).success))
+        return { success: false, authorized: true, error: 'Choose a valid queue filter.' }
+      const reports = await tx.report.findMany({ where: { status }, include: { reporter: { select: publicIdentity } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 26, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) })
+      const data = await Promise.all(reports.slice(0, 25).map(async report => ({ ...report, ...await reportedPreview(tx, report.targetType, report.targetId) })))
+      const jobs = await tx.accountDeletionJob.groupBy({ by: ['status'], where: { status: { in: ['FAILED', 'PENDING', 'RUNNING'] } }, _count: { _all: true } })
+      const operationalCounts = { failedAccountDeletions: jobs.find(job => job.status === 'FAILED')?._count._all ?? 0,
+        pendingAccountDeletions: jobs.filter(job => job.status !== 'FAILED').reduce((sum, job) => sum + job._count._all, 0) }
+      return { success: true, authorized: true, data, nextCursor: reports.length > 25 ? data.at(-1)?.id ?? null : null, operationalCounts }
+    })
   } catch (error) {
     console.error('Failed to load reports:', error)
     return { success: false, authorized: true, error: 'Could not load the review queue.', code: 'UNAVAILABLE' as const }
@@ -109,13 +149,16 @@ export async function getModerationReports(actorId: string, status: ReportStatus
 
 export async function updateReportStatus(actorId: string, reportId: string, status: ReportStatus) {
   try {
-    if (!(await isModerator(actorId))) return { success: false, error: 'Moderator access required.', code: 'FORBIDDEN' as const }
-    if (!z.string().min(1).max(100).safeParse(reportId).success || !ReportStatusSchema.safeParse(status).success)
-      return { success: false, error: 'Choose a valid review status.' }
-    const report = await prisma.report.findUnique({ where: { id: reportId }, select: { id: true } })
-    if (!report) return { success: false, error: 'Report not found.' }
-    await prisma.report.update({ where: { id: reportId }, data: { status } })
-    return { success: true }
+    return await prisma.$transaction(async tx => {
+      await lockAccounts(tx, [actorId])
+      if (!(await moderatorActive(tx, actorId))) return { success: false, error: 'Moderator access required.', code: 'FORBIDDEN' as const }
+      if (!z.string().min(1).max(100).safeParse(reportId).success || !ReportStatusSchema.safeParse(status).success)
+        return { success: false, error: 'Choose a valid review status.' }
+      const report = await tx.report.findUnique({ where: { id: reportId }, select: { id: true } })
+      if (!report) return { success: false, error: 'Report not found.' }
+      await tx.report.update({ where: { id: reportId }, data: { status } })
+      return { success: true }
+    })
   } catch (error) {
     console.error('Failed to update report:', error)
     return { success: false, error: 'Could not save the review decision.', code: 'UNAVAILABLE' as const }
@@ -129,17 +172,24 @@ export async function withdrawReportedListing(actorId: string, reportId: string)
     return await prisma.$transaction(async tx => {
       const report = await tx.report.findUnique({ where: { id: reportId }, select: { targetId: true, targetType: true } })
       if (!report || report.targetType !== 'MARKETPLACE_LISTING') return { success: false, error: 'Choose a marketplace listing report.' }
-      const reference = await tx.marketplaceListing.findUnique({ where: { id: report.targetId }, select: { gearId: true } })
+      const reference = await tx.marketplaceListing.findUnique({ where: { id: report.targetId }, select: { gearId: true, sellerId: true, reservedById: true } })
+      const accountIds = [actorId, ...(reference ? [reference.sellerId, ...(reference.reservedById ? [reference.reservedById] : [])] : [])]
+      await lockAccounts(tx, accountIds)
+      if (!(await moderatorActive(tx, actorId))) return { success: false, error: 'Moderator access required.', code: 'FORBIDDEN' as const }
       if (reference?.gearId) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${reference.gearId}`}, 0))`
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:${report.targetId}`}, 0))`
       const listing = await tx.marketplaceListing.findUnique({ where: { id: report.targetId } })
       if (!listing) return { success: false, error: 'Listing not found.' }
+      if (listing.sellerId !== reference?.sellerId || listing.reservedById !== reference?.reservedById || listing.gearId !== reference?.gearId)
+        return { success: false, error: 'The listing changed. Refresh and try again.' }
       if (listing.status === 'SOLD') return { success: false, error: 'A completed sale cannot be withdrawn.' }
       if (listing.status !== 'WITHDRAWN') {
         await tx.marketplaceListing.update({ where: { id: listing.id }, data: { status: 'WITHDRAWN', reservedById: null, reservedUntil: null } })
         const recipients = [{ userId: listing.sellerId, message: `Your ${listing.title} listing was removed following review.` },
           ...(listing.reservedById ? [{ userId: listing.reservedById, message: `Your reservation for ${listing.title} was cancelled following listing review.` }] : [])]
-        await tx.notification.createMany({ data: recipients.map(recipient => ({ ...recipient, type: 'SYSTEM', sourceId: listing.id, link: '/marketplace' })) })
+        const activeRecipients = []
+        for (const recipient of recipients) if (await accountActive(tx, recipient.userId)) activeRecipients.push(recipient)
+        if (activeRecipients.length) await tx.notification.createMany({ data: activeRecipients.map(recipient => ({ ...recipient, type: 'SYSTEM', sourceId: listing.id, link: '/marketplace' })) })
       }
       await tx.report.update({ where: { id: reportId }, data: { status: 'REVIEWED' } })
       return { success: true }

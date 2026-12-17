@@ -146,7 +146,7 @@ describe("personal Basecamp actions and access", () => {
     });
     expect((await load(carrier.id)).actions).toEqual([]);
   });
-  it.each(["PENDING", "RUNNING", "FAILED"] as const)(
+  it.each(["PENDING", "RUNNING", "FAILED", "COMPLETE"] as const)(
     "does not offer commitments involving an account whose deletion is %s",
     async (status) => {
       await prisma.accountDeletionJob.create({
@@ -154,7 +154,51 @@ describe("personal Basecamp actions and access", () => {
       });
       expect((await load(carrier.id)).actions).toEqual([]);
       expect((await load(carrier.id)).friends).toEqual([]);
-      expect((await load(owner.id)).actions).toEqual([]);
+      expect((await load(carrier.id)).upcomingTrips).toEqual([]);
+      await expect(load(owner.id)).rejects.toThrow("This account is unavailable.");
+    },
+  );
+  it("rejects a removed caller before returning a personal dashboard", async () => {
+    await prisma.user.delete({ where: { id: outsider.id } });
+    await expect(load(outsider.id)).rejects.toThrow("This account is unavailable.");
+  });
+  it("fills friend cards after excluding deleting accounts before the limit", async () => {
+    await prisma.user.update({ where: { id: carrier.id }, data: { fullName: "A deleting" } });
+    await prisma.accountDeletionJob.create({ data: { userId: carrier.id, status: "COMPLETE" } });
+    const activeIds: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const friend = await createTestUser({ fullName: i < 3 ? `B active ${i}` : null });
+      activeIds.push(friend.id);
+      await prisma.friendship.create({ data: { userId: owner.id, friendId: friend.id, status: "ACCEPTED" } });
+    }
+    const result = await load(owner.id);
+    expect(result.friends).toHaveLength(4);
+    expect(result.friends.map((friend) => friend.id)).not.toContain(carrier.id);
+    expect(result.friends.slice(0, 3).map((friend) => friend.id)).toEqual(activeIds.slice(0, 3));
+    expect(result.friends[3].fullName).toBeNull();
+  });
+  it("fills upcoming trip cards after excluding deleting organizers before the limit", async () => {
+    await prisma.accountDeletionJob.create({ data: { userId: owner.id, status: "FAILED" } });
+    const activeIds: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const activeTrip = await prisma.trip.create({ data: {
+        name: `Active trip ${i}`, organizerId: outsider.id,
+        startDate: new Date(`2027-02-0${i + 2}`),
+        participants: { create: { userId: carrier.id, status: "ACCEPTED" } },
+      } });
+      activeIds.push(activeTrip.id);
+    }
+    expect((await load(carrier.id)).upcomingTrips.map((trip) => trip.id)).toEqual(activeIds);
+  });
+  it.each(["PENDING", "RUNNING", "FAILED", "COMPLETE"] as const)(
+    "does not offer a physical return involving deletion status %s",
+    async (status) => {
+      await prisma.trip.update({ where: { id: trip.id }, data: { startDate: new Date("2027-01-01") } });
+      await prisma.tripGear.update({ where: { id: row.id }, data: {
+        ownerApproval: "ACCEPTED", carrierAcceptance: "ACCEPTED", handedOverAt: new Date("2027-01-01"),
+      } });
+      await prisma.accountDeletionJob.create({ data: { userId: owner.id, status } });
+      expect((await load(carrier.id)).actions).toEqual([]);
     },
   );
   it("shows owner pickup first, then carrier packing only after the recorded handoff", async () => {
