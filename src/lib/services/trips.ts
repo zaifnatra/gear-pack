@@ -57,7 +57,11 @@ export async function createTrip(userId: string, data: TripInput) {
       endDate: data.endDate ? serializeDate(data.endDate) : undefined,
     });
     if (!parsed.success)
-      return { success: false, data: undefined, error: parsed.error.issues[0].message };
+      return {
+        success: false,
+        data: undefined,
+        error: parsed.error.issues[0].message,
+      };
     data = parsed.data;
     const { allowed } = await checkRateLimit(
       `trip:${userId}`,
@@ -73,11 +77,21 @@ export async function createTrip(userId: string, data: TripInput) {
       };
     }
 
-    return await prisma.$transaction(async tx => {
+    return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
-      if (await tx.accountDeletionJob.findUnique({ where: { userId }, select: { id: true } }))
-        return { success: false, data: undefined, error: "This account is being removed.", code: "FORBIDDEN" as const };
-        const trip = await tx.trip.create({
+      if (
+        await tx.accountDeletionJob.findUnique({
+          where: { userId },
+          select: { id: true },
+        })
+      )
+        return {
+          success: false,
+          data: undefined,
+          error: "This account is being removed.",
+          code: "FORBIDDEN" as const,
+        };
+      const trip = await tx.trip.create({
         data: {
           organizer: { connect: { id: userId } },
           name: data.name,
@@ -93,7 +107,7 @@ export async function createTrip(userId: string, data: TripInput) {
           description: data.description || null,
           externalUrl: data.externalUrl || null,
           visibility: data.visibility || "FRIENDS_ONLY",
-  
+
           // Add organizer as a participant automatically
           participants: {
             create: {
@@ -658,10 +672,21 @@ export async function deleteTrip(tripId: string, userId: string) {
 
 export async function getFriendTrips(userId: string) {
   try {
-    return await prisma.$transaction(async tx => {
-      if (await tx.accountDeletionJob.findUnique({ where: { userId }, select: { id: true } }))
-        return { success: false, data: undefined, error: "This account is being removed.", code: "FORBIDDEN" as const };
-      const eligible = await tx.$queryRaw<{ id: string }[]>`
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return {
+            success: false,
+            data: undefined,
+            error: "This account is being removed.",
+            code: "FORBIDDEN" as const,
+          };
+        const eligible = await tx.$queryRaw<{ id: string }[]>`
         SELECT t.id FROM "Trip" t
         WHERE t."organizerId" <> ${userId} AND t.visibility <> 'PRIVATE'
           AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" d WHERE d."userId" = t."organizerId")
@@ -671,20 +696,36 @@ export async function getFriendTrips(userId: string) {
             AND ((f."userId" = ${userId} AND f."friendId" = t."organizerId") OR (f."friendId" = ${userId} AND f."userId" = t."organizerId")))
         ORDER BY t."startDate" DESC, t.id DESC LIMIT 20
       `;
-      const trips = await tx.trip.findMany({
-        where: { id: { in: eligible.map(row => row.id) } },
-        include: {
-          organizer: { select: { id: true, fullName: true, username: true, avatarUrl: true } },
-          _count: { select: { participants: true } },
-        },
-        orderBy: [{ startDate: "desc" }, { id: "desc" }],
-        take: 20,
-      });
-      return { success: true, data: trips.map(trip => tripForViewer(trip, userId)) };
-    }, { isolationLevel: "RepeatableRead" });
+        const trips = await tx.trip.findMany({
+          where: { id: { in: eligible.map((row) => row.id) } },
+          include: {
+            organizer: {
+              select: {
+                id: true,
+                fullName: true,
+                username: true,
+                avatarUrl: true,
+              },
+            },
+            _count: { select: { participants: true } },
+          },
+          orderBy: [{ startDate: "desc" }, { id: "desc" }],
+          take: 20,
+        });
+        return {
+          success: true,
+          data: trips.map((trip) => tripForViewer(trip, userId)),
+        };
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch (error) {
     console.error("Failed to get friend trips:", error);
-    return { success: false, data: undefined, error: "Failed to get friend trips" };
+    return {
+      success: false,
+      data: undefined,
+      error: "Failed to get friend trips",
+    };
   }
 }
 

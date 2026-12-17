@@ -314,16 +314,30 @@ export async function createReviewedTrip(userId: string, input: unknown) {
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const data = parsed.data;
   try {
-    const previous = await prisma.trip.findUnique({
-      where: {
-        organizerId_importKey: {
-          organizerId: userId,
-          importKey: data.importKey,
+    const previous = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+      if (
+        await tx.accountDeletionJob.findUnique({
+          where: { userId },
+          select: { id: true },
+        })
+      )
+        return { denied: true as const };
+      const trip = await tx.trip.findUnique({
+        where: {
+          organizerId_importKey: {
+            organizerId: userId,
+            importKey: data.importKey,
+          },
         },
-      },
-      select: { id: true },
+        select: { id: true },
+      });
+      return { denied: false as const, trip };
     });
-    if (previous) return { success: true as const, tripId: previous.id };
+    if (previous.denied)
+      return fail("This account is being removed.", "FORBIDDEN");
+    if (previous.trip)
+      return { success: true as const, tripId: previous.trip.id };
     if (!(await checkRateLimit(`trip:${userId}`, 10, 60 * 60 * 1000)).allowed)
       return fail(
         "You have created too many trips recently. Please try later.",
@@ -331,6 +345,15 @@ export async function createReviewedTrip(userId: string, input: unknown) {
       );
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`trip-import:${userId}:${data.importKey}`}, 0))`;
+      for (const accountId of [...new Set([userId, ...data.friendIds])].sort())
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${accountId}`}, 0))`;
+      if (
+        await tx.accountDeletionJob.findUnique({
+          where: { userId },
+          select: { id: true },
+        })
+      )
+        return fail("This account is being removed.", "FORBIDDEN");
       const existing = await tx.trip.findUnique({
         where: {
           organizerId_importKey: {
@@ -345,8 +368,6 @@ export async function createReviewedTrip(userId: string, input: unknown) {
       if (Date.parse(data.trip.startDate) < Date.parse(today))
         return fail("Choose a new trip date from today onward.");
       // Match deletion and marketplace ordering: accounts, then gear, then friendships.
-      for (const accountId of [...new Set([userId, ...data.friendIds])].sort())
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${accountId}`}, 0))`;
       // Wait for gear before checking friendship. Hold each selected friendship
       // through commit so a block cannot land between validation and invitations.
       for (const gearId of [...data.gearIds].sort())
@@ -361,7 +382,6 @@ export async function createReviewedTrip(userId: string, input: unknown) {
         await tx.accountDeletionJob.findFirst({
           where: {
             userId: { in: [userId, ...data.friendIds] },
-            status: { in: ["PENDING", "RUNNING", "FAILED"] },
           },
           select: { userId: true },
         })
@@ -513,6 +533,13 @@ export async function applyPlannedKit(
   )
     return fail("Choose kit items to propose.");
   try {
+    if (
+      await prisma.accountDeletionJob.findUnique({
+        where: { userId },
+        select: { id: true },
+      })
+    )
+      return fail("This account is being removed.", "FORBIDDEN");
     const trip = await prisma.trip.findFirst({
       where: { id: tripId, organizerId: userId },
       select: {
@@ -584,8 +611,25 @@ export async function applyPlannedKit(
       }
     }
     // Remove only applied references; concurrent reviews preserve other proposals.
-    await prisma.$executeRaw`UPDATE "Trip" SET "plannedKit" = COALESCE((SELECT jsonb_agg(item) FROM jsonb_array_elements(COALESCE("plannedKit", '[]'::jsonb)) item WHERE NOT (item->>'gearId' IN (${Prisma.join(gearIds)}))), '[]'::jsonb) WHERE id = ${tripId} AND "organizerId" = ${userId}`;
-    return { success: true as const, tripId };
+    return await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tripId}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+      if (
+        await tx.accountDeletionJob.findUnique({
+          where: { userId },
+          select: { id: true },
+        })
+      )
+        return fail("This account is being removed.", "FORBIDDEN");
+      const current = await tx.trip.findFirst({
+        where: { id: tripId, organizerId: userId },
+        select: { id: true },
+      });
+      if (!current)
+        return fail("Only the organizer can review this kit.", "FORBIDDEN");
+      await tx.$executeRaw`UPDATE "Trip" SET "plannedKit" = COALESCE((SELECT jsonb_agg(item) FROM jsonb_array_elements(COALESCE("plannedKit", '[]'::jsonb)) item WHERE NOT (item->>'gearId' IN (${Prisma.join(gearIds)}))), '[]'::jsonb) WHERE id = ${tripId} AND "organizerId" = ${userId}`;
+      return { success: true as const, tripId };
+    });
   } catch {
     return fail(
       "Could not finish proposing the kit. Please retry; existing gear is kept.",
