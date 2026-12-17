@@ -13,6 +13,39 @@ const members = [{ id: "owner", name: "Alex" }, { id: "carrier", name: "Sam" }, 
 const item = { id: "tent-row", quantity: 1, carriedById: "carrier", ownerApproval: "PENDING" as const, carrierAcceptance: "PENDING" as const, handedOverAt: null, returnRequestedAt: null, returnedAt: null, gear: { name: "Tent", userId: "owner" } };
 const listItem = (changes = {}) => ({ ...item, tripId: "trip", gearId: "gear", isShared: true, isPacked: false, carrier: { id: "carrier", username: "sam", fullName: "Sam", avatarUrl: null }, gear: { ...item.gear, weightGrams: 1000, brand: null }, ...changes } as unknown as TripGearDetails);
 describe("gear assignments and physical handoffs", () => {
+  it("suppresses batched duplicate removals and permits one retry after failure", async () => {
+    let finish!: (result: { success: boolean; error?: string }) => void;
+    mocks.remove.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce({ success: true });
+    render(<TripGearList tripId="trip" currentUserId="owner" organizerId="organizer" members={members} gearList={[listItem()]} />);
+    await userEvent.click(screen.getByRole("button", { name: "Remove Tent" }));
+    const remove = screen.getByRole("button", { name: "Remove item" });
+    act(() => { fireEvent.click(remove); fireEvent.click(remove); });
+    expect(mocks.remove).toHaveBeenCalledTimes(1);
+    expect(remove).toBeDisabled();
+    await act(async () => finish({ success: false, error: "Try again" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    expect(remove).toBeEnabled();
+    await userEvent.click(remove);
+    expect(mocks.remove).toHaveBeenCalledTimes(2);
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+  it("keeps different packing rows independent while suppressing a duplicate row click", async () => {
+    let finishTent!: (result: { success: boolean }) => void;
+    let finishStove!: (result: { success: boolean }) => void;
+    mocks.packed.mockImplementationOnce(() => new Promise(resolve => { finishTent = resolve; })).mockImplementationOnce(() => new Promise(resolve => { finishStove = resolve; }));
+    const confirmed = { ownerApproval: "ACCEPTED", carrierAcceptance: "ACCEPTED", carriedById: "owner" };
+    render(<TripGearList tripId="trip" currentUserId="owner" organizerId="organizer" members={members} gearList={[listItem(confirmed), listItem({ ...confirmed, id: "stove-row", gear: { name: "Stove", userId: "owner", weightGrams: 500 } })]} />);
+    const tent = screen.getByRole("checkbox", { name: "Mark Tent as packed" });
+    const stove = screen.getByRole("checkbox", { name: "Mark Stove as packed" });
+    act(() => { fireEvent.click(tent); fireEvent.click(tent); fireEvent.click(stove); });
+    expect(mocks.packed.mock.calls).toEqual([["tent-row", true], ["stove-row", true]]);
+    expect(tent).toBeDisabled(); expect(stove).toBeDisabled();
+    await act(async () => finishTent({ success: true }));
+    expect(tent).toBeEnabled(); expect(stove).toBeDisabled();
+    await act(async () => finishStove({ success: true }));
+    expect(stove).toBeEnabled();
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
+  });
   it("ignores an old list denial after switching actor and trip", async () => {
     let finish!: (result: { success: boolean; code: string; error: string }) => void;
     mocks.remove.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));

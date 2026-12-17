@@ -40,6 +40,7 @@ function TripGearListSession({
   const focusRow = useRef<HTMLDivElement>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
+  const busyIds = useRef(new Set<string>());
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [denied, setDenied] = useState(false);
@@ -90,7 +91,8 @@ function TripGearListSession({
     id: string,
     operation: () => Promise<{ success: boolean; error?: string; code?: string }>,
   ) => {
-    if (!mounted.current || denied) return;
+    if (!mounted.current || denied || busyIds.current.has(id)) return;
+    busyIds.current.add(id);
     setPendingIds((previous) => new Set(previous).add(id));
     setError("");
     try {
@@ -105,6 +107,7 @@ function TripGearListSession({
     } catch {
       if (mounted.current) setError("Could not update this item. Try again.");
     } finally {
+      busyIds.current.delete(id);
       if (mounted.current) setPendingIds((previous) => {
         const next = new Set(previous);
         next.delete(id);
