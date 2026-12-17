@@ -342,11 +342,6 @@ export async function createReviewedTrip(userId: string, input: unknown) {
       return fail("This account is being removed.", "FORBIDDEN");
     if (previous.trip)
       return { success: true as const, tripId: previous.trip.id };
-    if (!(await checkRateLimit(`trip:${userId}`, 10, 60 * 60 * 1000)).allowed)
-      return fail(
-        "You have created too many trips recently. Please try later.",
-        "RATE_LIMITED",
-      );
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`trip-import:${userId}:${data.importKey}`}, 0))`;
       const sourceAccount = data.sourceTripId
@@ -473,6 +468,11 @@ export async function createReviewedTrip(userId: string, input: unknown) {
           source?.rows.find((item) => item.gearId === row.id)?.isShared ?? true,
       }));
       const pending = selected.filter((row) => row.ownerId !== userId);
+      if (!(await checkRateLimit(`trip:${userId}`, 10, 60 * 60 * 1000, tx)).allowed)
+        return fail(
+          "You have created too many trips recently. Please try later.",
+          "RATE_LIMITED",
+        );
       const trip = await tx.trip.create({
         data: {
           ...data.trip,
