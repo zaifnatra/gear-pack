@@ -18,8 +18,8 @@ it("authenticates the invitation page actor before forwarding its cursor", async
 });
 it("never reads either page for a mismatched or unsigned actor", async () => {
   mocks.auth.mockResolvedValue(null);
-  expect((await getTripPage("other")).success).toBe(false);
-  expect((await getTripInvitePage("other")).success).toBe(false);
+  expect(await getTripPage("other")).toMatchObject({ success: false, code: "UNAUTHENTICATED" });
+  expect(await getTripInvitePage("other")).toMatchObject({ success: false, code: "UNAUTHENTICATED" });
   expect(mocks.page).not.toHaveBeenCalled();
   expect(mocks.invites).not.toHaveBeenCalled();
 });
