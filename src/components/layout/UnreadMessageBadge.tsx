@@ -24,7 +24,10 @@ function UnreadMessageSession({ userId }: { userId: string }) {
       const result = await getUnreadMessageCount(userId);
       if (request !== version.current) return;
       if (result.success) setUnreadCount(result.count || 0);
-      else if ("code" in result && result.code === "UNAUTHENTICATED")
+      else if (
+        "code" in result &&
+        (result.code === "UNAUTHENTICATED" || result.code === "FORBIDDEN")
+      )
         setUnreadCount(0);
     } catch {
       /* Keep the last confirmed count while offline. */
