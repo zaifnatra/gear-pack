@@ -25,7 +25,7 @@ export function PublicAppShell({
   children: React.ReactNode;
   active: string;
   context: string;
-  signedIn?: boolean;
+  signedIn?: boolean | null;
 }) {
   const destination = (name: string, href: string) =>
     signedIn && name !== "Used gear"
@@ -94,10 +94,10 @@ export function PublicAppShell({
             <span className="text-neutral-500">{context}</span>
           </div>
           <Link
-            href={signedIn ? "/dashboard" : "/login"}
+            href={signedIn !== false ? "/dashboard" : "/login"}
             className="text-sm font-medium text-[#36523b] dark:text-emerald-400"
           >
-            {signedIn ? "Basecamp" : "Sign in"}
+            {signedIn === null ? "Account" : signedIn ? "Basecamp" : "Sign in"}
           </Link>
         </header>
         <main className="flex-1 overflow-y-auto px-5 pb-24 pt-7 md:pb-10 lg:px-9 lg:pt-9">

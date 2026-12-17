@@ -5,12 +5,13 @@ export default async function MarketplaceLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const user = await getCurrentUser();
+  // Public browsing stays available while optional session personalization retries.
+  const signedIn = await getCurrentUser().then(user => !!user).catch(() => null);
   return (
     <PublicAppShell
       active="Used gear"
       context="Live marketplace"
-      signedIn={!!user}
+      signedIn={signedIn}
     >
       {children}
     </PublicAppShell>
