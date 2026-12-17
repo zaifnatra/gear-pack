@@ -7,10 +7,10 @@ import Link from "next/link";
 import { toast } from "sonner";
 
 export function SettingsView({ actorId }: { actorId?: string }) {
-  return <SettingsSession key={actorId || "settings"} />;
+  return <SettingsSession key={actorId || "settings"} actorId={actorId} />;
 }
 
-function SettingsSession() {
+function SettingsSession({ actorId }: { actorId?: string }) {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const { theme, setTheme } = useTheme();
@@ -23,7 +23,7 @@ function SettingsSession() {
     deleting.current = true;
     startTransition(async () => {
       try {
-        const res = await deleteAccount();
+        const res = await deleteAccount(actorId);
         if (!mounted.current) return;
         if (res?.error) toast.error(res.error);
       } catch (error) {

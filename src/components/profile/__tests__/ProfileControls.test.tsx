@@ -256,6 +256,12 @@ describe('profile and account controls', () => {
     await userEvent.click(screen.getByRole('button', { name: new RegExp(`^${value}$`, 'i') }))
     expect(mocks.setTheme).toHaveBeenCalledWith(value.toLowerCase())
   })
+  it('binds deletion confirmation to the displayed account', async () => {
+    render(<SettingsView actorId="displayed-owner" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Account' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, Delete My Account' }))
+    await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith('displayed-owner'))
+  })
   it('allows cancellation and surfaces an account-deletion failure', async () => {
     render(<SettingsView />)
     await userEvent.click(screen.getByRole('button', { name: 'Delete Account' }))

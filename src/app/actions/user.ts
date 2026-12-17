@@ -4,16 +4,16 @@ import { deleteAccount as deleteAccountService } from '@/lib/services/users'
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 
-export async function deleteAccount() {
+export async function deleteAccount(expectedActorId?: string) {
   let deleted = false
 
   try {
     const supabase = await createClient()
     const {
-      data: { user },
+      data: { user }, error: authError,
     } = await supabase.auth.getUser()
 
-    if (!user) {
+    if (authError || !user || (expectedActorId !== undefined && user.id !== expectedActorId)) {
       return { success: false, error: 'Unauthorized' }
     }
 
