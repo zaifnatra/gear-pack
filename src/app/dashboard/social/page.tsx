@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server'
+import { getCurrentUser } from '@/lib/server-session'
 import { redirect } from 'next/navigation'
 import { getFriends, getPendingRequests, getSentRequests } from '@/app/actions/social'
 import { SocialDashboardView } from '@/components/social/SocialDashboardView'
@@ -6,8 +6,7 @@ import { SocialDashboardView } from '@/components/social/SocialDashboardView'
 export default async function SocialPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
     const { view } = await searchParams
     const initialView = view === 'requests' || view === 'search' ? view : 'friends'
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getCurrentUser()
 
     if (!user) {
         redirect('/login')
