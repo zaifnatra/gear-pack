@@ -250,3 +250,9 @@ Directly inventoried route exports yielded 63 protected API methods; all returne
 ## Handoff and safety release
 
 The final broad run passed 307 backend and 286 client/unit tests. An additional overdue physical-loan regression passed with all 26 marketplace tests. Types, production build, and lint pass (zero errors, eight existing native-image warnings). The additive migration preserves legacy manifests with pending consent; it does not infer approval from packed flags. Browser verification was denied for the production origin. Moderator access is disabled until verified account UUIDs are configured in the server-only `GEARPACK_MODERATOR_IDS` variable. Maintenance requires server-only `CRON_SECRET`; its daily schedule is not an instant or unlimited-capacity worker.
+
+### PackBot account lifecycle follow-up
+
+PackBot history and assistant lease acquisition, validation and persistence now check durable account deletion intent. History is limited to 30 provider reads per minute per account, checks the caller before dispatch and checks again before returning private content. Assistant local writes acquire the account deletion lock before the lease row; provider requests execute after transactions close. A provider request already dispatched cannot be recalled when deletion begins.
+
+Account deletion currently removes application data, protected photos and the Supabase Auth user. It does not delete Backboard thread data; logout can also clear the local thread reference. Provider-held conversation deletion and retention verification remain deferred with the unavailable PackBot credentials. No real Backboard requests were made for this follow-up.

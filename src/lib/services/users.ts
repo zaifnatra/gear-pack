@@ -328,16 +328,35 @@ export async function syncAuthUser(params: {
 
 export async function getMe(userId: string) {
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: PUBLIC_USER_SELECT,
-    });
-
-    if (!user) {
-      return { success: false, error: "Profile not found" };
-    }
-
-    return { success: true, data: user };
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return {
+            success: false,
+            data: undefined,
+            error: "This account is being removed.",
+            code: "FORBIDDEN" as const,
+          };
+        const user = await tx.user.findUnique({
+          where: { id: userId },
+          select: PUBLIC_USER_SELECT,
+        });
+        if (!user)
+          return {
+            success: false,
+            data: undefined,
+            error: "Profile not found",
+            code: "NOT_FOUND" as const,
+          };
+        return { success: true, data: user };
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch (error) {
     console.error("Failed to fetch profile:", error);
     return {

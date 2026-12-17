@@ -7,12 +7,16 @@ vi.mock('@/lib/supabase/server', () => ({
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: vi.fn(async (callback: (tx: unknown) => unknown) => callback({ user: { findUnique: prisma.user.findUnique }, accountDeletionJob: { findUnique: vi.fn().mockResolvedValue(null) } })),
     user: {
       findUnique: vi.fn(),
       update: vi.fn(),
     },
   },
 }))
+
+vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: vi.fn().mockResolvedValue({ allowed: true }) }))
+vi.mock('@/lib/services/assistantTurns', () => ({ assertAssistantAccountActive: vi.fn(), AIAccountUnavailableError: class extends Error {}, AITurnBusyError: class extends Error {} }))
 
 vi.mock('@/lib/backboard', () => ({
   getThreadHistory: vi.fn(),
