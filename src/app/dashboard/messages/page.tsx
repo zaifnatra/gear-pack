@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { getCurrentUser } from "@/lib/server-session";
 import { redirect } from "next/navigation";
 import { ChatInterface } from "@/components/social/ChatInterface";
 
@@ -7,14 +7,13 @@ export default async function MessagesPage({
 }: {
   searchParams: Promise<{ id?: string }>;
 }) {
-  const { id } = await searchParams;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const [{ id }, user] = await Promise.all([searchParams, getCurrentUser()]);
 
   if (!user) {
-    redirect("/login");
+    const next = id
+      ? `/dashboard/messages?${new URLSearchParams({ id })}`
+      : "/dashboard/messages";
+    redirect(`/login?next=${encodeURIComponent(next)}`);
   }
 
   return (

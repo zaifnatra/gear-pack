@@ -20,6 +20,8 @@ export default async function FriendClosetPage({
       `/login?next=${encodeURIComponent(`/dashboard/social/${encodeURIComponent(userId)}/closet`)}`,
     );
   const result = await getPublicProfile(user.id, userId);
+  if (!result.success && "code" in result && result.code === "UNAVAILABLE")
+    throw new Error("Could not load this profile.");
   if (!result.success || !result.data) notFound();
   const profile = result.data;
   const name = profile.fullName || profile.username;

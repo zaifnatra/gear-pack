@@ -102,6 +102,20 @@ describe("friend closet server boundary", () => {
     expect(JSON.stringify(page.props)).not.toContain("Private address");
     expect(page.props.nextCursor).toBe("next-page");
   });
+  it("offers error-boundary recovery for an unavailable profile read", async () => {
+    mocks.profile.mockResolvedValue({ success: false, code: "UNAVAILABLE" });
+    await expect(
+      FriendClosetPage({ params: Promise.resolve({ userId: "friend" }) }),
+    ).rejects.toThrow("Could not load this profile.");
+    expect(mocks.gear).not.toHaveBeenCalled();
+  });
+  it("keeps a missing profile hidden", async () => {
+    mocks.profile.mockResolvedValue({ success: false, error: "User not found" });
+    await expect(
+      FriendClosetPage({ params: Promise.resolve({ userId: "friend" }) }),
+    ).rejects.toThrow("not-found");
+    expect(mocks.gear).not.toHaveBeenCalled();
+  });
   it("does not request gear after friendship access is denied", async () => {
     mocks.gear.mockResolvedValue({ success: false, code: "FORBIDDEN" });
     await FriendClosetPage({ params: Promise.resolve({ userId: "friend" }) });
