@@ -462,6 +462,38 @@ describe("Marketplace controls", () => {
     expect(screen.queryByRole("button", { name: "Refresh pickup status" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Mark as sold" })).toBeEnabled();
   });
+  it("blocks a stale sale confirmation after conflict until a fresh reservation snapshot arrives", async () => {
+    mocks.sold.mockResolvedValueOnce({ success: false, code: "CONFLICT", error: "Reservation changed" });
+    const held = { ...listing, status: "RESERVED" as const, reservedUntil: new Date(Date.now() + 60000) };
+    const view = render(<ListingControls listing={held} viewerId="seller" saleConfirmation={saleConfirmation} />);
+    await userEvent.click(screen.getByRole("button", { name: "Mark as sold" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm sold" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Reservation changed");
+    expect(screen.queryByRole("button", { name: "Confirm sold" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark as sold" })).toBeDisabled();
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Refresh pickup status" }));
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
+    view.rerender(<ListingControls listing={{ ...held }} viewerId="seller" saleConfirmation={{ ...saleConfirmation }} />);
+    expect(screen.getByRole("button", { name: "Mark as sold" })).toBeDisabled();
+    expect(mocks.sold).toHaveBeenCalledTimes(1);
+    view.rerender(<ListingControls listing={held} viewerId="seller" saleConfirmation={{ ...saleConfirmation, updatedAt: new Date(Date.now() + 1000).toISOString() }} />);
+    expect(screen.queryByRole("button", { name: "Refresh pickup status" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark as sold" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Mark as sold" }));
+    expect(screen.getByRole("button", { name: "Confirm sold" })).toBeEnabled();
+    expect(mocks.sold).toHaveBeenCalledTimes(1);
+  });
+  it("retains sale confirmation for retry after a transient failure", async () => {
+    mocks.sold.mockResolvedValueOnce({ success: false, code: "UNAVAILABLE", error: "Try again" });
+    render(<ListingControls listing={{ ...listing, status: "RESERVED" }} viewerId="seller" saleConfirmation={saleConfirmation} />);
+    await userEvent.click(screen.getByRole("button", { name: "Mark as sold" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm sold" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    expect(screen.getByRole("button", { name: "Confirm sold" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Refresh pickup status" })).not.toBeInTheDocument();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
   it("removes the seller snapshot retry when the reservation expires", async () => {
     vi.useFakeTimers();
     try {

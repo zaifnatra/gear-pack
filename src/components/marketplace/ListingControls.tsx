@@ -56,6 +56,7 @@ function ListingControlsSession({
   }, []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [saleSnapshotStale, setSaleSnapshotStale] = useState(false);
   const [confirmation, setConfirmation] = useState<"sold" | "withdraw" | null>(
     null,
   );
@@ -127,6 +128,11 @@ function ListingControlsSession({
               ](listing.id, viewerId);
         if (!active.current) return;
         if (!result.success) {
+          if (action === "sold" && "code" in result && result.code === "CONFLICT") {
+            setSaleSnapshotStale(true);
+            setConfirmation(null);
+            router.refresh();
+          }
           setError(
             ("error" in result && result.error) ||
               "Could not update this listing.",
@@ -185,7 +191,7 @@ function ListingControlsSession({
         {reserved && reservedUntil && (
           <ReservationDeadline until={reservedUntil} refreshOnExpire={false} />
         )}
-        {isSeller && reserved && !saleConfirmation && (
+        {isSeller && reserved && (!saleConfirmation || saleSnapshotStale) && (
           <>
             <p role="status" className="text-sm text-neutral-500">
               Refresh pickup status before marking this item sold.
@@ -269,7 +275,7 @@ function ListingControlsSession({
                 Message buyer
               </button>
               <button
-                disabled={pending || !saleConfirmation}
+                disabled={pending || !saleConfirmation || saleSnapshotStale}
                 onClick={() => setConfirmation("sold")}
                 className="min-h-10 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
               >
