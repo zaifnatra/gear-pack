@@ -75,7 +75,7 @@ export function parseGpxRoute(
     if (opening < 0) break;
     content = content.slice(0, opening).trimEnd();
   }
-  if (!content.endsWith("</gpx>") && !/<\/[\w.-]+:gpx>$/.test(content))
+  if (!/<\/(?:[\w.-]+:)?gpx\s*>$/.test(content))
     throw new Error("Choose a complete GPX route file.");
   const doc = new DOMParser().parseFromString(raw, "application/xml");
   if (
@@ -106,7 +106,8 @@ export function parseGpxRoute(
     ? tracks[0].segments
     : routes.map((route) => route.points);
   const count = segments.reduce((sum, segment) => sum + segment.length, 0);
-  if (!segments.some(segment => segment.length >= 2)) throw new Error('Choose a route with at least two connected track points.');
+  if (!segments.some((segment) => segment.length >= 2))
+    throw new Error("Choose a route with at least two connected track points.");
   if (count < 2 || count > 50000)
     throw new Error("Choose a route with 2 to 50,000 track points.");
   const parsed = segments.map((segment) =>
@@ -129,12 +130,13 @@ export function parseGpxRoute(
       return { latitude, longitude, elevation };
     }),
   );
+  const connected = parsed.filter((segment) => segment.length >= 2);
   let distanceKm = 0,
     elevationGain = 0;
-  const hasElevation = parsed.every((segment) =>
+  const hasElevation = connected.every((segment) =>
     segment.every((point) => point.elevation !== undefined),
   );
-  for (const segment of parsed)
+  for (const segment of connected)
     for (let i = 1; i < segment.length; i++) {
       distanceKm += distance(segment[i - 1], segment[i]);
       if (hasElevation)
@@ -147,7 +149,7 @@ export function parseGpxRoute(
     throw new Error(
       "This route exceeds the supported trip distance or elevation.",
     );
-  const first = parsed.find((segment) => segment.length)?.[0];
+  const first = connected[0]?.[0];
   if (!first) throw new Error("This GPX file has no route points.");
   const root = doc.documentElement;
   const metadata = children(root, "metadata")[0];
@@ -157,9 +159,10 @@ export function parseGpxRoute(
     (track && text(track, "name")) ||
     fileName.replace(/\.gpx$/i, "")
   ).slice(0, 120);
-  const links = descendants(doc, "link").map((link) =>
-    allTrailsSource(link.getAttribute("href") || undefined),
-  );
+  const links = [
+    ...(metadata ? children(metadata, "link") : []),
+    ...(track ? children(track, "link") : []),
+  ].map((link) => allTrailsSource(link.getAttribute("href") || undefined));
   const sourceUrl = links.find(Boolean);
   return {
     id: `gpx:${name}:${first.latitude}:${first.longitude}:${count}`,

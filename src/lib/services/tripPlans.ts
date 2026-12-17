@@ -72,8 +72,18 @@ async function acceptedFriends(tx: Tx, userId: string) {
     .filter((r) => r.status === "ACCEPTED")
     .map(otherId)
     .filter((other) => !blocked.has(other));
+  const deleting = new Set(
+    (
+      await tx.accountDeletionJob.findMany({
+        where: { userId: { in: ids } },
+        select: { userId: true },
+      })
+    ).map((job) => job.userId),
+  );
   return tx.user.findMany({
-    where: { id: { in: [...new Set(ids)] } },
+    where: {
+      id: { in: [...new Set(ids)].filter((other) => !deleting.has(other)) },
+    },
     select: identity,
     orderBy: { username: "asc" },
   });
@@ -89,9 +99,16 @@ async function sourceRows(
       id: sourceTripId,
       participants: { some: { userId, status: "ACCEPTED" } },
     },
-    select: { id: true, name: true },
+    select: { id: true, name: true, organizerId: true },
   });
-  if (!source) return null;
+  if (
+    !source ||
+    (await tx.accountDeletionJob.findUnique({
+      where: { userId: source.organizerId },
+      select: { id: true },
+    }))
+  )
+    return null;
   const rows = await tx.tripGear.findMany({
     where: {
       tripId: sourceTripId,
@@ -108,7 +125,7 @@ async function sourceRows(
       },
     },
   });
-  return { source, rows };
+  return { source: { id: source.id, name: source.name }, rows };
 }
 async function eligibleItems(
   tx: Tx,
@@ -143,136 +160,146 @@ export async function getTripPlanContext(
   )
     return fail("Choose a valid trip.");
   try {
-    return await prisma.$transaction(async (tx) => {
-      const friends = await acceptedFriends(tx, userId);
-      const friendIds = friends.map((friend) => friend.id);
-      if (kitTripId) {
-        const trip = await tx.trip.findFirst({
-          where: { id: kitTripId, organizerId: userId },
-          select: {
-            id: true,
-            name: true,
-            plannedKit: true,
-            participants: {
-              where: { status: "ACCEPTED" },
-              select: { userId: true },
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return fail("This account is being removed.", "FORBIDDEN");
+        const friends = await acceptedFriends(tx, userId);
+        const friendIds = friends.map((friend) => friend.id);
+        if (kitTripId) {
+          const trip = await tx.trip.findFirst({
+            where: { id: kitTripId, organizerId: userId },
+            select: {
+              id: true,
+              name: true,
+              plannedKit: true,
+              participants: {
+                where: { status: "ACCEPTED" },
+                select: { userId: true },
+              },
             },
-          },
-        });
-        if (!trip)
-          return fail("Only the organizer can review this kit.", "FORBIDDEN");
-        const parsed = kitSchema.safeParse(trip.plannedKit ?? []);
-        if (!parsed.success) return fail("This kit could not be loaded.");
-        const gear = await eligibleItems(
-          tx,
-          parsed.data.map((item) => item.gearId),
-          userId,
-          friendIds,
-        );
-        const joined = new Set(
-          trip.participants.map((person) => person.userId),
-        );
-        const items: PlanItem[] = parsed.data.flatMap((item) => {
-          const current = gear.find(
-            (row) => row.id === item.gearId && row.userId === item.ownerId,
+          });
+          if (!trip)
+            return fail("Only the organizer can review this kit.", "FORBIDDEN");
+          const parsed = kitSchema.safeParse(trip.plannedKit ?? []);
+          if (!parsed.success) return fail("This kit could not be loaded.");
+          const gear = await eligibleItems(
+            tx,
+            parsed.data.map((item) => item.gearId),
+            userId,
+            friendIds,
           );
-          return current
-            ? [
-                {
-                  ...item,
-                  name: current.name,
-                  ownerName: current.user.fullName || current.user.username,
-                  joined: joined.has(current.userId),
-                },
-              ]
-            : [];
-        });
-        return {
-          success: true as const,
-          actorId: userId,
-          mode: "kit" as const,
-          source: { id: trip.id, name: trip.name },
-          friends,
-          items,
-        };
-      }
-      if (sourceTripId) {
-        const source = await sourceRows(tx, sourceTripId, userId, friendIds);
-        if (!source)
-          return fail(
-            "Join the source trip before reusing its kit.",
-            "FORBIDDEN",
+          const joined = new Set(
+            trip.participants.map((person) => person.userId),
           );
-        const gear = await eligibleItems(
-          tx,
-          source.rows.map((item) => item.gearId),
-          userId,
-          friendIds,
-        );
-        const sourceCrew = await tx.participant.findMany({
+          const items: PlanItem[] = parsed.data.flatMap((item) => {
+            const current = gear.find(
+              (row) => row.id === item.gearId && row.userId === item.ownerId,
+            );
+            return current
+              ? [
+                  {
+                    ...item,
+                    name: current.name,
+                    ownerName: current.user.fullName || current.user.username,
+                    joined: joined.has(current.userId),
+                  },
+                ]
+              : [];
+          });
+          return {
+            success: true as const,
+            actorId: userId,
+            mode: "kit" as const,
+            source: { id: trip.id, name: trip.name },
+            friends,
+            items,
+          };
+        }
+        if (sourceTripId) {
+          const source = await sourceRows(tx, sourceTripId, userId, friendIds);
+          if (!source)
+            return fail(
+              "Join the source trip before reusing its kit.",
+              "FORBIDDEN",
+            );
+          const gear = await eligibleItems(
+            tx,
+            source.rows.map((item) => item.gearId),
+            userId,
+            friendIds,
+          );
+          const sourceCrew = await tx.participant.findMany({
+            where: {
+              tripId: sourceTripId,
+              userId: { in: friendIds },
+              status: "ACCEPTED",
+            },
+            select: { userId: true },
+          });
+          const crewIds = new Set(sourceCrew.map((person) => person.userId));
+          const items: PlanItem[] = source.rows.flatMap((item) => {
+            const current = gear.find((row) => row.id === item.gearId);
+            return current
+              ? [
+                  {
+                    gearId: current.id,
+                    ownerId: current.userId,
+                    ownerName: current.user.fullName || current.user.username,
+                    name: current.name,
+                    quantity: item.quantity,
+                    isShared: item.isShared,
+                    joined: current.userId === userId,
+                  },
+                ]
+              : [];
+          });
+          return {
+            success: true as const,
+            actorId: userId,
+            mode: "reuse" as const,
+            source: source.source,
+            friends: friends.filter((friend) => crewIds.has(friend.id)),
+            items,
+          };
+        }
+        const gear = await tx.gearItem.findMany({
           where: {
-            tripId: sourceTripId,
-            userId: { in: friendIds },
-            status: "ACCEPTED",
+            userId,
+            condition: { not: "RETIRED" },
+            OR: [
+              { marketplaceListing: { is: null } },
+              { marketplaceListing: { is: { status: "WITHDRAWN" } } },
+            ],
           },
-          select: { userId: true },
-        });
-        const crewIds = new Set(sourceCrew.map((person) => person.userId));
-        const items: PlanItem[] = source.rows.flatMap((item) => {
-          const current = gear.find((row) => row.id === item.gearId);
-          return current
-            ? [
-                {
-                  gearId: current.id,
-                  ownerId: current.userId,
-                  ownerName: current.user.fullName || current.user.username,
-                  name: current.name,
-                  quantity: item.quantity,
-                  isShared: item.isShared,
-                  joined: current.userId === userId,
-                },
-              ]
-            : [];
+          select: { id: true, name: true },
+          orderBy: { name: "asc" },
+          take: 100,
         });
         return {
           success: true as const,
           actorId: userId,
-          mode: "reuse" as const,
-          source: source.source,
-          friends: friends.filter((friend) => crewIds.has(friend.id)),
-          items,
+          mode: "demo" as const,
+          source: null,
+          friends,
+          items: gear.map((row) => ({
+            gearId: row.id,
+            name: row.name,
+            ownerId: userId,
+            ownerName: "You",
+            quantity: 1,
+            isShared: true,
+            joined: true,
+          })),
         };
-      }
-      const gear = await tx.gearItem.findMany({
-        where: {
-          userId,
-          condition: { not: "RETIRED" },
-          OR: [
-            { marketplaceListing: { is: null } },
-            { marketplaceListing: { is: { status: "WITHDRAWN" } } },
-          ],
-        },
-        select: { id: true, name: true },
-        orderBy: { name: "asc" },
-        take: 100,
-      });
-      return {
-        success: true as const,
-        actorId: userId,
-        mode: "demo" as const,
-        source: null,
-        friends,
-        items: gear.map((row) => ({
-          gearId: row.id,
-          name: row.name,
-          ownerId: userId,
-          ownerName: "You",
-          quantity: 1,
-          isShared: true,
-          joined: true,
-        })),
-      };
-    });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   } catch {
     return fail(
       "Could not load your trip review. Please try again.",
