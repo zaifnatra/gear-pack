@@ -1,20 +1,16 @@
 // src/app/actions/ai-chat/send.ts
 'use server'
 
-import { createClient } from '@/lib/supabase/server'
+import { getActionUserId } from '@/lib/action-auth'
 import { AIAccountUnavailableError, AITurnBusyError, AIRateLimitError, sendAIMessage as sendAIMessageService } from '@/lib/services/aiChat'
 import type { ChatResponse } from '@/lib/ai/chat/types'
 
 export async function sendAIMessage(userMessage: string): Promise<ChatResponse> {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) throw new Error('Unauthorized')
+  const actorId = await getActionUserId()
+  if (!actorId) throw new Error('Unauthorized')
 
   try {
-  const result = await sendAIMessageService(user.id, userMessage)
+  const result = await sendAIMessageService(actorId, userMessage)
 
   if (result.status === 'not_paid') {
     return {
