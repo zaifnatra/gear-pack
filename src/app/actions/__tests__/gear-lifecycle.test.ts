@@ -95,7 +95,7 @@ describe("gear owner deletion lifecycle", () => {
         connectionString: process.env.DATABASE_URL,
       });
       await control.connect();
-      let pending: ReturnType<typeof createGearItem> | undefined;
+      let pending: ReturnType<typeof createGearItem> | ReturnType<typeof updateGearItem> | undefined;
       try {
         await control.query("BEGIN");
         await control.query(

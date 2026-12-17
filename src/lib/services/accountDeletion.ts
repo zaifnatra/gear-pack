@@ -189,6 +189,10 @@ export async function processAccountDeletion(
             where: { id: { not: job.userId }, avatarUrl: { in: urls } },
             data: { avatarUrl: null },
           });
+          await tx.gearItem.updateMany({
+            where: { userId: { not: job.userId }, imageUrl: { in: urls } },
+            data: { imageUrl: null },
+          });
           await tx.trip.updateMany({
             where: { organizerId: { not: job.userId }, imageUrl: { in: urls } },
             data: { imageUrl: null },

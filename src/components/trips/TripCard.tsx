@@ -5,7 +5,7 @@ import { canOptimizeImage } from "@/lib/images";
 import { TRIP_CARD_IMAGE_SIZES } from "@/lib/card-image-sizes";
 
 import { InviteFriendModal } from "./InviteFriendModal";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getTripWeather, TripWeather } from "@/app/actions/weather";
@@ -21,8 +21,17 @@ interface TripCardProps {
   currentUserId: string;
 }
 
-export function TripCard({ trip, currentUserId }: TripCardProps) {
+export function TripCard(props: TripCardProps) {
+  return <TripCardSession key={JSON.stringify([props.trip.id, props.currentUserId])} {...props} />;
+}
+
+function TripCardSession({ trip, currentUserId }: TripCardProps) {
   const router = useRouter();
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [isEditImageOpen, setIsEditImageOpen] = useState(false);
   const [failedImage, setFailedImage] = useState<string | null>(null);
@@ -321,11 +330,14 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
           <ImageUpload
             initialUrl={trip.imageUrl}
             onUploadComplete={async (url) => {
+              if (!active.current)
+                throw new ImageSaveRejectedError("The trip image form was closed.");
               const result = await updateTripImage(trip.id, url, currentUserId);
               if (!result.success)
                 throw new ImageSaveRejectedError(
                   result.error || "Could not update the cover image.",
                 );
+              if (!active.current) return;
               setIsEditImageOpen(false);
               router.refresh();
             }}

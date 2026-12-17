@@ -52,6 +52,18 @@ describe('session proxy destinations', () => {
     expect(response.headers.get('location')).toBeNull()
     expect(response.headers.get('x-middleware-next')).toBe('1')
   })
+  it.each(['/login?next=%2Fdashboard%2Fprofile', '/dashboard/profile'])('rejects a user accompanied by an auth error on %s', async path => {
+    mocks.getUser.mockResolvedValueOnce({ data: { user: { id: 'synthetic-user' } }, error: new Error('expired') })
+    const response = await proxy(request(path))
+    if (path.startsWith('/login')) {
+      expect(response.headers.get('location')).toBeNull()
+      expect(response.headers.get('x-middleware-next')).toBe('1')
+    } else {
+      const destination = new URL(response.headers.get('location')!)
+      expect(destination.pathname).toBe('/login')
+      expect(destination.searchParams.get('next')).toBe('/dashboard/profile')
+    }
+  })
   it.each(['signed-out', 'unconfigured', 'provider-failure'])('preserves protected path and query while redirecting %s visitors to login', async mode => {
     if (mode === 'unconfigured') vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', '')
     else if (mode === 'provider-failure') mocks.getUser.mockRejectedValueOnce(new Error('offline'))

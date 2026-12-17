@@ -68,16 +68,22 @@ export async function GET(request: Request) {
     );
 
     // Sync with Prisma: creates the User row on first OAuth login
-    const result = await syncAuthUser({
-      userId: user.id,
-      email: user.email,
-      fullName: user.user_metadata?.full_name,
-      avatarUrl: user.user_metadata?.avatar_url,
-      accessToken: data.session.access_token,
-      username: chosenUsername.success ? chosenUsername.data : undefined,
-    });
+    let profileReady = false;
+    try {
+      const result = await syncAuthUser({
+        userId: user.id,
+        email: user.email,
+        fullName: user.user_metadata?.full_name,
+        avatarUrl: user.user_metadata?.avatar_url,
+        accessToken: data.session.access_token,
+        username: chosenUsername.success ? chosenUsername.data : undefined,
+      });
+      profileReady = result.success;
+    } catch {
+      /* A thrown provisioning failure requires the same session cleanup. */
+    }
 
-    if (!result.success) {
+    if (!profileReady) {
       console.error(JSON.stringify({ event: "oauth_profile_sync_failed" }));
       // Keep a failed profile provision out of the signed-in dashboard and
       // clear only this callback's local session so retry remains possible.

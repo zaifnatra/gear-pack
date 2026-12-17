@@ -127,6 +127,8 @@ export async function pollRun(
       } else if (status === "queued" || status === "in_progress") {
         await new Promise(resolve => setTimeout(resolve, 500));
         requireTime();
+        await beforeTool?.();
+        requireTime();
         const next = await getRunState(threadId, run, controller.signal);
         if (next) run = { ...next, run_id: next.run_id ?? run.run_id };
       } else {

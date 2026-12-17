@@ -1,7 +1,7 @@
 import { GearSchema } from "@/lib/api/schemas";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
-import { validateGearUpload } from "@/lib/services/gear-uploads";
+import { validateGearUpload, lockImageAccounts, projectImageReference } from "@/lib/services/gear-uploads";
 import type { Condition, Prisma } from "@prisma/client";
 
 const lifecycleDenied = {
@@ -126,7 +126,7 @@ export async function createGearItem(userId: string, data: GearItemInput) {
     }
 
     return await prisma.$transaction(async (tx) => {
-      if (!(await lockActiveOwner(tx, userId))) return lifecycleDenied;
+      if (!(await lockImageAccounts(tx, userId, data.imageUrl))) return lifecycleDenied;
       const imageError = await validateGearUpload(tx, userId, data.imageUrl);
       if (imageError)
         return {
@@ -183,8 +183,14 @@ export async function updateGearItem(
         error: "You are changing gear too quickly. Please try again later.",
       };
     return await prisma.$transaction(async (tx) => {
-      // Account deletion takes the owner lock before closet gear and images.
-      if (!(await lockActiveOwner(tx, userId))) return lifecycleDenied;
+      const previous = await tx.gearItem.findUnique({ where: { id: gearId }, select: { userId: true, imageUrl: true } });
+      // Unchanged legacy owner images create no new reference and may outlive metadata.
+      const previousReference = projectImageReference(data.imageUrl);
+      const unchangedLegacy = previous?.userId === userId && previous.imageUrl === data.imageUrl &&
+        previousReference?.bucket === "gear" && previousReference.path.split("/")[0] === userId &&
+        previousReference.path.split("/").length === 2 &&
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|jpeg|png|webp|avif)$/i.test(previousReference.path.split("/")[1]);
+      if (!(unchangedLegacy ? await lockActiveOwner(tx, userId) : await lockImageAccounts(tx, userId, data.imageUrl))) return lifecycleDenied;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`marketplace:gear:${gearId}`}, 0))`;
       // Verify ownership
       const existing = await tx.gearItem.findUnique({
@@ -198,6 +204,9 @@ export async function updateGearItem(
           error: "Unauthorized or not found",
         };
       }
+
+      if (unchangedLegacy && existing.imageUrl !== data.imageUrl)
+        return { success: false, data: undefined, error: "This image changed. Refresh your gear before saving.", code: "CONFLICT" as const };
 
       if (
         data.condition === "RETIRED" &&

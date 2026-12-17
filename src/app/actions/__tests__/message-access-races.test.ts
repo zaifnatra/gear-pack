@@ -265,3 +265,54 @@ it("does not commit a reaction after leaving the trip before its transaction", a
   );
   expect(await prisma.reaction.count()).toBe(0);
 });
+
+it.each([false, true])('uses the accepted roster after a queued opener resumes (existing chat: %s)', async existing => {
+  const trip = await prisma.trip.create({ data: {
+    organizerId: owner.id, name: 'Camp', startDate: new Date(),
+    participants: { create: [{ userId: owner.id, status: 'ACCEPTED', role: 'ORGANIZER' }, { userId: friend.id, status: 'INVITED' }] },
+  } })
+  if (existing) expect((await chat.getOrCreateTripConversation(trip.id, owner.id)).success).toBe(true)
+  const original = prisma.$transaction.bind(prisma) as (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => Promise<unknown>
+  vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+    const { respondToTripInvite } = await import('@/lib/services/trips')
+    expect((await respondToTripInvite(trip.id, friend.id, 'ACCEPTED')).success).toBe(true)
+    return original(callback)
+  }) as never)
+  const result = await chat.getOrCreateTripConversation(trip.id, owner.id)
+  expect(result.success).toBe(true)
+  expect((await prisma.conversationParticipant.findMany({ where: { conversationId: result.conversationId }, select: { userId: true } })).map(person => person.userId).sort()).toEqual([owner.id, friend.id].sort())
+  expect((await chat.getConversation(friend.id, result.conversationId!)).success).toBe(true)
+})
+it('does not restore a departed caller captured before a queued chat transaction', async () => {
+  const trip = await prisma.trip.create({ data: {
+    organizerId: owner.id, name: 'Camp', startDate: new Date(),
+    participants: { create: [{ userId: owner.id, status: 'ACCEPTED', role: 'ORGANIZER' }, { userId: friend.id, status: 'ACCEPTED' }] },
+  } })
+  const original = prisma.$transaction.bind(prisma) as (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => Promise<unknown>
+  vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+    await prisma.participant.delete({ where: { userId_tripId: { userId: friend.id, tripId: trip.id } } })
+    return original(callback)
+  }) as never)
+  expect(await chat.getOrCreateTripConversation(trip.id, friend.id)).toMatchObject({ success: false, code: 'FORBIDDEN' })
+  expect(await prisma.conversation.count({ where: { tripId: trip.id } })).toBe(0)
+})
+it.each(['caller', 'organizer', 'member'] as const)('rechecks %s deletion intent before syncing the trip chat roster', async deleting => {
+  const other = await createTestUser()
+  const trip = await prisma.trip.create({ data: {
+    organizerId: owner.id, name: 'Camp', startDate: new Date(),
+    participants: { create: [{ userId: owner.id, status: 'ACCEPTED', role: 'ORGANIZER' }, { userId: friend.id, status: 'ACCEPTED' }, { userId: other.id, status: 'ACCEPTED' }] },
+  } })
+  const original = prisma.$transaction.bind(prisma) as (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => Promise<unknown>
+  vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+    await prisma.accountDeletionJob.create({ data: { userId: deleting === 'caller' ? friend.id : deleting === 'organizer' ? owner.id : other.id, status: 'FAILED' } })
+    return original(callback)
+  }) as never)
+  const result = await chat.getOrCreateTripConversation(trip.id, friend.id)
+  if (deleting !== 'member') {
+    expect(result).toMatchObject({ success: false, code: 'FORBIDDEN' })
+    expect(await prisma.conversation.count({ where: { tripId: trip.id } })).toBe(0)
+  } else {
+    expect(result.success).toBe(true)
+    expect((await prisma.conversationParticipant.findMany({ where: { conversationId: result.conversationId }, select: { userId: true } })).map(person => person.userId).sort()).toEqual([owner.id, friend.id].sort())
+  }
+})

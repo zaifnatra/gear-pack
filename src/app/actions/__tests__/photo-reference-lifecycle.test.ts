@@ -15,6 +15,7 @@ import {
   projectImageUrl,
   projectImageReference,
 } from "@/lib/services/gear-uploads";
+import { createGearItem, updateGearItem } from "@/lib/services/gear";
 import { updateProfile } from "@/lib/services/users";
 import { updateTripImage } from "@/lib/services/trips";
 import { processAccountDeletion } from "@/lib/services/accountDeletion";
@@ -145,7 +146,7 @@ describe("public photo references during source deletion", () => {
     await prisma.user.delete({ where: { id: source.id } });
     expect((await updateTripImage(tripId, url, actor.id)).success).toBe(false);
   });
-  it.each(["avatar", "trip"] as const)(
+  it.each(["avatar", "trip", "gear"] as const)(
     "waits for source deletion and rechecks before saving %s",
     async (target) => {
       const control = new Client({
@@ -153,6 +154,9 @@ describe("public photo references during source deletion", () => {
       });
       await control.connect();
       let pending: Promise<unknown> | undefined;
+      const category = await createTestCategory();
+      const avatar = projectImageUrl("avatars", path);
+      await prisma.$executeRaw`INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('avatars',${path},${source.id})`;
       try {
         await control.query("BEGIN");
         await control.query(
@@ -170,7 +174,8 @@ describe("public photo references during source deletion", () => {
         pending = (
           target === "avatar"
             ? updateProfile(actor.id, { avatarUrl: url })
-            : updateTripImage(tripId, url, actor.id)
+            : target === "trip" ? updateTripImage(tripId, url, actor.id)
+            : createGearItem(actor.id, { name: "Tent", categoryId: category.id, imageUrl: avatar })
         ).finally(() => {
           settled = true;
         });
@@ -211,6 +216,8 @@ describe("public photo references during source deletion", () => {
     await updateProfile(actor.id, { avatarUrl: url });
     await updateTripImage(tripId, url, actor.id);
     const other = await createTestUser();
+    const replacementCategory = await createTestCategory("Replacement");
+    const replacementGear = await prisma.gearItem.create({ data: { userId: other.id, categoryId: replacementCategory.id, name: "Replacement", imageUrl: keep } });
     await prisma.user.update({
       where: { id: other.id },
       data: { avatarUrl: keep },
@@ -219,6 +226,7 @@ describe("public photo references during source deletion", () => {
     const gear = await prisma.gearItem.create({
       data: { userId: actor.id, categoryId: category.id, name: "Tent" },
     });
+    await prisma.gearItem.update({ where: { id: gear.id }, data: { imageUrl: url } });
     const listing = await prisma.marketplaceListing.create({
       data: {
         sellerId: actor.id,
@@ -253,6 +261,7 @@ describe("public photo references during source deletion", () => {
           })
         )?.imageUrl,
       ).toBeNull();
+      expect((await prisma.gearItem.findUnique({ where: { id: gear.id } }))?.imageUrl).toBeNull();
       // The source lifecycle lock is released before network work.
       expect((await updateProfile(actor.id, { avatarUrl: keep })).success).toBe(
         true,
@@ -267,6 +276,7 @@ describe("public photo references during source deletion", () => {
     expect(
       (await prisma.user.findUnique({ where: { id: other.id } }))?.avatarUrl,
     ).toBe(keep);
+    expect((await prisma.gearItem.findUnique({ where: { id: replacementGear.id } }))?.imageUrl).toBe(keep);
     expect(
       await prisma.marketplaceListing.findUnique({ where: { id: listing.id } }),
     ).toMatchObject({
@@ -274,6 +284,23 @@ describe("public photo references during source deletion", () => {
       reservedById: other.id,
       imageUrl: null,
     });
+  });
+  it("rejects gear image aliases and keeps canonical foreign bucket reuse lifecycle guarded", async () => {
+    const category = await createTestCategory();
+    const gear = await prisma.gearItem.create({ data: { userId: actor.id, categoryId: category.id, name: "Tent" } });
+    for (const imageUrl of [url.replace("/gear/", "/%67ear/"), url.replace("/object/public/", "/render/image/public/"), url + "?v=1"]) {
+      expect((await createGearItem(actor.id, { name: "New", categoryId: category.id, imageUrl })).success).toBe(false);
+      expect((await updateGearItem(gear.id, actor.id, { name: "Tent", categoryId: category.id, imageUrl })).success).toBe(false);
+    }
+    expect((await createGearItem(actor.id, { name: "New", categoryId: category.id, imageUrl: url })).success).toBe(false);
+    const avatar = projectImageUrl("avatars", path);
+    await prisma.$executeRaw`INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('avatars',${path},${source.id})`;
+    expect((await updateGearItem(gear.id, actor.id, { name: "Tent", categoryId: category.id, imageUrl: avatar })).success).toBe(true);
+    await prisma.discardedUpload.create({ data: { bucket: "avatars", path } });
+    expect((await createGearItem(actor.id, { name: "New", categoryId: category.id, imageUrl: avatar })).success).toBe(false);
+    await prisma.discardedUpload.deleteMany();
+    await prisma.accountDeletionJob.create({ data: { userId: source.id, status: "FAILED" } });
+    expect((await createGearItem(actor.id, { name: "New", categoryId: category.id, imageUrl: avatar })).success).toBe(false);
   });
   it("fences a stale worker before clearing references", async () => {
     await updateTripImage(tripId, url, actor.id);

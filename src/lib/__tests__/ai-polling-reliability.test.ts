@@ -59,3 +59,11 @@ it.each(['FAILED', 'CANCELLED', 'EXPIRED', 'INCOMPLETE', 'UNKNOWN'])('rejects te
   await expect(pollRun('thread', { run_id: 'run', status }, 'owner')).rejects.toThrow()
   expect(mocks.create).not.toHaveBeenCalled()
 })
+it('stops queued provider polling when the account guard rejects after waiting', async () => {
+  const guard = vi.fn().mockRejectedValue(new Error('This account is being removed.'))
+  const pending = expect(pollRun('thread', { run_id: 'run', status: 'QUEUED' }, 'owner', guard)).rejects.toThrow('being removed')
+  await vi.advanceTimersByTimeAsync(500)
+  await pending
+  expect(guard).toHaveBeenCalledOnce()
+  expect(mocks.refresh).not.toHaveBeenCalled()
+})

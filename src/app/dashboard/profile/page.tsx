@@ -1,15 +1,14 @@
-import { createClient } from '@/lib/supabase/server'
+import { getCurrentUser } from '@/lib/server-session'
 import { prisma } from '@/lib/prisma'
 import { ProfileForm } from '@/components/profile/profile-form'
 import { PasswordForm } from '@/components/profile/password-form'
 import { redirect } from 'next/navigation'
 
 export default async function ProfilePage() {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getCurrentUser()
 
     if (!user) {
-        redirect('/login')
+        redirect('/login?next=%2Fdashboard%2Fprofile')
     }
 
     const dbUser = await prisma.user.findUnique({
@@ -41,7 +40,7 @@ export default async function ProfilePage() {
             </div>
 
             <div className="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
-                <PasswordForm />
+                <PasswordForm actorId={dbUser.id} />
             </div>
         </div>
     )

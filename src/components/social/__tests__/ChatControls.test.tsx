@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   error: vi.fn(),
   message: vi.fn(),
+  remove: vi.fn(),
+  react: vi.fn(),
 }));
 vi.mock("@/app/actions/messages", () => ({
   getConversations: mocks.conversations,
@@ -47,8 +49,8 @@ vi.mock("@/app/actions/messages", () => ({
   archiveConversation: mocks.archive,
   createConversation: mocks.create,
   markAsRead: mocks.read,
-  deleteMessage: vi.fn(),
-  reactToMessage: vi.fn(),
+  deleteMessage: mocks.remove,
+  reactToMessage: mocks.react,
 }));
 vi.mock("@/app/actions/social", () => ({ getFriends: mocks.friends }));
 vi.mock("sonner", () => ({
@@ -110,6 +112,137 @@ describe("chat controls", () => {
     expect(screen.getByLabelText("Message")).toHaveValue("");
     expect(screen.queryByText("Could not load conversations. Try again.")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Weekend crew" })).not.toBeInTheDocument();
+  });
+
+  it.each(["FORBIDDEN", "UNAUTHENTICATED"])("clears private sidebar previews and cursors on %s", async code => {
+    mocks.conversations.mockResolvedValue({ success: true, data: [{ ...conversation, messages: [{ content: "Private sidebar preview" }] }], nextCursor: "older" });
+    render(<ChatInterface currentUserId="owner" />);
+    await screen.findByText("Private sidebar preview");
+    mocks.conversations.mockResolvedValue({ success: false, code, error: "Inbox unavailable" });
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(screen.queryByText("Private sidebar preview")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Load more conversations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Weekend crew" })).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Inbox unavailable");
+  });
+  it("clears the inbox when a pagination request loses authorization", async () => {
+    mocks.conversations.mockResolvedValueOnce({ success: true, data: [conversation], nextCursor: "older" }).mockResolvedValueOnce({ success: false, code: "FORBIDDEN", error: "Inbox unavailable" });
+    render(<ChatInterface currentUserId="owner" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Load more conversations" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Inbox unavailable");
+    expect(screen.queryByRole("button", { name: "Open Weekend crew" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load more conversations" })).not.toBeInTheDocument();
+  });
+  it("ignores an old pagination rejection after changing accounts", async () => {
+    let reject!: (reason: Error) => void;
+    mocks.conversations.mockResolvedValueOnce({ success: true, data: [conversation], nextCursor: "older" }).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    const view = render(<ChatInterface currentUserId="owner" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Load more conversations" }));
+    mocks.conversations.mockResolvedValue({ success: true, data: [] });
+    view.rerender(<ChatInterface currentUserId="other" />);
+    await act(async () => { reject(new Error("Offline")); });
+    expect(mocks.error).not.toHaveBeenCalled();
+  });
+  it("prevents duplicate archives and preserves a newly opened conversation", async () => {
+    let finish!: (value: { success: boolean }) => void;
+    mocks.archive.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const second = { ...conversation, id: "second", name: "Second crew" };
+    mocks.conversations.mockResolvedValue({ success: true, data: [conversation, second] });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await screen.findByLabelText("Message");
+    const archive = screen.getByRole("button", { name: "Archive Weekend crew" });
+    act(() => { fireEvent.click(archive); fireEvent.click(archive); });
+    expect(mocks.archive).toHaveBeenCalledTimes(1);
+    expect(archive).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Open Second crew" }));
+    mocks.conversations.mockResolvedValue({ success: true, data: [second] });
+    await act(async () => { finish({ success: true }); });
+    expect(screen.getByRole("region", { name: "Chat with Second crew" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Archive Weekend crew" })).not.toBeInTheDocument();
+  });
+  it.each(["success", "reject"])("ignores an archive %s after changing accounts", async outcome => {
+    let finish!: (value: { success: boolean }) => void;
+    let reject!: (reason: Error) => void;
+    mocks.archive.mockImplementationOnce(() => new Promise((resolve, fail) => { finish = resolve; reject = fail; }));
+    const view = render(<ChatInterface currentUserId="owner" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Archive Weekend crew" }));
+    mocks.conversations.mockClear();
+    mocks.conversations.mockResolvedValue({ success: true, data: [] });
+    view.rerender(<ChatInterface currentUserId="other" />);
+    await screen.findByText(/No conversations yet/);
+    const calls = mocks.conversations.mock.calls.length;
+    await act(async () => { if (outcome === "success") finish({ success: true }); else reject(new Error("Offline")); });
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(mocks.conversations).toHaveBeenCalledTimes(calls);
+  });
+
+  it("fences an archive completion after the inbox loses authorization", async () => {
+    let finish!: (value: { success: boolean }) => void;
+    mocks.archive.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<ChatInterface currentUserId="owner" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Archive Weekend crew" }));
+    mocks.conversations.mockResolvedValue({ success: false, code: "FORBIDDEN", error: "Inbox unavailable" });
+    fireEvent(document, new Event("visibilitychange"));
+    await screen.findByRole("alert");
+    const calls = mocks.conversations.mock.calls.length;
+    await act(async () => { finish({ success: true }); });
+    expect(mocks.conversations).toHaveBeenCalledTimes(calls);
+    expect(screen.queryByRole("button", { name: "Open Weekend crew" })).not.toBeInTheDocument();
+  });
+  it("allows retrying a failed archive without removing the conversation", async () => {
+    mocks.archive.mockResolvedValueOnce({ success: false, error: "Try again" });
+    render(<ChatInterface currentUserId="owner" />);
+    const archive = await screen.findByRole("button", { name: "Archive Weekend crew" });
+    await userEvent.click(archive);
+    expect(mocks.error).toHaveBeenCalledWith("Try again");
+    expect(archive).toBeEnabled();
+    await userEvent.click(archive);
+    expect(mocks.archive).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["send", "older", "delete", "react"])("clears private messages and composition on an explicit %s denial", async operation => {
+    const row = { id: "private", content: "Private pane text", senderId: "owner", sender: { id: "owner", username: "Owner", fullName: null, avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), reactions: [] };
+    mocks.sync.mockResolvedValueOnce({ success: true, data: [row], cursor: "1", nextCursor: "older" });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await screen.findByText("Private pane text");
+    await userEvent.type(screen.getByLabelText("Message"), "Private draft");
+    const denial = { success: false, code: "FORBIDDEN", error: "Conversation unavailable" };
+    if (operation === "send") {
+      mocks.send.mockResolvedValueOnce(denial);
+      await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    } else if (operation === "older") {
+      mocks.messages.mockResolvedValueOnce(denial);
+      await userEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+    } else {
+      (operation === "delete" ? mocks.remove : mocks.react).mockResolvedValueOnce(denial);
+      fireEvent.click(screen.getByLabelText("Message options"));
+      await userEvent.click(screen.getByRole("button", { name: operation === "delete" ? "Delete" : "React" }));
+    }
+    expect(await screen.findByRole("alert")).toHaveTextContent("Conversation unavailable");
+    expect(screen.queryByText("Private pane text")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toHaveValue("");
+    expect(screen.getByLabelText("Message")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Load older messages" })).not.toBeInTheDocument();
+    fireEvent.submit(screen.getByLabelText("Message").closest("form")!);
+    expect(mocks.send).toHaveBeenCalledTimes(operation === "send" ? 1 : 0);
+  });
+  it.each(["success", "reject"])("ignores a late mutation %s after switching chats", async outcome => {
+    let finish!: (value: { success: boolean }) => void;
+    let reject!: (reason: Error) => void;
+    mocks.react.mockImplementationOnce(() => new Promise((resolve, fail) => { finish = resolve; reject = fail; }));
+    mocks.conversations.mockResolvedValue({ success: true, data: [conversation, { ...conversation, id: "second", name: "Second crew" }] });
+    mocks.sync.mockResolvedValue({ success: true, data: [{ id: "private", content: "Private pane text", senderId: "owner", sender: { id: "owner", username: "Owner", fullName: null, avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), reactions: [] }] });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await screen.findByText("Private pane text");
+    fireEvent.click(screen.getByLabelText("Message options"));
+    await userEvent.click(screen.getByRole("button", { name: "React" }));
+    await userEvent.click(screen.getByRole("button", { name: "Open Second crew" }));
+    await screen.findByRole("region", { name: "Chat with Second crew" });
+    const calls = mocks.sync.mock.calls.length;
+    await act(async () => { if (outcome === "success") finish({ success: true }); else reject(new Error("Offline")); });
+    expect(mocks.sync).toHaveBeenCalledTimes(calls);
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "Chat with Second crew" })).toBeInTheDocument();
   });
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1022,7 +1155,7 @@ describe("chat controls", () => {
       expect(
         screen.queryByRole("button", { name: "Load older messages" }),
       ).not.toBeInTheDocument();
-      expect(input).toHaveValue("Saved compose draft");
+      expect(input).toHaveValue("");
       fireEvent.submit(input.closest("form")!);
       expect(mocks.send).not.toHaveBeenCalled();
     },

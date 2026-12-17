@@ -1,3 +1,15 @@
+## Current verification — December 17, 2026
+
+PR #56 merged as `151c991` and deployed to the canonical production site. The release passed 779 client/unit tests, 556 isolated PostgreSQL server tests, production build, TypeScript, ESLint, and GitHub CI. Fourteen production public entry and redirect checks passed. Its production verification passed 189 integration checks and 14 public paths; cleanup preserved all 60 pre-existing core records and left zero temporary accounts.
+
+PR #55 passed 189 production integration checks and 14 public path checks. Cleanup preserved all 60 pre-existing core records and left zero temporary accounts. Hosted Storage lifecycle protection separately passed 16 deletion-state and late-upload checks.
+
+**Unresolved browser result:** the current in-app browser renders the demo and can load routes, but several button clicks leave the visible state unchanged, including demo navigation and trip entry. The signed-in trip controls showed the same symptom. No source cause or console error has been established; compiler-transformed component tests passed. These controls need an independent real-browser check before claiming all live interactions work.
+
+Public email confirmation and password-recovery delivery remain unverified with a controlled mailbox. PackBot remains unavailable by request because its configured provider credentials are rejected. Provider-side conversation deletion and sustained production load remain outside the verified coverage.
+
+Sections below are historical release records. Their counts, provider status, and earlier UI descriptions apply to those releases only; current status above takes precedence.
+
 ## Invitation and editor lifecycle
 
 Trip invitations lock involved accounts before friendship checks, so queued creation or acceptance cannot pass committed deletion intent. Declines remain available. Trip lists omit deleting organizers/crew. Trip creation, invitation responses and assignment editors fence old-session completions and preserve recoverable failures. Python GPX importer now matches connected-route metrics and route source provenance; nine importer tests pass.

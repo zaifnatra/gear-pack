@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
 import { updatePassword } from '@/app/dashboard/profile/actions'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 const PasswordSchema = z.object({
     password: z.string().min(8, "Password must be at least 8 characters").max(128),
@@ -17,7 +17,16 @@ const PasswordSchema = z.object({
 
 type PasswordFormValues = z.infer<typeof PasswordSchema>
 
-export function PasswordForm() {
+export function PasswordForm({ actorId }: { actorId?: string }) {
+    return <PasswordFormSession key={actorId || 'password'} />
+}
+
+function PasswordFormSession() {
+    const mounted = useRef(true)
+    useEffect(() => {
+        mounted.current = true
+        return () => { mounted.current = false }
+    }, [])
     const [isPending, setIsPending] = useState(false)
     const busy = useRef(false)
 
@@ -36,6 +45,7 @@ export function PasswordForm() {
         setIsPending(true)
         try {
             const result = await updatePassword(data.password)
+            if (!mounted.current) return
             if (result.error) {
                 toast.error(result.error)
             } else {
@@ -43,10 +53,10 @@ export function PasswordForm() {
                 reset()
             }
         } catch {
-            toast.error('Something went wrong')
+            if (mounted.current) toast.error('Something went wrong')
         } finally {
             busy.current = false
-            setIsPending(false)
+            if (mounted.current) setIsPending(false)
         }
     }
 

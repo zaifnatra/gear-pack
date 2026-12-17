@@ -156,4 +156,25 @@ describe("auth callback recovery", () => {
       );
     },
   );
+  it("clears the callback session when profile provisioning throws", async () => {
+    mocks.exchange.mockResolvedValue({
+      error: null,
+      data: { session: {
+        access_token: "synthetic-token",
+        user: { id: "synthetic", email: "synthetic@example.invalid", user_metadata: {} },
+      } },
+    });
+    mocks.sync.mockRejectedValue(new Error("Private database error"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const response = await GET(new Request("https://app.example/auth/callback?code=synthetic&next=%2Fdashboard%2Fprofile"));
+      const destination = new URL(response.headers.get("location")!);
+      expect(destination.pathname).toBe("/login");
+      expect(destination.searchParams.get("next")).toBe("/dashboard/profile");
+      expect(mocks.signOut).toHaveBeenCalledWith({ scope: "local" });
+      expect(JSON.stringify(log.mock.calls)).not.toContain("Private database error");
+    } finally {
+      log.mockRestore();
+    }
+  });
 });

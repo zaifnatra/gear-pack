@@ -61,6 +61,10 @@ function ChatSession({
   const [loadingConversations, setLoadingConversations] = useState(false);
   const conversationBusy = useRef(false);
   const sidebarVersion = useRef(0);
+  const mounted = useRef(true);
+  const sessionRevision = useRef(0);
+  const archiveBusy = useRef(new Set<string>());
+  const [archiving, setArchiving] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [newChat, setNewChat] = useState(false);
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -76,13 +80,34 @@ function ChatSession({
   const active = conversations.find(
     (conversation) => conversation.id === activeId,
   );
+  const clearPrivateInbox = useCallback((message: string) => {
+    sidebarVersion.current++;
+    sessionRevision.current++;
+    friendRequestVersion.current++;
+    setConversations([]);
+    setConversationCursor(null);
+    setActiveId("");
+    setDrafts({});
+    setFriends([]);
+    setSelected([]);
+    setGroupName("");
+    setNewChat(false);
+    setCreating(false);
+    setLoadingFriends(false);
+    setLoadingConversations(false);
+    setArchiving([]);
+    setLoaded(true);
+    setError(message);
+  }, [setDrafts]);
   const loadConversations = useCallback(async () => {
     const version = ++sidebarVersion.current;
     try {
       const result = await getConversations(currentUserId);
       if (version !== sidebarVersion.current) return;
       if (!result.success || !result.data) {
-        setError(result.error || "Could not load conversations.");
+        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED"))
+          clearPrivateInbox(result.error || "This inbox is unavailable.");
+        else setError(result.error || "Could not load conversations.");
         return;
       }
       // Publish the validated page and deep link together, keeping the active
@@ -99,9 +124,12 @@ function ChatSession({
     } catch {
       if (version === sidebarVersion.current) setError("Could not load conversations. Try again.");
     } finally {
-      if (version === sidebarVersion.current) setLoaded(true);
+      if (version === sidebarVersion.current) {
+        setLoaded(true);
+        setLoadingConversations(false);
+      }
     }
-  }, [currentUserId, activeId]);
+  }, [currentUserId, activeId, clearPrivateInbox]);
   useVisiblePolling(loadConversations, 15000, INBOX_CHANGED);
 
   const loadOlderConversations = async () => {
@@ -113,7 +141,9 @@ function ChatSession({
       const result = await getConversations(currentUserId, conversationCursor);
       if (version !== sidebarVersion.current) return;
       if (!result.success || !result.data) {
-        toast.error(result.error || "Could not load conversations.");
+        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED"))
+          clearPrivateInbox(result.error || "This inbox is unavailable.");
+        else toast.error(result.error || "Could not load conversations.");
         return;
       }
       setConversations((previous) => {
@@ -125,10 +155,10 @@ function ChatSession({
       });
       setConversationCursor(result.nextCursor);
     } catch {
-      toast.error("Could not load conversations.");
+      if (mounted.current && version === sidebarVersion.current) toast.error("Could not load conversations.");
     } finally {
       conversationBusy.current = false;
-      setLoadingConversations(false);
+      if (mounted.current && version === sidebarVersion.current) setLoadingConversations(false);
     }
   };
 
@@ -149,9 +179,14 @@ function ChatSession({
     }
   }, [currentUserId]);
   useEffect(() => {
+    mounted.current = true;
+    const session = sessionRevision;
+    const owner = mounted;
     const requests = friendRequestVersion;
     const sidebar = sidebarVersion;
     return () => {
+      owner.current = false;
+      session.current++;
       requests.current++;
       sidebar.current++;
     };
@@ -160,6 +195,7 @@ function ChatSession({
   const create = async () => {
     if (!selected.length || createBusy.current) return;
     createBusy.current = true;
+    const session = sessionRevision.current;
     setCreating(true);
     try {
       const result = await createConversation(
@@ -167,6 +203,7 @@ function ChatSession({
         selected,
         groupName,
       );
+      if (!mounted.current || session !== sessionRevision.current) return;
       if (!result.success || !result.data) {
         toast.error(result.error || "Could not start chat.");
         return;
@@ -181,15 +218,20 @@ function ChatSession({
       setSelected([]);
       setGroupName("");
     } catch {
-      toast.error("Could not start chat. Try again.");
+      if (mounted.current && session === sessionRevision.current) toast.error("Could not start chat. Try again.");
     } finally {
       createBusy.current = false;
-      setCreating(false);
+      if (mounted.current && session === sessionRevision.current) setCreating(false);
     }
   };
   const archive = async (id: string) => {
+    if (archiveBusy.current.has(id)) return;
+    archiveBusy.current.add(id);
+    setArchiving(previous => [...previous, id]);
+    const session = sessionRevision.current;
     try {
       const result = await archiveConversation(id, currentUserId);
+      if (!mounted.current || session !== sessionRevision.current) return;
       if (!result.success) {
         toast.error(result.error || "Could not archive conversation.");
         return;
@@ -197,10 +239,14 @@ function ChatSession({
       setConversations((previous) =>
         previous.filter((conversation) => conversation.id !== id),
       );
-      if (activeId === id) setActiveId("");
+      setActiveId(current => current === id ? "" : current);
       refreshInbox();
     } catch {
-      toast.error("Could not archive conversation.");
+      if (mounted.current && session === sessionRevision.current) toast.error("Could not archive conversation.");
+    } finally {
+      archiveBusy.current.delete(id);
+      if (mounted.current && session === sessionRevision.current)
+        setArchiving(previous => previous.filter(value => value !== id));
     }
   };
   return (
@@ -385,6 +431,7 @@ function ChatSession({
                     </button>
                     <button
                       aria-label={`Archive ${meta.name}`}
+                      disabled={archiving.includes(conversation.id)}
                       title="Archive conversation"
                       onClick={() => void archive(conversation.id)}
                       className="mr-1 rounded-lg p-2 text-neutral-500 hover:bg-neutral-200 dark:hover:bg-neutral-700"
@@ -451,6 +498,7 @@ function ConversationPane({
   const [sending, setSending] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
   const denied = useRef(false);
+  const operationGeneration = useRef(0);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reply, setReply] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
@@ -541,6 +589,24 @@ function ConversationPane({
     },
     [conversation.id, currentUserId],
   );
+  const clearPrivateMessages = useCallback((message: string) => {
+    operationGeneration.current++;
+    requestVersion.current++;
+    denied.current = true;
+    setAccessDenied(true);
+    loadedMessages.current = [];
+    setMessages([]);
+    setCursor(null);
+    revision.current = undefined;
+    setReply(null);
+    setEditing(null);
+    setReportingMessage(null);
+    composeBeforeEdit.current = null;
+    pendingSend.current = null;
+    originalDraftSetter.current("");
+    setLoaded(true);
+    setError(message);
+  }, []);
   const refresh = useCallback(async () => {
     if (syncBusy.current || olderBusy.current) return;
     syncBusy.current = true;
@@ -562,18 +628,7 @@ function ConversationPane({
             "code" in result &&
             (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED")
           ) {
-            denied.current = true;
-            setAccessDenied(true);
-            loadedMessages.current = [];
-            setMessages([]);
-            setCursor(null);
-            revision.current = undefined;
-            setReply(null);
-            setEditing(null);
-            setReportingMessage(null);
-            composeBeforeEdit.current = null;
-            pendingSend.current = null;
-            setLoaded(true);
+            clearPrivateMessages(result.error || "This conversation is unavailable.");
           }
           setError(result.error || "Could not load messages.");
           return;
@@ -613,20 +668,23 @@ function ConversationPane({
     } finally {
       syncBusy.current = false;
     }
-  }, [conversation.id, markVisibleRead]);
+  }, [conversation.id, markVisibleRead, clearPrivateMessages]);
   useVisiblePolling(refresh, 3000);
 
   const older = async () => {
     if (denied.current || !cursor || olderBusy.current || syncBusy.current)
       return;
+    const generation = operationGeneration.current;
     olderBusy.current = true;
     setLoadingOlder(true);
     const height = scrollRef.current?.scrollHeight || 0;
     try {
       const result = await getMessages(conversation.id, cursor);
-      if (!mounted.current) return;
+      if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
-        toast.error(result.error || "Could not load older messages.");
+        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED"))
+          clearPrivateMessages(result.error || "This conversation is unavailable.");
+        else toast.error(result.error || "Could not load older messages.");
         return;
       }
       setMessages((previous) => {
@@ -638,12 +696,12 @@ function ConversationPane({
       });
       setCursor(result.nextCursor || null);
       requestAnimationFrame(() => {
-        if (scrollRef.current)
+        if (mounted.current && !denied.current && generation === operationGeneration.current && scrollRef.current)
           scrollRef.current.scrollTop +=
             scrollRef.current.scrollHeight - height;
       });
     } catch {
-      toast.error("Could not load older messages.");
+      if (mounted.current && !denied.current && generation === operationGeneration.current) toast.error("Could not load older messages.");
     } finally {
       olderBusy.current = false;
       if (mounted.current) setLoadingOlder(false);
@@ -651,6 +709,7 @@ function ConversationPane({
   };
   const send = async () => {
     if (denied.current || !draft.trim() || sendBusy.current) return;
+    const generation = operationGeneration.current;
     sendBusy.current = true;
     const content = draft.trim();
     setSending(true);
@@ -674,9 +733,11 @@ function ConversationPane({
             reply?.id,
             pendingSend.current.id,
           );
-      if (!mounted.current || denied.current) return;
+      if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
-        toast.error(
+        if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED"))
+          clearPrivateMessages(result.error || "This conversation is unavailable.");
+        else toast.error(
           result.error || "Could not send your message. Your draft is saved.",
         );
         return;
@@ -689,33 +750,39 @@ function ConversationPane({
       pendingSend.current = null;
       setEditing(null);
       await refresh();
+      if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       refreshInbox();
       requestAnimationFrame(() => {
+        if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
         if (scrollRef.current)
           scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         inputRef.current?.focus();
       });
     } catch {
-      toast.error("Could not send your message. Your draft is saved.");
+      if (mounted.current && !denied.current && generation === operationGeneration.current) toast.error("Could not send your message. Your draft is saved.");
     } finally {
       sendBusy.current = false;
       if (mounted.current) setSending(false);
     }
   };
   const mutate = async (
-    operation: Promise<{ success: boolean; error?: string }>,
+    operation: () => Promise<{ success: boolean; error?: string; code?: string }>,
   ) => {
-    if (denied.current) return;
+    if (!mounted.current || denied.current) return;
+    const generation = operationGeneration.current;
     try {
-      const result = await operation;
+      const result = await operation();
+      if (!mounted.current || denied.current || generation !== operationGeneration.current) return;
       if (!result.success) {
-        toast.error(result.error || "Could not update message.");
+        if (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED")
+          clearPrivateMessages(result.error || "This conversation is unavailable.");
+        else toast.error(result.error || "Could not update message.");
         return;
       }
       await refresh();
-      refreshInbox();
+      if (mounted.current && !denied.current && generation === operationGeneration.current) refreshInbox();
     } catch {
-      toast.error("Could not update message.");
+      if (mounted.current && !denied.current && generation === operationGeneration.current) toast.error("Could not update message.");
     }
   };
   const meta = conversationMeta(conversation, currentUserId);
@@ -837,10 +904,10 @@ function ConversationPane({
               inputRef.current?.focus();
             }}
             onDelete={(value) =>
-              void mutate(deleteMessage(value.id, currentUserId))
+              void mutate(() => deleteMessage(value.id, currentUserId))
             }
             onReact={(id, emoji) =>
-              void mutate(reactToMessage(id, currentUserId, emoji))
+              void mutate(() => reactToMessage(id, currentUserId, emoji))
             }
             onReport={setReportingMessage}
           />

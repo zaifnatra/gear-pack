@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { ImageUpload } from "@/components/ui/ImageUpload";
@@ -151,5 +151,18 @@ describe("ImageUpload", () => {
       "src",
       "https://example.com/new.png",
     );
+  });
+  it("reports the object for cleanup but never starts a save after the form closes", async () => {
+    let finish!: (value: { error: null }) => void;
+    authedUpload.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const save = vi.fn(), created = vi.fn();
+    const view = render(<ImageUpload onUploadComplete={save} onUploadCreated={created} />);
+    await userEvent.upload(view.container.querySelector("input")!, new File(["img"], "photo.jpg", { type: "image/jpeg" }));
+    await waitFor(() => expect(authedUpload).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await act(async () => finish({ error: null }));
+    expect(created).toHaveBeenCalledWith({ path: authedUpload.mock.calls[0][0], url: "https://example.com/authed.jpg" });
+    expect(save).not.toHaveBeenCalled();
+    expect(cleanup.discard).toHaveBeenCalledWith([authedUpload.mock.calls[0][0]]);
   });
 });
