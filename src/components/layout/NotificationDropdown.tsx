@@ -41,6 +41,7 @@ export function NotificationDropdown({ userId }: { userId: string }) {
 
 function NotificationInbox({ userId }: { userId: string }) {
   const [error, setError] = useState("");
+  const [countError, setCountError] = useState("");
   const [loading, setLoading] = useState(false);
   const [marking, setMarking] = useState(false);
   const [openPath, setOpenPath] = useState<string | null>(null);
@@ -64,19 +65,20 @@ function NotificationInbox({ userId }: { userId: string }) {
     setUnreadCount(0);
     setNextCursor(null);
     setPageError("");
+    setCountError("");
     browsingHistory.current = false;
     setError("Could not load notifications.");
   };
 
   const fetchData = useCallback(async (preserveHistory = false) => {
-    if (mutationBusy.current || (preserveHistory && pageBusy.current)) return;
+    if (mutationBusy.current || (preserveHistory && pageBusy.current)) return false;
     const bodies = isOpen && !(preserveHistory && browsingHistory.current);
     const version = ++revision.current;
     if (bodies) setLoading(true);
     try {
       if (bodies) {
         const result = await getNotificationInbox(userId);
-        if (version !== revision.current) return;
+        if (version !== revision.current) return false;
         if (!result.success) {
           if (
             "code" in result &&
@@ -88,7 +90,7 @@ function NotificationInbox({ userId }: { userId: string }) {
             browsingHistory.current = false;
           }
           setError("Could not load notifications.");
-          return;
+          return false;
         }
         browsingHistory.current = false;
         setNotifications(result.data);
@@ -96,11 +98,14 @@ function NotificationInbox({ userId }: { userId: string }) {
         setPageError("");
         setUnreadCount(result.count);
         setError("");
+        setCountError("");
       } else {
         const result = await getUnreadCount(userId);
-        if (version !== revision.current) return;
-        if (result.success) setUnreadCount(result.count || 0);
-        else if (
+        if (version !== revision.current) return false;
+        if (result.success) {
+          setUnreadCount(result.count || 0);
+          setCountError("");
+        } else if (
           "code" in result &&
           (result.code === "UNAUTHENTICATED" || result.code === "FORBIDDEN")
         ) {
@@ -110,11 +115,20 @@ function NotificationInbox({ userId }: { userId: string }) {
           setPageError("");
           browsingHistory.current = false;
           setError("Could not load notifications.");
+          setCountError("");
+          return false;
+        } else {
+          setCountError("Could not update the unread count.");
+          return false;
         }
       }
+      return true;
     } catch {
-      if (version === revision.current)
-        setError("Could not load notifications.");
+      if (version === revision.current) {
+        if (bodies) setError("Could not load notifications.");
+        else setCountError("Could not update the unread count.");
+      }
+      return false;
     } finally {
       if (version === revision.current) setLoading(false);
     }
@@ -152,8 +166,10 @@ function NotificationInbox({ userId }: { userId: string }) {
         if ("code" in result && (result.code === "FORBIDDEN" || result.code === "UNAUTHENTICATED")) clearPrivateInbox();
         else if ("code" in result && result.code === "CONFLICT") {
           setNextCursor(null);
-          await fetchData();
-          if (owner === identity.current) setPageError("Notifications changed. Showing the latest page.");
+          const refreshed = await fetchData();
+          if (owner === identity.current) setPageError(refreshed
+            ? "Notifications changed. Showing the latest page."
+            : "Notifications changed. Try again to load the latest page.");
         } else setPageError("Could not load older notifications. Try again.");
         return;
       }
@@ -300,10 +316,10 @@ function NotificationInbox({ userId }: { userId: string }) {
               </button>
             )}
           </div>
-          {error && (
+          {(error || countError) && (
             <div className="p-4">
               <p role="alert" className="text-sm text-red-700">
-                {error}
+                {error || countError}
               </p>
               <button
                 onClick={() => void fetchData()}

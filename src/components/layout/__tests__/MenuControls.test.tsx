@@ -196,6 +196,41 @@ describe("header menu controls", () => {
     expect(screen.queryByRole("button", { name: "Load older notifications" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
+
+  it("reports a failed stale-cursor reload and retries the latest page", async () => {
+    mocks.notifications.mockResolvedValueOnce({ success: true, data: [note], nextCursor: "page" })
+      .mockResolvedValueOnce({ success: false, code: "CONFLICT" })
+      .mockResolvedValueOnce({ success: false, code: "UNAVAILABLE" })
+      .mockResolvedValueOnce({ success: true, data: [{ ...note, message: "Latest notification" }], nextCursor: null });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load older notifications" }));
+    expect(await screen.findByText("Notifications changed. Try again to load the latest page.")).toBeInTheDocument();
+    expect(screen.queryByText("Notifications changed. Showing the latest page.")).not.toBeInTheDocument();
+    expect(screen.getByText("Trip invitation")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Latest notification")).toBeInTheDocument();
+    expect(mocks.notifications.mock.calls[3][1]).toBeUndefined();
+  });
+  it("shows unread-count failures during history polling and clears only that error on recovery", async () => {
+    mocks.notifications.mockResolvedValueOnce({ success: true, data: [note], nextCursor: "page" })
+      .mockResolvedValueOnce({ success: true, data: [{ ...note, id: "older", message: "Older notice" }], nextCursor: null });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load older notifications" }));
+    mocks.count.mockResolvedValueOnce({ success: false });
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not update the unread count.");
+    expect(screen.getByText("Older notice")).toBeInTheDocument();
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    mocks.notifications.mockResolvedValueOnce({ success: false });
+    fireEvent(window, new Event("gearpack:inbox-changed"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load notifications.");
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(mocks.count.mock.calls.length).toBeGreaterThan(5));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load notifications.");
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.notifications.mockResolvedValue({ success: true, data: [note] });
