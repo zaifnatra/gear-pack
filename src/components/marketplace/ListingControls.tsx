@@ -47,6 +47,7 @@ function ListingControlsSession({
 }: ListingControlsProps) {
   const router = useRouter();
   const busy = useRef(false);
+  const pickupRevision = useRef(0);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -71,6 +72,7 @@ function ListingControlsSession({
     const expiresIn = new Date(reservedUntil).getTime() - Date.now();
     const timer = window.setTimeout(
       () => {
+        pickupRevision.current++;
         setCurrentStatus("ACTIVE");
         setOwnsReservation(false);
         setReservedUntil(null);
@@ -86,13 +88,17 @@ function ListingControlsSession({
     action: "reserve" | "cancel" | "sold" | "withdraw" | "chat",
   ) {
     if (busy.current || !viewerId) return;
+    const revision = pickupRevision.current;
+    const current = () =>
+      active.current &&
+      (action === "withdraw" || revision === pickupRevision.current);
     busy.current = true;
     setPending(true);
     setError("");
     try {
       if (action === "reserve") {
         const result = await reserveListing(listing.id, viewerId);
-        if (!active.current) return;
+        if (!current()) return;
         if (!result.success || !result.data) {
           setError(
             ("error" in result && result.error) ||
@@ -105,7 +111,7 @@ function ListingControlsSession({
         setReservedUntil(result.data.listing.reservedUntil);
       } else if (action === "chat") {
         const result = await openListingConversation(listing.id, viewerId);
-        if (!active.current) return;
+        if (!current()) return;
         if (
           !result.success ||
           !("conversationId" in result) ||
@@ -127,7 +133,7 @@ function ListingControlsSession({
             : await { cancel: cancelReservation, withdraw: withdrawListing }[
                 action
               ](listing.id, viewerId);
-        if (!active.current) return;
+        if (!current()) return;
         if (!result.success) {
           if (action === "cancel" && "code" in result && result.code === "CONFLICT") {
             setReservationStale(true);
@@ -160,7 +166,7 @@ function ListingControlsSession({
       if (action === "withdraw") router.push("/dashboard/marketplace");
       router.refresh();
     } catch {
-      if (active.current) setError("Connection interrupted. Please try again.");
+      if (current()) setError("Connection interrupted. Please try again.");
     } finally {
       busy.current = false;
       if (active.current) setPending(false);

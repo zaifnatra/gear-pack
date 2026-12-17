@@ -13,7 +13,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/services/tripAccess", () => ({ canViewTrip: mocks.visible }));
 vi.mock("@/lib/services/trips", () => ({ getTrip: mocks.trip }));
 vi.mock("@/lib/services/tripGear", () => ({ getTripGear: mocks.gear }));
-vi.mock("next/navigation", () => ({
+vi.mock("next/navigation", async () => ({
+  ...await vi.importActual<typeof import("next/navigation")>("next/navigation"),
   redirect: (url: string) => {
     throw new Error(`redirect:${url}`);
   },
@@ -88,7 +89,7 @@ it("redirects unsigned visitors before any trip queries", async () => {
 it("rejects an auth response that contains both a user and an error", async () => {
   mocks.auth.mockResolvedValue({
     data: { user: { id: "viewer" } },
-    error: new Error("expired"),
+    error: { name: "AuthApiError", status: 401 },
   });
   await expect(render()).rejects.toThrow("redirect:/login?next=%2Fdashboard%2Ftrips%2Ftrip");
   expect(mocks.visible).not.toHaveBeenCalled();
@@ -152,4 +153,11 @@ it("surfaces a failed packing read instead of rendering a false empty list", asy
   await expect(render()).rejects.toThrow(
     "Could not load the trip packing list.",
   );
+});
+
+it('keeps trip authentication outages retryable before private reads', async () => {
+  mocks.auth.mockRejectedValue(new Error('private transport failure'));
+  await expect(render()).rejects.toThrow('Authentication is temporarily unavailable. Please try again.');
+  expect(mocks.trip).not.toHaveBeenCalled();
+  expect(mocks.gear).not.toHaveBeenCalled();
 });

@@ -282,17 +282,6 @@ export async function sendMessage(
       };
     if (!(await isConversationParticipant(conversationId, senderId)))
       return { success: false, error: "Unauthorized" };
-    if (
-      replyToId &&
-      !(await prisma.message.findFirst({
-        where: { id: replyToId, conversationId, deletedAt: null },
-        select: { id: true },
-      }))
-    )
-      return {
-        success: false,
-        error: "The message you are replying to is unavailable.",
-      };
     // A retry hint avoids charging a successful retry again. Only the locked
     // transaction below may return message data or validate this identifier.
     const retry = clientMessageId ? await prisma.message.findUnique({
@@ -310,14 +299,6 @@ export async function sendMessage(
       // Serialize deliveries per conversation; retries are checked inside this lock.
       if (!(await lockMessageAccess(tx, conversationId, senderId)))
         return { denied: true as const };
-      if (
-        replyToId &&
-        !(await tx.message.findFirst({
-          where: { id: replyToId, conversationId, deletedAt: null },
-          select: { id: true },
-        }))
-      )
-        return { invalidReply: true as const };
       const existing = clientMessageId
         ? await tx.message.findUnique({
             where: { senderId_clientMessageId: { senderId, clientMessageId } },
@@ -333,6 +314,14 @@ export async function sendMessage(
           return { invalidIdentifier: true as const };
         return existing;
       }
+      if (
+        replyToId &&
+        !(await tx.message.findFirst({
+          where: { id: replyToId, conversationId, deletedAt: null },
+          select: { id: true },
+        }))
+      )
+        return { invalidReply: true as const };
       const createdAt = new Date();
       const created = await tx.message.create({
         data: {

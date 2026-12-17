@@ -110,6 +110,28 @@ it("preserves the tombstone when a delete occurs after the editor loaded the mes
     deletedAt: expect.any(Date),
   });
 });
+it("recovers a delivered reply after its parent is deleted without another delivery or rate charge", async () => {
+  const parent = (await chat.sendMessage(id, friend.id, "Meet here")).data!;
+  const sent = await chat.sendMessage(id, owner.id, "On my way", parent.id, "reply-delivery");
+  expect(sent.success).toBe(true);
+  await chat.deleteMessage(parent.id, friend.id);
+  gate.mockClear();
+  gate.mockResolvedValue({ allowed: false });
+  expect(await chat.sendMessage(id, owner.id, "On my way", parent.id, "reply-delivery")).toMatchObject({ success: true, data: { id: sent.data!.id } });
+  expect(gate).not.toHaveBeenCalled();
+  expect(await prisma.message.count()).toBe(2);
+  expect(await chat.sendMessage(id, owner.id, "Changed reply", parent.id, "reply-delivery")).toMatchObject({ success: false, code: "CONFLICT" });
+  gate.mockResolvedValue({ allowed: true });
+  expect((await chat.sendMessage(id, owner.id, "New reply", parent.id, "new-delivery")).success).toBe(false);
+  expect(await prisma.message.count()).toBe(2);
+});
+it("does not recover a delivered reply after access is revoked even if its parent is deleted", async () => {
+  const parent = (await chat.sendMessage(id, friend.id, "Meet here")).data!;
+  await chat.sendMessage(id, owner.id, "On my way", parent.id, "reply-delivery");
+  await chat.deleteMessage(parent.id, friend.id);
+  await blockUser(friend.id, owner.id);
+  expect((await chat.sendMessage(id, owner.id, "On my way", parent.id, "reply-delivery")).success).toBe(false);
+});
 it("rejects a reply deleted after its initial validation", async () => {
   const parent = (await chat.sendMessage(id, friend.id, "Meet here")).data!;
   gate.mockImplementationOnce(async () => {

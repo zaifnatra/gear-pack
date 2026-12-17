@@ -23,6 +23,25 @@ describe("trip invitation account lifecycle", () => {
     expect((await respondToTripInvite(tripId, invitee.id, "DECLINED")).success).toBe(true);
     expect(await prisma.notification.count()).toBe(0);
   });
+  it.each(["INVITED", "ACCEPTED"] as const)("acknowledges %s delivery without duplicate notices", async status => {
+    expect(await inviteUserToTrip(tripId, invitee.id, owner.id)).toMatchObject({ success: true });
+    await prisma.participant.update({ where: { userId_tripId: { userId: invitee.id, tripId } }, data: { status } });
+    const participant = await prisma.participant.findUniqueOrThrow({ where: { userId_tripId: { userId: invitee.id, tripId } } });
+    const notices = await prisma.notification.count();
+    expect(await inviteUserToTrip(tripId, invitee.id, owner.id)).toMatchObject({ success: true });
+    expect(await prisma.participant.findUniqueOrThrow({ where: { userId_tripId: { userId: invitee.id, tripId } } })).toEqual(participant);
+    expect(await prisma.notification.count()).toBe(notices);
+  });
+  it.each(["block", "deleting", "friendship", "performer", "declined"] as const)("rechecks %s before acknowledging an existing invitation", async change => {
+    await inviteUserToTrip(tripId, invitee.id, owner.id);
+    if (change === "block") await prisma.friendship.updateMany({ where: { userId: owner.id, friendId: invitee.id }, data: { status: "BLOCKED" } });
+    else if (change === "deleting") await prisma.accountDeletionJob.create({ data: { userId: invitee.id } });
+    else if (change === "friendship") await prisma.friendship.deleteMany({ where: { userId: owner.id, friendId: invitee.id } });
+    else await prisma.participant.update({ where: { userId_tripId: { userId: change === "performer" ? owner.id : invitee.id, tripId } }, data: { status: "DECLINED" } });
+    const notices = await prisma.notification.count();
+    expect((await inviteUserToTrip(tripId, invitee.id, owner.id)).success).toBe(false);
+    expect(await prisma.notification.count()).toBe(notices);
+  });
   it("omits deleting organizer trips and invitations and filters deleting crew identities", async () => {
     await inviteUserToTrip(tripId, invitee.id, owner.id);
     await prisma.accountDeletionJob.create({ data: { userId: member.id, status: "FAILED" } });

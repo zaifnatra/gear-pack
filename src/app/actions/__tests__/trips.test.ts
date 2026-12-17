@@ -114,14 +114,15 @@ describe('trips actions', () => {
       expect(result.error).toMatch(/unauthorized/i)
     })
 
-    it('blocks inviting someone already invited', async () => {
+    it('acknowledges an existing invitation without duplicating it', async () => {
       const tripResult = await createTrip(organizer.id, baseTripData)
       const tripId = tripResult.data!.id
       await inviteUserToTrip(tripId, friend.id, organizer.id)
 
       const result = await inviteUserToTrip(tripId, friend.id, organizer.id)
-      expect(result.success).toBe(false)
-      expect(result.error).toMatch(/already/i)
+      expect(result.success).toBe(true)
+      expect(await prisma.participant.count({ where: { tripId, userId: friend.id } })).toBe(1)
+      expect(await prisma.notification.count({ where: { userId: friend.id, sourceId: tripId, type: 'TRIP_INVITE' } })).toBe(1)
     })
   })
 

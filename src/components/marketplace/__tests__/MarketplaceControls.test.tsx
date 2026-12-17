@@ -306,6 +306,43 @@ describe("Marketplace controls", () => {
       vi.useRealTimers();
     }
   });
+  it("ignores a pickup chat response after the reservation expires", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (value: { success: boolean; conversationId: string }) => void;
+      mocks.chat.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      render(<ListingControls listing={{ ...listing, status: "RESERVED", reservedUntil: new Date(Date.now() + 1000) }} viewerId="seller" saleConfirmation={saleConfirmation} />);
+      fireEvent.click(screen.getByRole("button", { name: "Message buyer" }));
+      await act(async () => vi.advanceTimersByTime(1001));
+      expect(screen.getByRole("heading", { name: "Your listing is live" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Message buyer" })).not.toBeInTheDocument();
+      await act(async () => { finish({ success: true, conversationId: "old-buyer-chat" }); });
+      expect(mocks.push).not.toHaveBeenCalled();
+      expect(mocks.refresh).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "Withdraw listing" })).toBeEnabled();
+    } finally { vi.useRealTimers(); }
+  });
+  it("ignores an expired cancellation conflict and permits a fresh reservation", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (value: { success: boolean; code: string; error: string }) => void;
+      mocks.cancel.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      render(<ListingControls listing={{ ...listing, status: "RESERVED", reservedUntil: new Date(Date.now() + 1000) }} viewerId="buyer" reservation={{ conversationId: "chat", reservedUntil: new Date(Date.now() + 1000) }} />);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel reservation" }));
+      await act(async () => vi.advanceTimersByTime(1001));
+      expect(screen.getByRole("button", { name: "Reserving…" })).toBeDisabled();
+      await act(async () => { finish({ success: false, code: "CONFLICT", error: "Old reservation changed" }); });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Refresh pickup status" })).not.toBeInTheDocument();
+      expect(mocks.refresh).toHaveBeenCalledTimes(1);
+      mocks.reserve.mockResolvedValueOnce({ success: true, data: { listing: { status: "RESERVED", reservedUntil: new Date(Date.now() + 60000) } } });
+      fireEvent.click(screen.getByRole("button", { name: "Reserve for 24 hours" }));
+      await act(async () => {});
+      expect(screen.getByText("Reserved for you.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Cancel reservation" })).toBeEnabled();
+      expect(mocks.reserve).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.reserve.mockResolvedValue({
