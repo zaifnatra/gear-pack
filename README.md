@@ -75,7 +75,7 @@ Friends’ closets load 30 items per page and recheck friendship, blocks, and ac
 
 Friends’ closets support photo browsing, category filters, and a reviewable selection with known weight totals. The trip picker offers only ongoing or upcoming trips both people have joined. Adding selected gear creates proposals; the server still checks current membership and friendship, and the owner confirms the commitment. Retired or listed gear cannot be newly packed, including when a closet update races with selection.
 
-Trip dates are validated as real calendar days. GPX import accepts one route or track at a time and calculates distance without joining separate segments. Weather comes from Open-Meteo, with retry for temporary failures; identical server forecast requests share a bounded 60-second cache. Account-scoped trip reviews are checked again against the current session before saving.
+Trip dates are validated as real calendar days. GPX import accepts one route or track at a time and calculates distance without joining separate segments. Weather comes from Open-Meteo within the next 16 days, with clear availability messages for past or distant trips and explicit dates for partial forecasts. Temporary failures offer retry; identical server forecast requests share a bounded 60-second cache. Account-scoped trip reviews are checked again against the current session before saving.
 
 Each trip shows a next action based on the current user's role and recorded gear state. Its link opens the correct packing view and focuses the relevant item. After a trip, recorded returns take priority. Crew details remain available behind a disclosure; progress describes the listed gear rather than a trail-readiness score.
 
@@ -85,7 +85,7 @@ Trip history and invitations load 30 records per page. Search and upcoming/past/
 
 Notifications load 20 records per page, unread first. Counts and bodies share an authorization snapshot. Older history can be loaded explicitly; badge polling continues while browsing it. Read actions and new inbox events refresh the current page.
 
-Chats load the newest 30 messages and page older history using message sequence cursors. Refreshes use a per-conversation revision journal: at most 100 changes per request, with the newest 2,000 retained. An expired cursor resets to a fresh snapshot. Authorization and message reads share a database snapshot; the browser clears conversation content when access or authentication is lost.
+Chats retain an unconfirmed message’s exact payload and delivery key across conversation switches, so retries can recover the original message. Chats load the newest 30 messages and page older history using message sequence cursors. Refreshes use a per-conversation revision journal: at most 100 changes per request, with the newest 2,000 retained. An expired cursor resets to a fresh snapshot. Authorization and message reads share a database snapshot; the browser clears conversation content when access or authentication is lost.
 
 ```mermaid
 sequenceDiagram
