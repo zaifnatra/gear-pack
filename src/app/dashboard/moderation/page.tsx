@@ -14,5 +14,5 @@ export default async function ModerationPage({ searchParams }: { searchParams: P
   const cursor = typeof params.cursor === "string" && params.cursor.length <= 100 ? params.cursor : undefined;
   const result = await getModerationReports(status, cursor);
   if (!result.success || !result.data) return <div className="space-y-4 p-6"><h1 className="font-heading text-2xl font-semibold">Review queue</h1><p role="alert">{result.error || "Could not load reports."}</p><Link href="/dashboard/moderation" className="secondary-button">Try again</Link></div>;
-  return <ModerationQueue reports={result.data} status={status} nextCursor={result.nextCursor} operationalCounts={result.operationalCounts} />;
+  return <ModerationQueue actorId={actorId} reports={result.data} status={status} nextCursor={result.nextCursor} operationalCounts={result.operationalCounts} />;
 }

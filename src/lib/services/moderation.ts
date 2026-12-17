@@ -200,38 +200,37 @@ export async function withdrawReportedListing(actorId: string, reportId: string)
   }
 }
 
+const inactiveCaller = { success: false as const, data: undefined, error: 'This account is unavailable.', code: 'FORBIDDEN' as const }
+
 export async function getBlockState(userId: string, targetId: string) {
   try {
-    const edges = await prisma.friendship.findMany({ where: { status: 'BLOCKED', OR: [{ userId, friendId: targetId }, { userId: targetId, friendId: userId }] }, select: { userId: true } })
-    return { success: true, data: { blockedByYou: edges.some(edge => edge.userId === userId), blockedByOther: edges.some(edge => edge.userId === targetId) } }
+    return await prisma.$transaction(async tx => {
+      if (!(await accountActive(tx, userId))) return inactiveCaller
+      const edges = await tx.friendship.findMany({ where: { status: 'BLOCKED', OR: [{ userId, friendId: targetId }, { userId: targetId, friendId: userId }] }, select: { userId: true } })
+      return { success: true as const, data: { blockedByYou: edges.some(edge => edge.userId === userId), blockedByOther: edges.some(edge => edge.userId === targetId) } }
+    }, { isolationLevel: 'RepeatableRead' })
   } catch { return { success: false, data: undefined, error: 'Could not load blocking status.' } }
 }
 
 export async function getBlockedUsers(userId: string) {
   try {
-    const edges = await prisma.friendship.findMany({ where: { userId, status: 'BLOCKED' }, include: { friend: { select: publicIdentity } }, orderBy: { createdAt: 'desc' }, take: 100 })
-    return { success: true, data: edges.map(edge => edge.friend) }
+    return await prisma.$transaction(async tx => {
+      if (!(await accountActive(tx, userId))) return inactiveCaller
+      const edges = await tx.friendship.findMany({ where: { userId, status: 'BLOCKED' }, include: { friend: { select: publicIdentity } }, orderBy: { createdAt: 'desc' }, take: 100 })
+      return { success: true as const, data: edges.map(edge => edge.friend) }
+    }, { isolationLevel: 'RepeatableRead' })
   } catch { return { success: false, data: undefined, error: 'Could not load blocked users.' } }
 }
 
 export async function blockUser(blockerId: string, targetId: string) {
   try {
-    if (blockerId === targetId) {
-      return { success: false, error: 'You cannot block yourself' }
-    }
-
-    const target = await prisma.user.findUnique({
-      where: { id: targetId },
-      select: { id: true },
-    })
-
-    if (!target) {
-      return { success: false, error: 'User not found' }
-    }
-
-    // Replace any existing relationship (friendship, pending request)
-    // with a single BLOCKED edge owned by the blocker
-    await prisma.$transaction(async tx => {
+    // Account locks precede the friendship pair, matching lifecycle writers.
+    return await prisma.$transaction(async tx => {
+      await lockAccounts(tx, [blockerId, targetId])
+      if (!(await accountActive(tx, blockerId))) return inactiveCaller
+      if (blockerId === targetId) return { success: false as const, error: 'You cannot block yourself' }
+      if (!(await tx.user.findUnique({ where: { id: targetId }, select: { id: true } })))
+        return { success: false, error: 'User not found' }
       await lockFriendshipPair(tx, blockerId, targetId)
       const previous = await tx.friendship.findMany({ where: { OR: [
         { userId: blockerId, friendId: targetId }, { userId: targetId, friendId: blockerId },
@@ -257,9 +256,8 @@ export async function blockUser(blockerId: string, targetId: string) {
         where: { type: 'FRIEND_REQUEST', sourceId: { in: previous.map(edge => edge.id) }, userId: { in: [blockerId, targetId] }, isRead: false },
         data: { isRead: true },
       })
+      return { success: true as const }
     })
-
-    return { success: true }
   } catch (error) {
     console.error('Failed to block user:', error)
     return { success: false, error: 'Failed to block user', code: 'UNAVAILABLE' as const }
@@ -268,7 +266,9 @@ export async function blockUser(blockerId: string, targetId: string) {
 
 export async function unblockUser(blockerId: string, targetId: string) {
   try {
-    await prisma.$transaction(async tx => {
+    return await prisma.$transaction(async tx => {
+      await lockAccounts(tx, [blockerId, targetId])
+      if (!(await accountActive(tx, blockerId))) return inactiveCaller
       await lockFriendshipPair(tx, blockerId, targetId)
       await tx.friendship.deleteMany({
       where: {
@@ -277,9 +277,8 @@ export async function unblockUser(blockerId: string, targetId: string) {
         status: 'BLOCKED',
       },
       })
+      return { success: true as const }
     })
-
-    return { success: true }
   } catch (error) {
     console.error('Failed to unblock user:', error)
     return { success: false, error: 'Failed to unblock user', code: 'UNAVAILABLE' as const }
