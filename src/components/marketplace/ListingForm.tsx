@@ -129,14 +129,15 @@ function ListingFormSession({
             ? "Sign in again to access your closet and publish a listing."
             : "You no longer have access to this closet item. Reload your closet before publishing."}
         </p>
-        <Link
-          href={denied === "UNAUTHENTICATED"
-            ? "/login?next=%2Fdashboard%2Fmarketplace%2Fnew"
-            : "/dashboard/marketplace/new"}
-          className="primary-button"
-        >
-          {denied === "UNAUTHENTICATED" ? "Sign in" : "Try again"}
-        </Link>
+        {denied === "UNAUTHENTICATED" ? (
+          <Link href="/login?next=%2Fdashboard%2Fmarketplace%2Fnew" className="primary-button">
+            Sign in
+          </Link>
+        ) : (
+          <a href="/dashboard/marketplace/new" className="primary-button">
+            Try again
+          </a>
+        )}
       </div>
     );
   if (!items.length)
