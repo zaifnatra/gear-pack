@@ -3,7 +3,6 @@
 import { getActionUserId, unauthorizedAction } from "@/lib/action-auth";
 
 import { getFriendClosetPage as closetPage } from "@/lib/services/friendCloset";
-import { areFriends } from "@/lib/services/social";
 import * as gearService from "@/lib/services/gear";
 import type { GearItemInput } from "@/lib/services/gear";
 import { discardGearUploads as discardUploads } from "@/lib/services/gear-uploads";
@@ -31,9 +30,8 @@ export async function discardGearUploads(paths: string[]) {
 
 export async function getGearItems(userId: string) {
   const callerId = await getActionUserId();
-  if (!callerId || !(await areFriends(callerId, userId)))
-    return unauthorizedAction;
-  return gearService.getGearItems(userId, callerId === userId);
+  if (!callerId) return unauthorizedAction;
+  return gearService.getGearItems(userId, callerId === userId, callerId);
 }
 
 export async function createGearItem(userId: string, data: GearItemInput) {

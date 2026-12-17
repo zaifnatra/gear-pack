@@ -29,6 +29,23 @@ it("keeps missing elevation unknown and accepts zero coordinates and route point
 it("rejects isolated points that provide no connected route segment", () => {
   expect(() => parseGpxRoute('<gpx><trk><trkseg><trkpt lat="43" lon="-79"/></trkseg><trkseg><trkpt lat="44" lon="-80"/></trkseg></trk></gpx>')).toThrow('connected');
 });
+it("uses connected route points for destination and elevation despite isolated points", () => {
+  const value = parseGpxRoute('<gpx><trk><trkseg><trkpt lat="0" lon="0"/></trkseg><trkseg><trkpt lat="43" lon="-79"><ele>100</ele></trkpt><trkpt lat="43.01" lon="-79"><ele>125</ele></trkpt></trkseg></trk></gpx>');
+  expect(value).toMatchObject({ latitude: 43, longitude: -79, distanceKm: 1.112, elevationGainMeters: 25, pointCount: 3 });
+});
+it("uses direct route provenance and ignores author or point links", () => {
+  const author = 'https://www.alltrails.com/trail/canada/ontario/unrelated';
+  const actual = 'https://www.alltrails.com/trail/canada/ontario/actual';
+  const raw = `<gpx><metadata><author><link href="${author}"/></author></metadata><rte><name>My route</name><rtept lat="43" lon="-79"><link href="${author}"/></rtept><rtept lat="43.01" lon="-79"/></rte></gpx>`;
+  expect(parseGpxRoute(raw)).toMatchObject({ source: 'GPX file', sourceUrl: undefined });
+  expect(parseGpxRoute(raw.replace('<name>My route</name>', `<name>My route</name><link href="${actual}"/>`))).toMatchObject({ source: 'AllTrails GPX export', sourceUrl: actual });
+});
+it("accepts whitespace in valid closing tags while rejecting truncated routes", () => {
+  const raw = '<gpx><rte><rtept lat="43" lon="-79"/><rtept lat="43.01" lon="-79"/></rte></gpx >';
+  expect(parseGpxRoute(raw)).toMatchObject({ pointCount: 2 });
+  expect(parseGpxRoute(raw + '<!-- export -->')).toMatchObject({ pointCount: 2 });
+  expect(() => parseGpxRoute(raw.slice(0, -1))).toThrow();
+});
 it.each([
   "<!DOCTYPE gpx><gpx/>",
   '<gpx><rte><rtept lat="NaN" lon="0"/><rtept lat="0" lon="0"/></rte></gpx>',

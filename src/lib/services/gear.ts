@@ -35,36 +35,63 @@ export type GearItemInput = {
   imageUrl?: string;
 };
 
-export async function getGearItems(userId: string, includePrivateNotes = true) {
+/** Legacy full closet reads keep permission checks and gear in one snapshot. */
+export async function getGearItems(
+  userId: string,
+  includePrivateNotes = true,
+  viewerId = userId,
+) {
   try {
-    if (
-      await prisma.accountDeletionJob.findUnique({
-        where: { userId },
-        select: { id: true },
-      })
-    )
-      return lifecycleDenied;
-    const gear = await prisma.gearItem.findMany({
-      where: {
-        userId: userId,
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findFirst({
+            where: { userId: { in: [userId, viewerId] } },
+            select: { id: true },
+          })
+        )
+          return lifecycleDenied;
+        if (viewerId !== userId) {
+          const edges = await tx.friendship.findMany({
+            where: {
+              OR: [
+                { userId: viewerId, friendId: userId },
+                { userId, friendId: viewerId },
+              ],
+            },
+            select: { status: true },
+          });
+          if (
+            !edges.some((edge) => edge.status === "ACCEPTED") ||
+            edges.some((edge) => edge.status === "BLOCKED")
+          )
+            return {
+              success: false as const,
+              data: undefined,
+              error: "You must be friends to view this closet.",
+              code: "FORBIDDEN" as const,
+            };
+        }
+        const gear = await tx.gearItem.findMany({
+          where: { userId },
+          include: { category: true },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        });
+        return {
+          success: true as const,
+          data:
+            includePrivateNotes && viewerId === userId
+              ? gear
+              : gear.map((item) => ({ ...item, notes: null })),
+        };
       },
-      include: {
-        category: true,
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
-    });
-    return {
-      success: true,
-      data: includePrivateNotes
-        ? gear
-        : gear.map((item) => ({ ...item, notes: null })),
-    };
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch (error) {
     console.error("Failed to fetch gear:", error);
     return {
-      success: false,
+      success: false as const,
+      data: undefined,
       error: "Failed to fetch gear",
       code: "UNAVAILABLE" as const,
     };

@@ -1,3 +1,7 @@
+## Closet and GPX import integrity
+
+Legacy friend-closet reads and trip planning context use repeatable snapshots for access and data, omit deleting friends and source organizers, and force private notes out of friend responses. GPX metrics and the start point use connected segments; author/point links cannot be mistaken for route provenance, and valid closing-tag whitespace is accepted.
+
 ## Trip access and session recovery
 
 Trip details authorize and read in one repeatable database snapshot. Deleting viewers/organizers are denied and deleting crew identities are omitted; crew closet proposals exclude deleting owners. Chat sidebar responses cannot overwrite a newer request or another account. Notification mutation failures after access loss clear private bodies immediately; old-account failures do not toast into a new session. Demo destination choices preserve location and keyboard focus, and GPX routes require a connected segment.
