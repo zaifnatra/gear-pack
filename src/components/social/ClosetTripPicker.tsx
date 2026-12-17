@@ -113,6 +113,10 @@ function ClosetTripPickerSession({
           setTripId("");
           setCursor(null);
           setLoadError(result.error || "These trips are unavailable.");
+        } else if ("code" in result && result.code === "CONFLICT") {
+          setCursor(null);
+          setLoading(true);
+          setAttempt((previous) => previous + 1);
         } else setPageError(result.error || "Could not load more trips.");
         return;
       }

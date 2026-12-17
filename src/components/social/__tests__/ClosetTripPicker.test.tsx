@@ -191,3 +191,33 @@ it("ignores old trip and save responses after switching closet owners", async ()
     screen.getByRole("link", { name: "Plan with Sam" }),
   ).toBeInTheDocument();
 });
+
+it("refreshes an expired page cursor and keeps a still-valid selected trip", async () => {
+  mocks.trips.mockResolvedValueOnce({
+    success: true,
+    data: [trip],
+    nextCursor: "old-day",
+    total: 2,
+  });
+  mocks.trips.mockResolvedValueOnce({
+    success: false,
+    code: "CONFLICT",
+    error: "Refresh trips",
+  });
+  mocks.trips.mockResolvedValueOnce({
+    success: true,
+    data: [trip],
+    nextCursor: "new-day",
+    total: 2,
+  });
+  render(<ClosetTripPicker {...props} />);
+  await userEvent.click(
+    await screen.findByRole("radio", { name: /Crew weekend/ }),
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Load more trips" }),
+  );
+  await waitFor(() => expect(mocks.trips).toHaveBeenCalledTimes(3));
+  expect(mocks.trips).toHaveBeenLastCalledWith("me", "alex");
+  expect(screen.getByRole("radio", { name: /Crew weekend/ })).toBeChecked();
+});
