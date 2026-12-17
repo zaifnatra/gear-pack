@@ -162,7 +162,7 @@ function TripDetailsHeaderSession({
             onUploadComplete={async (url, isCurrent = () => true) => {
               if (!active.current)
                 throw new ImageSaveRejectedError("The trip image form was closed.");
-              const result = await updateTripImage(trip.id, url, currentUserId);
+              const result = await updateTripImage(trip.id, url, currentUserId, trip.imageUrl ?? null);
               if (!result.success)
                 throw new ImageSaveRejectedError(
                   result.error || "Could not update the cover image.",
