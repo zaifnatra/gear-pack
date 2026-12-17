@@ -5,6 +5,8 @@ import {
 export { canViewTrip } from "./tripAccess";
 import { TripSchema } from "@/lib/api/schemas";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
+import { visibleTripsWhere } from "./tripAccess";
 import {
   TripType,
   Difficulty,
@@ -410,37 +412,92 @@ export async function getTrips(userId: string) {
 }
 
 export async function getTrip(tripId: string, viewerId?: string) {
+  if (!viewerId)
+    return {
+      success: false,
+      trip: null,
+      error: "Sign in to view this trip.",
+      code: "UNAUTHENTICATED" as const,
+    };
   try {
-    const trip = await prisma.trip.findUnique({
-      where: { id: tripId },
-      include: {
-        participants: {
-          where: viewerId
-            ? {
-                OR: [
-                  { status: "ACCEPTED" },
-                  { userId: viewerId },
-                  { trip: { organizerId: viewerId } },
-                ],
-              }
-            : { status: "ACCEPTED" },
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId: viewerId },
+            select: { id: true },
+          })
+        )
+          return {
+            success: false,
+            trip: null,
+            error: "This account is being removed.",
+            code: "FORBIDDEN" as const,
+          };
+        const trip = await tx.trip.findFirst({
+          where: { id: tripId, AND: [visibleTripsWhere(viewerId)] },
           include: {
-            user: {
-              select: {
-                id: true,
-                fullName: true,
-                avatarUrl: true,
-                username: true,
+            participants: {
+              where: viewerId
+                ? {
+                    OR: [
+                      { status: "ACCEPTED" },
+                      { userId: viewerId },
+                      { trip: { organizerId: viewerId } },
+                    ],
+                  }
+                : { status: "ACCEPTED" },
+              include: {
+                user: {
+                  select: {
+                    id: true,
+                    fullName: true,
+                    avatarUrl: true,
+                    username: true,
+                  },
+                },
               },
             },
+            organizer: {
+              select: { id: true, fullName: true, avatarUrl: true },
+            },
           },
-        },
-        organizer: {
-          select: { id: true, fullName: true, avatarUrl: true },
-        },
+        });
+        if (
+          !trip ||
+          (await tx.accountDeletionJob.findUnique({
+            where: { userId: trip.organizerId },
+            select: { id: true },
+          }))
+        )
+          return { success: true, trip: null };
+        const deleting = new Set(
+          (
+            await tx.accountDeletionJob.findMany({
+              where: {
+                userId: {
+                  in: trip.participants.map((person) => person.userId),
+                },
+              },
+              select: { userId: true },
+            })
+          ).map((job) => job.userId),
+        );
+        return {
+          success: true,
+          trip: tripForViewer(
+            {
+              ...trip,
+              participants: trip.participants.filter(
+                (person) => !deleting.has(person.userId),
+              ),
+            },
+            viewerId,
+          ),
+        };
       },
-    });
-    return { success: true, trip: trip ? tripForViewer(trip, viewerId) : null };
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   } catch (error) {
     console.error("Failed to fetch trip:", error);
     return { success: false, trip: null, error: "Could not load this trip." };

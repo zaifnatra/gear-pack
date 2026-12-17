@@ -74,7 +74,7 @@ it("authenticates once and directly loads authorized participant data", async ()
   expect(await render()).toBeTruthy();
   expect(mocks.client).toHaveBeenCalledTimes(1);
   expect(mocks.auth).toHaveBeenCalledTimes(1);
-  expect(mocks.visible).toHaveBeenCalledExactlyOnceWith("trip", "viewer");
+  expect(mocks.visible).not.toHaveBeenCalled();
   expect(mocks.trip).toHaveBeenCalledExactlyOnceWith("trip", "viewer");
   expect(mocks.gear).toHaveBeenCalledExactlyOnceWith("trip", "viewer");
 });
@@ -93,10 +93,10 @@ it("rejects an auth response that contains both a user and an error", async () =
   await expect(render()).rejects.toThrow("redirect:/login");
   expect(mocks.visible).not.toHaveBeenCalled();
 });
-it("does not read trip details or gear when access is denied", async () => {
-  mocks.visible.mockResolvedValue(false);
+it("does not read packing gear when the authorized detail snapshot denies access", async () => {
+  mocks.trip.mockResolvedValue({ success: true, trip: null });
   await expect(render()).rejects.toThrow("not-found");
-  expect(mocks.trip).not.toHaveBeenCalled();
+  expect(mocks.trip).toHaveBeenCalledExactlyOnceWith("trip", "viewer");
   expect(mocks.gear).not.toHaveBeenCalled();
 });
 it.each(["INVITED", "DECLINED"])(

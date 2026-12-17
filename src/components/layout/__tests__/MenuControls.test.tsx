@@ -40,6 +40,28 @@ vi.mock("@/app/actions/auth", () => ({ signOut: mocks.signOut }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard" }));
 vi.mock("sonner", () => ({ toast: { error: mocks.error } }));
 describe("header menu controls", () => {
+  it("ignores a rejected mark-all request from the previous account", async () => {
+    let reject!: (error: Error) => void;
+    mocks.readAll.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    const view = render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    await screen.findByText("Trip invitation");
+    await userEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+    view.rerender(<NotificationDropdown userId="other" />);
+    await act(async () => reject(new Error("offline")));
+    expect(mocks.error).not.toHaveBeenCalled();
+  });
+  it.each(["UNAUTHENTICATED", "FORBIDDEN"])("clears private notifications immediately when a mutation returns %s", async code => {
+    mocks.readAll.mockResolvedValueOnce({ success: false, code, error: "Access lost" });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    await screen.findByText("Trip invitation");
+    // Keep the refresh pending to prove clearing comes from the mutation result.
+    mocks.notifications.mockImplementationOnce(() => new Promise(() => {}));
+    await userEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+    expect(screen.queryByText("Trip invitation")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+  });
   it("announces unread notifications in the trigger's accessible name", async () => {
     render(<NotificationDropdown userId="owner" />);
     expect(

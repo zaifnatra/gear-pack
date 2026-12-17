@@ -1,7 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
 import { getTrip } from "@/lib/services/trips";
-import { canViewTrip } from "@/lib/services/tripAccess";
 import { notFound, redirect } from "next/navigation";
 import { TripInviteResponse } from "@/components/trips/TripInviteResponse";
 import { TripActions } from "@/components/trips/TripActions";
@@ -28,7 +27,6 @@ export default async function TripDetailsPage({
     getCurrentUser(),
   ]);
   if (!user) redirect("/login");
-  if (!(await canViewTrip(id, user.id))) notFound();
   const result = await getTrip(id, user.id);
   if (!result || !result.success || !result.trip) notFound();
   const trip = result.trip;

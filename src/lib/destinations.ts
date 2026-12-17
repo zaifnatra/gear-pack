@@ -106,6 +106,7 @@ export function parseGpxRoute(
     ? tracks[0].segments
     : routes.map((route) => route.points);
   const count = segments.reduce((sum, segment) => sum + segment.length, 0);
+  if (!segments.some(segment => segment.length >= 2)) throw new Error('Choose a route with at least two connected track points.');
   if (count < 2 || count > 50000)
     throw new Error("Choose a route with 2 to 50,000 track points.");
   const parsed = segments.map((segment) =>

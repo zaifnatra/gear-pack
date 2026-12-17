@@ -54,6 +54,11 @@ function NotificationInbox({ userId }: { userId: string }) {
   const identity = useRef(0);
   const pathname = usePathname();
   const isOpen = openPath === pathname;
+  const clearPrivateInbox = () => {
+    setNotifications([]);
+    setUnreadCount(0);
+    setError("Could not load notifications.");
+  };
 
   const fetchData = useCallback(async () => {
     if (mutationBusy.current) return;
@@ -141,6 +146,7 @@ function NotificationInbox({ userId }: { userId: string }) {
         const result = await markAsRead(notification.id);
         if (owner !== identity.current) return;
         if (!result.success) {
+          if ("code" in result && (result.code === "UNAUTHENTICATED" || result.code === "FORBIDDEN")) clearPrivateInbox();
           toast.error(result.error || "Could not mark notification read.");
           return;
         }
@@ -151,7 +157,7 @@ function NotificationInbox({ userId }: { userId: string }) {
         );
         setUnreadCount((previous) => Math.max(0, previous - 1));
       } catch {
-        toast.error("Could not mark notification read.");
+        if (owner === identity.current) toast.error("Could not mark notification read.");
       } finally {
         pending.current.delete(notification.id);
         mutationBusy.current = false;
@@ -173,6 +179,7 @@ function NotificationInbox({ userId }: { userId: string }) {
       const result = await markAllAsRead(userId);
       if (owner !== identity.current) return;
       if (!result.success) {
+        if ("code" in result && (result.code === "UNAUTHENTICATED" || result.code === "FORBIDDEN")) clearPrivateInbox();
         toast.error(result.error || "Could not mark notifications read.");
         return;
       }
@@ -181,7 +188,7 @@ function NotificationInbox({ userId }: { userId: string }) {
       );
       setUnreadCount(0);
     } catch {
-      toast.error("Could not mark notifications read.");
+      if (owner === identity.current) toast.error("Could not mark notifications read.");
     } finally {
       mutationBusy.current = false;
       revision.current++;

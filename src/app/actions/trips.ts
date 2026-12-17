@@ -60,8 +60,7 @@ export async function getTrips(userId: string) {
 
 export async function getTrip(tripId: string) {
   const userId = await getActionUserId();
-  if (!userId || !(await tripsService.canViewTrip(tripId, userId)))
-    return { ...unauthorizedAction, trip: null };
+  if (!userId) return { ...unauthorizedAction, trip: null };
   return tripsService.getTrip(tripId, userId);
 }
 

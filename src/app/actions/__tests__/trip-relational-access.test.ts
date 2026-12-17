@@ -229,7 +229,10 @@ describe("relational trip search and participant privacy", () => {
       expect(querySpy).toHaveBeenCalledTimes(1);
       querySpy.mockClear();
       expect((await getTrip(trip.id, viewer.id)).success).toBe(true);
-      expect(querySpy).toHaveBeenCalledTimes(4);
+      const detailQueries = querySpy.mock.calls.map(([query]) => typeof query === "string" ? query : (query as { text?: string }).text ?? "");
+      expect(detailQueries.filter((query) => query.startsWith("SELECT"))).toHaveLength(7);
+      expect(detailQueries.some((query) => query.includes("REPEATABLE READ"))).toBe(true);
+      expect(detailQueries.some((query) => query.includes('"Friendship"') && query.includes('"Trip"'))).toBe(true);
       querySpy.mockClear();
       expect((await getTripGear(trip.id, viewer.id)).success).toBe(true);
       expect(querySpy).toHaveBeenCalledTimes(10);

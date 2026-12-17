@@ -337,7 +337,16 @@ async function eligibleOwners(
     where: { tripId, status: "ACCEPTED", userId: { in: friends } },
     select: { userId: true },
   });
-  return [userId, ...crew.map((p) => p.userId)];
+  const owners = [userId, ...crew.map((p) => p.userId)];
+  const deleting = new Set(
+    (
+      await tx.accountDeletionJob.findMany({
+        where: { userId: { in: owners } },
+        select: { userId: true },
+      })
+    ).map((job) => job.userId),
+  );
+  return owners.filter((ownerId) => !deleting.has(ownerId));
 }
 /** Hold proposal identities before gear and friendship locks, then revalidate selection. */
 async function lockProposalAccess(
