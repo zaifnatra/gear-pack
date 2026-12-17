@@ -157,8 +157,8 @@ export function parseGpxRoute(
   const name = (
     (metadata && text(metadata, "name")) ||
     (track && text(track, "name")) ||
-    fileName.replace(/\.gpx$/i, "")
-  ).slice(0, 120);
+    fileName.replace(/\.gpx$/i, "").trim()
+  ).trim().slice(0, 120) || "Imported hike";
   const links = [
     ...(metadata ? children(metadata, "link") : []),
     ...(track ? children(track, "link") : []),

@@ -1,6 +1,6 @@
 'use client'
 
-import { useTransition } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { getOrCreateTripConversation } from '@/app/actions/messages'
 import { toast } from 'sonner'
@@ -10,22 +10,32 @@ interface TripChatButtonProps {
     currentUserId: string
 }
 
-export function TripChatButton({ tripId, currentUserId }: TripChatButtonProps) {
-    const router = useRouter()
-    const [isPending, startTransition] = useTransition()
+export function TripChatButton(props: TripChatButtonProps) {
+    return <TripChatSession key={JSON.stringify([props.currentUserId, props.tripId])} {...props} />
+}
 
-    const handleOpenChat = () => {
-        startTransition(async () => {
+function TripChatSession({ tripId, currentUserId }: TripChatButtonProps) {
+    const router = useRouter()
+    const [isPending, setPending] = useState(false)
+    const busy = useRef(false)
+    const mounted = useRef(true)
+    useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+
+    const handleOpenChat = async () => {
+        if (busy.current) return
+        busy.current = true
+        setPending(true)
             try {
             const res = await getOrCreateTripConversation(tripId, currentUserId)
+            if (!mounted.current) return
             if (res.success && res.conversationId) {
-                router.push(`/dashboard/messages?id=${res.conversationId}`)
+                router.push(`/dashboard/messages?id=${encodeURIComponent(res.conversationId)}`)
             } else {
                 toast.error(res.error || 'Failed to open chat')
             }
 
-            } catch { toast.error('Could not complete this request. Please try again.') }
-        })
+            } catch { if (mounted.current) toast.error('Could not complete this request. Please try again.') }
+            finally { busy.current = false; if (mounted.current) setPending(false) }
     }
 
     return (

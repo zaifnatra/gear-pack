@@ -28,9 +28,10 @@ export async function POST(request: Request) {
 
     let body: unknown = {}
     try {
-        body = await request.json()
+        const text = await request.text()
+        if (text.trim()) body = JSON.parse(text)
     } catch {
-        // Empty body is fine — all fields are optional
+        return badRequest('Invalid JSON body')
     }
 
     const parsed = SyncSchema.safeParse(body ?? {})

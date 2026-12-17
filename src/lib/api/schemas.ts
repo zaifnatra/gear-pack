@@ -31,6 +31,7 @@ export const GearSchema = z.object({
 
 export const TripSchema = z
   .object({
+    createKey: z.string().uuid().optional(),
     name: z.string().trim().min(1, "Enter a trip name.").max(120),
     location: z.string().max(200).optional(),
     latitude: z.number().min(-90).max(90).optional(),

@@ -68,6 +68,23 @@ describe("authentication controls", () => {
     );
   });
 
+  it("keeps the login view while a sign-in request is pending", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.signIn.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<AuthForm />);
+    await userEvent.type(screen.getByLabelText("Email or username"), "member");
+    await userEvent.type(screen.getByLabelText("Password"), "password123");
+    const forgot = screen.getByRole("button", { name: "Forgot password?" });
+    act(() => {
+      fireEvent.submit(screen.getByLabelText("Password").closest("form")!);
+      fireEvent.click(forgot);
+    });
+    expect(forgot).toBeDisabled();
+    expect(screen.getByLabelText("Email or username")).toBeInTheDocument();
+    await act(async () => finish({ success: false, error: "Try again" }));
+    await userEvent.click(screen.getByRole("button", { name: "Forgot password?" }));
+    expect(screen.getByRole("heading", { name: /Reset your password/ })).toBeInTheDocument();
+  });
   it("signs in and navigates to the selected destination", async () => {
     render(<AuthForm nextPath="/dashboard/gear" />);
     await userEvent.type(

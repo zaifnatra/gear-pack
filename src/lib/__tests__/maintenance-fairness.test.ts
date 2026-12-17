@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   expired: vi.fn(),
   leases: vi.fn(),
   transaction: vi.fn(),
+  objects: [] as { bucket_id: string; name: string }[],
 }));
 vi.mock("@/lib/prisma", () => {
   const jobs = {
@@ -44,7 +45,9 @@ vi.mock("@/lib/prisma", () => {
       deleteMany: async () => ({ count: 0 }),
       updateMany: async () => ({ count: 0 }),
     },
-    user: { deleteMany: mocks.deleteUser },
+    user: { deleteMany: mocks.deleteUser, updateMany: async () => ({ count: 0 }) },
+    gearItem: { updateMany: async () => ({ count: 0 }) },
+    trip: { updateMany: async () => ({ count: 0 }) },
   };
   return {
     prisma: {
@@ -57,6 +60,7 @@ vi.mock("@/lib/prisma", () => {
           job.status = "RUNNING";
           return [{ id: job.id, userId: job.userId, attempts: 1 }];
         }
+        if (sql.join("").includes("FROM storage.objects")) return mocks.objects;
         return [];
       },
       $transaction: async (callback: (client: typeof tx) => Promise<unknown>, options?: unknown) => { mocks.transaction(options); return callback(tx) },
@@ -66,6 +70,7 @@ vi.mock("@/lib/prisma", () => {
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     auth: { admin: { deleteUser: mocks.deleteAuth } },
+    storage: { from: () => ({ remove: async () => { mocks.objects = []; return { error: null }; } }) },
   }),
 }));
 vi.mock("@/lib/services/gear-uploads", () => ({
@@ -75,7 +80,7 @@ vi.mock("@/lib/services/gear-uploads", () => ({
 import { processAccountDeletion, runMaintenance } from "@/lib/services/accountDeletion";
 
 describe("maintenance job budget", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => { vi.clearAllMocks(); mocks.objects = []; });
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -109,6 +114,19 @@ describe("maintenance job budget", () => {
     mocks.deleteUser.mockResolvedValue({ count: 1 });
     expect(await processAccountDeletion("bounded", true, started + 100)).toMatchObject({ success: true });
     expect(mocks.transaction).toHaveBeenCalledWith({ maxWait: 50, timeout: 50 });
+  });
+  it("bounds photo preparation by the remaining job deadline", async () => {
+    vi.useFakeTimers();
+    const started = Date.parse("2026-12-17T12:00:00Z");
+    vi.setSystemTime(started);
+    mocks.jobs.clear();
+    mocks.jobs.set("photos", { id: "photos", userId: "photos", status: "PENDING", lastError: null });
+    mocks.objects = [{ bucket_id: "avatars", name: "photos/avatar.png" }];
+    mocks.deleteAuth.mockResolvedValue({ error: null });
+    mocks.deleteUser.mockResolvedValue({ count: 1 });
+    expect(await processAccountDeletion("photos", true, started + 100)).toMatchObject({ success: true });
+    expect(mocks.transaction).toHaveBeenNthCalledWith(1, { maxWait: 100, timeout: 100 });
+    expect(mocks.objects).toEqual([]);
   });
   it("expires a stalled auth call before processing the next eligible job", async () => {
     vi.useFakeTimers();

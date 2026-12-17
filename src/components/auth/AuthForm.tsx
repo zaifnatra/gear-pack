@@ -67,6 +67,7 @@ function AuthFormSession({
   const busy = isPending || oauthPending;
   const submitting = useRef(false);
   const changeView = (next: View) => {
+    if (submitting.current) return;
     setView(next);
     setStatus(null);
     setShowPassword(false);
@@ -361,6 +362,7 @@ function AuthFormSession({
                         {view === "login" && (
                           <button
                             type="button"
+                            disabled={busy}
                             onClick={() => changeView("forgot")}
                             className="text-xs font-medium text-emerald-800"
                           >

@@ -160,8 +160,12 @@ export async function processAccountDeletion(
         deadline,
       );
       if (!objects.length) break;
-      const prepared = await beforeDeadline(
-        prisma.$transaction(async (tx) => {
+      const photoRemaining = deadline - Date.now();
+      if (photoRemaining <= 0) throw new Error("deadline");
+      const prepared = await prisma.$transaction(async (tx) => {
+          // Foreign photo references and final user/listing cascades share rows.
+          // Serialize their database writes, never provider storage calls.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('account-delete:completion', 0))`;
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${job.userId}`}, 0))`;
           // Lock and fence this attempt before touching another account's references.
           const owned = await tx.accountDeletionJob.updateMany({
@@ -202,9 +206,7 @@ export async function processAccountDeletion(
             data: { imageUrl: null },
           });
           return true;
-        }),
-        deadline,
-      );
+        }, { maxWait: Math.min(2_000, photoRemaining), timeout: Math.min(5_000, photoRemaining) });
       if (!prepared) return currentResult(id);
       for (const bucket of new Set(objects.map((o) => o.bucket_id))) {
         if (!(await stillOwned())) return currentResult(id);

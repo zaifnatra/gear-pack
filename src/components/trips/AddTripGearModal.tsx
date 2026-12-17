@@ -72,6 +72,7 @@ function AddTripGearSession({
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
+  const [denied, setDenied] = useState(false);
   const [adding, setAdding] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -84,6 +85,16 @@ function AddTripGearSession({
     };
   }, []);
 
+  const clearPrivateGear = (message: string) => {
+    setDenied(true);
+    setGear([]);
+    setSelectedIds(new Set());
+    setClosetOwner("");
+    setSearch("");
+    setError(message);
+    setLoadError("");
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
@@ -93,7 +104,9 @@ function AddTripGearSession({
         if (res.success && res.data) {
           setGear(res.data);
           setLoadError("");
-        } else setLoadError(res.error || "Could not load crew closets.");
+        } else if ("code" in res && ["FORBIDDEN", "UNAUTHENTICATED"].includes(String(res.code)))
+          clearPrivateGear(res.error || "These closets are unavailable.");
+        else setLoadError(res.error || "Could not load crew closets.");
         setLoading(false);
       })
       .catch(() => {
@@ -157,7 +170,7 @@ function AddTripGearSession({
   };
 
   const handleAdd = async () => {
-    if (busy.current || loading || loadError || selectedGearIds.length === 0)
+    if (denied || busy.current || loading || loadError || selectedGearIds.length === 0)
       return;
 
     busy.current = true;
@@ -175,7 +188,9 @@ function AddTripGearSession({
         router.refresh();
         onClose();
         setSelectedIds(new Set());
-      } else setError(res.error || "Failed to add gear");
+      } else if ("code" in res && ["FORBIDDEN", "UNAUTHENTICATED"].includes(String(res.code)))
+        clearPrivateGear(res.error || "These closets are unavailable.");
+      else setError(res.error || "Failed to add gear");
     } catch {
       if (mounted.current) setError("Could not add gear. Try again.");
     } finally {
@@ -185,6 +200,7 @@ function AddTripGearSession({
   };
 
   if (!isOpen) return null;
+  if (denied) return <Modal isOpen onClose={onClose} title={isShared ? "Add shared gear" : "Add my gear"}><p role="alert">{error}</p></Modal>;
 
   return (
     <Modal
@@ -207,7 +223,7 @@ function AddTripGearSession({
           {loadError || error}
         </p>
       )}
-      {loadError && !loading && (
+      {loadError && !loading && !denied && (
         <button
           type="button"
           className="secondary-button mb-4"

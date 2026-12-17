@@ -79,8 +79,9 @@ export async function addMultipleGearToTrip(
   isShared: boolean = false,
 ) {
   const callerId = await getActionUserId(userId);
-  if (!callerId || !(await isTripParticipant(tripId, callerId)))
-    return unauthorizedAction;
+  if (!callerId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
+  if (!(await isTripParticipant(tripId, callerId)))
+    return { ...unauthorizedAction, code: "FORBIDDEN" as const };
   const result = await tripGearService.addMultipleGearToTrip(
     tripId,
     gearIds,
@@ -99,7 +100,7 @@ export async function getTripClosetGear(
   isShared: boolean = true,
 ) {
   const callerId = await getActionUserId();
-  if (!callerId) return unauthorizedAction;
+  if (!callerId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   return tripGearService.getTripClosetGear(tripId, callerId, isShared);
 }
 

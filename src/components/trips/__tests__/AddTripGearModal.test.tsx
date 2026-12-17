@@ -359,3 +359,14 @@ it("clears failed selections and errors when reopened", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Add 0 Items" })).toBeDisabled();
 });
+
+it.each(["FORBIDDEN", "UNAUTHENTICATED"])("clears loaded crew gear and selection after %s", async code => {
+  mocks.add.mockResolvedValueOnce({ success: false, code, error: "Closets unavailable" });
+  render(<AddTripGearModal isOpen onClose={vi.fn()} tripId="trip" userId="owner" />);
+  await userEvent.click(await screen.findByRole("button", { name: /New stove/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Add 1 Item" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Closets unavailable");
+  expect(screen.queryByRole("button", { name: /New stove/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Add.*Item/ })).not.toBeInTheDocument();
+  expect(mocks.refresh).not.toHaveBeenCalled();
+});

@@ -71,6 +71,7 @@ function CreateTripSession({
 }) {
   const [isPending, startTransition] = useTransition();
   const creating = useRef(false);
+  const creationAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
   const mounted = useRef(true);
   const initialBusyCallback = useRef(onBusyChange);
   useEffect(() => {
@@ -198,7 +199,7 @@ function CreateTripSession({
     setError("");
     startTransition(async () => {
       try {
-        const result = await createTrip(userId, {
+        const tripInput = {
           name: name.trim(),
           location: location.trim() || undefined,
           latitude: destination?.latitude,
@@ -211,7 +212,15 @@ function CreateTripSession({
           elevationGain: elevation ? Number(elevation) : undefined,
           description: description.trim() || undefined,
           externalUrl: externalUrl || undefined,
-          visibility: "FRIENDS_ONLY",
+          visibility: "FRIENDS_ONLY" as const,
+        };
+        const fingerprint = JSON.stringify(tripInput);
+        if (creationAttempt.current?.fingerprint !== fingerprint) {
+          creationAttempt.current = { fingerprint, key: crypto.randomUUID() };
+        }
+        const result = await createTrip(userId, {
+          ...tripInput,
+          createKey: creationAttempt.current.key,
         });
         if (!mounted.current) return;
         if (result.success) {
