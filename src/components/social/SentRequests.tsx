@@ -1,23 +1,22 @@
 "use client";
 
-import { refreshInbox } from "@/lib/hooks/use-visible-polling";
+import { useFriendAction } from "./use-friend-action";
 
-import { toast } from "sonner";
 import { SocialAvatar } from "./SocialAvatar";
 
 import type { SentRequest } from "@/types/entities";
-import { useTransition } from "react";
 import { cancelFriendRequest } from "@/app/actions/social";
-import { useRouter } from "next/navigation";
 
 interface SentRequestsProps {
   requests: SentRequest[];
   currentUserId: string;
 }
 
-export function SentRequests({ requests, currentUserId }: SentRequestsProps) {
-  const [isPending, startTransition] = useTransition();
-  const router = useRouter();
+export function SentRequests(props: SentRequestsProps) {
+  return <SentRequestsSession key={JSON.stringify([props.currentUserId, props.requests])} {...props} />;
+}
+function SentRequestsSession({ requests, currentUserId }: SentRequestsProps) {
+  const { pending, run } = useFriendAction();
 
   if (!requests || requests.length === 0) {
     return (
@@ -27,27 +26,18 @@ export function SentRequests({ requests, currentUserId }: SentRequestsProps) {
     );
   }
 
-  const handleCancel = (requestId: string) => {
-    startTransition(async () => {
-      try {
-        const res = await cancelFriendRequest(requestId, currentUserId);
-        if (res.success) {
-          refreshInbox();
-          router.refresh();
-        } else {
-          toast.error(res.error || "Failed to cancel request");
-        }
-      } catch {
-        toast.error("Could not complete this request. Please try again.");
-      }
-    });
+  const handleCancel = (requestId: string, username: string) => {
+    void run(`Cancelling request to @${username}…`, () => cancelFriendRequest(requestId, currentUserId));
   };
 
   return (
-    <div className="space-y-4">
+    <div aria-busy={!!pending} className="space-y-4">
+      {pending && <p role="status">{pending}</p>}
       {requests.map((req) => (
         <div
           key={req.id}
+          role="group"
+          aria-label={`Friend request to @${req.friend.username}`}
           className="flex items-center justify-between rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"
         >
           <div className="flex items-center gap-3">
@@ -65,8 +55,9 @@ export function SentRequests({ requests, currentUserId }: SentRequestsProps) {
           </div>
           <div>
             <button
-              onClick={() => handleCancel(req.id)}
-              disabled={isPending}
+              aria-label={`Cancel request to @${req.friend.username}`}
+              onClick={() => handleCancel(req.id, req.friend.username)}
+              disabled={!!pending}
               className="rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800"
             >
               Cancel Request

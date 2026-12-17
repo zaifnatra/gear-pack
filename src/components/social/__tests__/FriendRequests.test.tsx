@@ -28,36 +28,36 @@ describe('FriendRequests', () => {
   })
 
   it('shows empty state when no requests', () => {
-    render(<FriendRequests requests={[]} />)
+    render(<FriendRequests currentUserId="viewer" requests={[]} />)
     expect(screen.getByText('No pending requests.')).toBeInTheDocument()
   })
 
   it('renders the sender full name and username', () => {
-    render(<FriendRequests requests={mockRequests} />)
+    render(<FriendRequests currentUserId="viewer" requests={mockRequests} />)
     expect(screen.getByText('Jane Doe')).toBeInTheDocument()
     expect(screen.getByText('@janedoe')).toBeInTheDocument()
   })
 
   it('renders initials avatar when avatarUrl is null', () => {
-    render(<FriendRequests requests={mockRequests} />)
+    render(<FriendRequests currentUserId="viewer" requests={mockRequests} />)
     expect(screen.getByText('JA')).toBeInTheDocument()
   })
 
   it('calls respondToFriendRequest with ACCEPTED when Accept is clicked', async () => {
     const { respondToFriendRequest } = await import('@/app/actions/social')
-    render(<FriendRequests requests={mockRequests} />)
+    render(<FriendRequests currentUserId="viewer" requests={mockRequests} />)
     fireEvent.click(screen.getByText('Accept'))
     await waitFor(() => {
-      expect(respondToFriendRequest).toHaveBeenCalledWith('req-1', 'ACCEPTED')
+      expect(respondToFriendRequest).toHaveBeenCalledWith('req-1', 'ACCEPTED', 'viewer')
     })
   })
 
   it('calls respondToFriendRequest with DECLINED when Decline is clicked', async () => {
     const { respondToFriendRequest } = await import('@/app/actions/social')
-    render(<FriendRequests requests={mockRequests} />)
+    render(<FriendRequests currentUserId="viewer" requests={mockRequests} />)
     fireEvent.click(screen.getByText('Decline'))
     await waitFor(() => {
-      expect(respondToFriendRequest).toHaveBeenCalledWith('req-1', 'DECLINED')
+      expect(respondToFriendRequest).toHaveBeenCalledWith('req-1', 'DECLINED', 'viewer')
     })
   })
 })

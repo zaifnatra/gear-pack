@@ -1,13 +1,11 @@
 'use client'
 
-import { useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { useFriendAction } from './use-friend-action'
 import {
   sendFriendRequest,
   respondToFriendRequest,
   cancelFriendRequest,
 } from '@/app/actions/social'
-import { toast } from 'sonner'
 
 type Props = {
   currentUserId: string
@@ -16,36 +14,29 @@ type Props = {
   status: 'NONE' | 'FRIENDS' | 'PENDING_SENT' | 'PENDING_RECEIVED' | 'BLOCKED'
 }
 
-export function FriendConnection({ currentUserId, targetUserId, requestId, status }: Props) {
-  const [pending, startTransition] = useTransition()
-  const router = useRouter()
-  const run = (operation: () => Promise<{ success: boolean; error?: string }>) =>
-    startTransition(async () => {
-      try {
-        const result = await operation()
-        if (result.success) router.refresh()
-        else toast.error(result.error || 'Could not update this connection.')
-      } catch {
-        toast.error('Could not update this connection. Try again.')
-      }
-    })
+export function FriendConnection(props: Props) {
+  return <FriendConnectionSession key={JSON.stringify([props.currentUserId, props.targetUserId, props.requestId, props.status])} {...props} />
+}
+function FriendConnectionSession({ currentUserId, targetUserId, requestId, status }: Props) {
+  const { pending, run } = useFriendAction()
   if (status === 'BLOCKED')
     return <p className="text-sm text-neutral-500">This connection is unavailable.</p>
   if (status === 'FRIENDS') return <p className="text-sm text-emerald-700">You are friends.</p>
   if (status === 'PENDING_RECEIVED' && requestId)
     return (
-      <div className="flex justify-center gap-3">
+      <div aria-busy={!!pending} className="flex justify-center gap-3">
+        {pending && <p role="status">{pending}</p>}
         <button
-          disabled={pending}
+          disabled={!!pending}
           className="primary-button"
-          onClick={() => run(() => respondToFriendRequest(requestId, 'ACCEPTED'))}
+          onClick={() => run('Accepting request…', () => respondToFriendRequest(requestId, 'ACCEPTED', currentUserId))}
         >
           Accept request
         </button>
         <button
-          disabled={pending}
+          disabled={!!pending}
           className="secondary-button"
-          onClick={() => run(() => respondToFriendRequest(requestId, 'DECLINED'))}
+          onClick={() => run('Declining request…', () => respondToFriendRequest(requestId, 'DECLINED', currentUserId))}
         >
           Decline
         </button>
@@ -53,24 +44,28 @@ export function FriendConnection({ currentUserId, targetUserId, requestId, statu
     )
   if (status === 'PENDING_SENT' && requestId)
     return (
-      <div className="space-y-3">
+      <div aria-busy={!!pending} className="space-y-3">
+        {pending && <p role="status">{pending}</p>}
         <p className="text-sm text-neutral-500">Friend request sent.</p>
         <button
-          disabled={pending}
+          disabled={!!pending}
           className="secondary-button"
-          onClick={() => run(() => cancelFriendRequest(requestId, currentUserId))}
+          onClick={() => run('Cancelling request…', () => cancelFriendRequest(requestId, currentUserId))}
         >
           Cancel request
         </button>
       </div>
     )
   return (
-    <button
-      disabled={pending}
+    <div aria-busy={!!pending}>
+      {pending && <p role="status">{pending}</p>}
+      <button
+      disabled={!!pending}
       className="primary-button"
-      onClick={() => run(() => sendFriendRequest(currentUserId, targetUserId))}
+      onClick={() => run('Sending request…', () => sendFriendRequest(currentUserId, targetUserId))}
     >
-      {pending ? 'Sending…' : 'Send friend request'}
-    </button>
+        {pending ? 'Sending…' : 'Send friend request'}
+      </button>
+    </div>
   )
 }

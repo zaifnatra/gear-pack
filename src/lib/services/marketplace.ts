@@ -499,14 +499,11 @@ async function transition(
       if (listing.sellerId !== reference.sellerId ||
           (listing.reservedById !== reference.reservedById && listing.reservedById !== null))
         return fail("The reservation changed. Refresh and try again.", "CONFLICT");
-      if (
-        operation === "cancel"
-          ? listing.reservedById !== userId
-          : listing.sellerId !== userId
-      )
+      if (operation === "cancel" &&
+          (listing.status !== "RESERVED" || listing.reservedById !== userId))
+        return fail("The reservation changed. Refresh pickup status.", "CONFLICT");
+      if (operation !== "cancel" && listing.sellerId !== userId)
         return fail("Unauthorized to change this listing.");
-      if (operation === "cancel" && listing.status !== "RESERVED")
-        return fail("There is no active reservation.");
       if (
         operation === "sold" &&
         (listing.status !== "RESERVED" ||

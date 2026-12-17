@@ -20,8 +20,9 @@ export async function sendFriendRequest(senderId: string, receiverId: string) {
   return result
 }
 
-export async function respondToFriendRequest(requestId: string, status: 'ACCEPTED' | 'DECLINED') {
-  const userId = await getActionUserId()
+export async function respondToFriendRequest(requestId: string, status: 'ACCEPTED' | 'DECLINED', expectedActorId?: string) {
+  if (!expectedActorId) return unauthorizedAction
+  const userId = await getActionUserId(expectedActorId)
   if (!userId || !(await socialService.isFriendRequestRecipient(requestId, userId)))
     return unauthorizedAction
   const result = await socialService.respondToFriendRequest(requestId, status)

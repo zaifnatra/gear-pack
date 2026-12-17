@@ -77,6 +77,14 @@ describe("web action access boundaries", () => {
     expect(await prisma.message.count()).toBe(0);
   });
 
+  it("binds received request actions to the displayed account", async () => {
+    const request = await prisma.friendship.create({ data: { userId: owner.id, friendId: outsider.id, status: "PENDING" } });
+    expect(await social.respondToFriendRequest(request.id, "ACCEPTED", owner.id)).toMatchObject({ success: false });
+    expect(await social.respondToFriendRequest(request.id, "ACCEPTED")).toMatchObject({ success: false });
+    expect((await prisma.friendship.findUniqueOrThrow({ where: { id: request.id } })).status).toBe("PENDING");
+    expect(await social.respondToFriendRequest(request.id, "ACCEPTED", outsider.id)).toMatchObject({ success: true });
+  });
+
   it("requires a session even when a valid user ID is supplied", async () => {
     session.userId = null;
     expect((await gear.getGearItems(owner.id)).success).toBe(false);
@@ -114,7 +122,7 @@ describe("web action access boundaries", () => {
     });
     expect((await notifications.markAsRead(note.id)).success).toBe(false);
     expect(
-      (await social.respondToFriendRequest(request.id, "ACCEPTED")).success,
+      (await social.respondToFriendRequest(request.id, "ACCEPTED", session.userId ?? undefined)).success,
     ).toBe(false);
     expect(
       (await prisma.notification.findUnique({ where: { id: note.id } }))
@@ -122,7 +130,7 @@ describe("web action access boundaries", () => {
     ).toBe(false);
     session.userId = owner.id;
     expect(
-      (await social.respondToFriendRequest(request.id, "ACCEPTED")).success,
+      (await social.respondToFriendRequest(request.id, "ACCEPTED", session.userId ?? undefined)).success,
     ).toBe(true);
   });
 
