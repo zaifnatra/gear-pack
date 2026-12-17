@@ -126,6 +126,9 @@ function AddTripGearSession({
       .map((item) => item.id),
   );
   const selectedGearIds = [...selectedIds].filter((id) => availableIds.has(id));
+  if (selectedGearIds.length !== selectedIds.size) {
+    setSelectedIds(new Set(selectedGearIds));
+  }
   const selectedGear = gear.filter((item) => selectedGearIds.includes(item.id));
   const knownWeight = selectedGear.reduce(
     (total, item) => total + (item.weightGrams ?? 0),

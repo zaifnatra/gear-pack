@@ -129,6 +129,12 @@ it("removes selections already added by refreshed trip data", async () => {
   expect(
     screen.queryByRole("button", { name: /New stove/ }),
   ).not.toBeInTheDocument();
+  view.rerender(<AddTripGearModal {...props} existingGearIds={[]} />);
+  expect(screen.getByRole("button", { name: /New stove/ })).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: "Add 0 Items" })).toBeDisabled();
+  expect(mocks.add).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: /New stove/ }));
+  expect(screen.getByRole("button", { name: "Add 1 Item" })).toBeEnabled();
 });
 it("does not let a previous trip's pending completion close the new trip picker", async () => {
   let finish!: (value: { success: true }) => void;
