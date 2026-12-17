@@ -58,6 +58,39 @@ vi.mock("@/components/layout/PageBanner", () => ({
 }));
 
 describe("trip controls", () => {
+  it("reuses a creation key after a lost response and retries invitations without recreating", async () => {
+    mocks.create.mockRejectedValueOnce(new Error("Response lost"));
+    mocks.invite.mockResolvedValueOnce({ success: false, error: "Invitation unavailable" });
+    render(<CreateTripModal userId="owner" initialFriendId="friend-a" onSuccess={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Continue with 1 friend" }));
+    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Retry trip" } });
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save your changes");
+    const key = mocks.create.mock.calls[0][1].createKey;
+    expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invitation unavailable");
+    expect(mocks.create.mock.calls[1][1]).toEqual(mocks.create.mock.calls[0][1]);
+    await userEvent.click(screen.getByRole("button", { name: "Retry failed invitations" }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips/new-trip"));
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(mocks.invite).toHaveBeenCalledTimes(2);
+  });
+  it("starts a new creation attempt after the draft changes", async () => {
+    mocks.create.mockResolvedValueOnce({ success: false, error: "Invalid date" });
+    render(<CreateTripModal userId="owner" onSuccess={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Continue on my own" }));
+    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "First draft" } });
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    await screen.findByRole("alert");
+    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Edited draft" } });
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(2));
+    expect(mocks.create.mock.calls[1][1].createKey).not.toBe(mocks.create.mock.calls[0][1].createKey);
+    expect(mocks.create.mock.calls[1][1].name).toBe("Edited draft");
+  });
   it("opens and closes creation when its route props change, preserving unrelated drafts", async () => {
     const trips: never[] = [], invites: never[] = [];
     const view = render(<TripDashboardView userId="owner" initialTrips={trips} invites={invites} />);
