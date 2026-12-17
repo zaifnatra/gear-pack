@@ -46,8 +46,6 @@ jobs:
           --health-retries 5
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gearpack_test
-      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/gearpack_test
-      DATABASE_POOL_MAX: "2"
       NEXT_PUBLIC_APP_ORIGIN: http://localhost:3000
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
