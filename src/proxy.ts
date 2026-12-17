@@ -40,7 +40,9 @@ export async function proxy(request: NextRequest) {
       },
     },
   })
-  const { data: { user } } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }))
+  const { data: { user: authenticatedUser }, error: authError } = await supabase.auth.getUser()
+    .catch(() => ({ data: { user: null }, error: true }))
+  const user = authError ? null : authenticatedUser
   if ((isDashboard && !user) || (request.nextUrl.pathname === '/login' && user)) {
     const destination = user ? signedInDestination(request) : signInDestination(request)
     const redirect = NextResponse.redirect(destination)
