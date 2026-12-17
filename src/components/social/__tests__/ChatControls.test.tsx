@@ -794,6 +794,35 @@ describe("chat controls", () => {
     expect(mocks.send.mock.calls[1]).toEqual(mocks.send.mock.calls[0]);
     expect(input).toHaveValue("New draft");
   });
+  it.each(["success", "failure"] as const)("releases a synced delivery while its request hangs and ignores its late %s during a newer send", async outcome => {
+    let finishOld!: (value: { success: boolean }) => void;
+    let rejectOld!: (error: Error) => void;
+    let finishNew!: (value: { success: boolean }) => void;
+    mocks.send.mockImplementationOnce(() => new Promise((resolve, reject) => { finishOld = resolve; rejectOld = reject; }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const input = await screen.findByLabelText("Message");
+    await userEvent.type(input, "First message");
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(input).toBeDisabled();
+    const delivered = { id: "first", content: "First message", clientMessageId: mocks.send.mock.calls[0][4], senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
+    mocks.sync.mockResolvedValue({ success: true, data: [delivered], createdIds: [delivered.id], cursor: "2" });
+    fireEvent(document, new Event("visibilitychange"));
+    await screen.findByText("Your previous message was delivered.");
+    expect(input).toBeEnabled();
+    expect(input).toHaveValue("");
+    await userEvent.type(input, "Second message");
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(input).toBeDisabled();
+    await act(async () => { if (outcome === "success") finishOld({ success: true }); else rejectOld(new Error("late failure")); });
+    expect(input).toBeDisabled();
+    expect(input).toHaveValue("Second message");
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    await act(async () => finishNew({ success: true }));
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(input).toHaveValue("");
+  });
   it("ignores a late transport failure after sync acknowledges the pending reply", async () => {
     const target = { id: "target", content: "Target", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
     mocks.messages.mockResolvedValue({ success: true, data: [target] });
