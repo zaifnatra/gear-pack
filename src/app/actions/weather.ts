@@ -10,7 +10,8 @@ export async function getTripWeather(
   location: string,
   startDate: string,
   endDate?: string,
+  coordinates?: { latitude: number; longitude: number },
 ): Promise<TripWeather> {
   if (!(await getActionUserId())) return { error: 'Sign in to view the forecast.' }
-  return weatherService.getTripWeather(location, startDate, endDate)
+  return weatherService.getTripWeather(location, startDate, endDate, coordinates)
 }

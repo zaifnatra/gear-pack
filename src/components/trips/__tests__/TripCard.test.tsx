@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { TripCard } from '@/components/trips/TripCard'
+import { getTripWeather } from '@/app/actions/weather'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), back: vi.fn(), replace: vi.fn() }),
@@ -46,6 +47,28 @@ const baseTrip = {
 }
 
 describe('TripCard', () => {
+  it('passes saved route coordinates to the forecast action', async () => {
+    const getWeather = vi.mocked(getTripWeather)
+    getWeather.mockClear()
+    render(<TripCard trip={{ ...baseTrip, latitude: 43, longitude: -79 }} currentUserId="user-1" />)
+    expect(getWeather).toHaveBeenCalledWith('Sierra Nevada', '2026-08-01', '2026-08-05', { latitude: 43, longitude: -79 })
+  })
+  it('hides old forecasts while a new destination is loading and ignores late results', async () => {
+    let finish!: (value: { tempMin: number; tempMax: number }) => void
+    const getWeather = vi.mocked(getTripWeather)
+    getWeather.mockResolvedValueOnce({ tempMin: 2, tempMax: 12 })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce({ tempMin: 10, tempMax: 20 })
+    const view = render(<TripCard trip={baseTrip} currentUserId="user-1" />)
+    expect(await screen.findByText('2° - 12°C')).toBeInTheDocument()
+    view.rerender(<TripCard trip={{ ...baseTrip, location: 'Ottawa' }} currentUserId="user-1" />)
+    expect(screen.queryByText('2° - 12°C')).not.toBeInTheDocument()
+    view.rerender(<TripCard trip={{ ...baseTrip, location: 'Toronto' }} currentUserId="user-1" />)
+    expect(await screen.findByText('10° - 20°C')).toBeInTheDocument()
+    await act(async () => finish({ tempMin: -5, tempMax: 0 }))
+    expect(screen.queryByText('-5° - 0°C')).not.toBeInTheDocument()
+    expect(screen.getByText('10° - 20°C')).toBeInTheDocument()
+  })
   it('renders trip name and location', () => {
     render(<TripCard trip={baseTrip} currentUserId="user-1" />)
     expect(screen.getByText('PCT Section J')).toBeInTheDocument()

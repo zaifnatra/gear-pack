@@ -2,6 +2,8 @@ export interface TripSummary {
   id: string
   name: string
   location: string | null
+  latitude?: number | null
+  longitude?: number | null
   startDate: Date | string
   endDate: Date | string | null
   type: string

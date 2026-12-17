@@ -27,6 +27,19 @@ describe('weather responses', () => {
       condition: 'Thunderstorm with hail',
     })
   })
+  it('uses imported route coordinates without geocoding a coordinate label', async () => {
+    await getTripWeather('43.0000, -79.0000', '2027-01-01', undefined, { latitude: 43, longitude: -79 })
+    expect(mocks.geocode).not.toHaveBeenCalled()
+    expect(mocks.forecast).toHaveBeenCalledWith(expect.objectContaining({ latitude: 43, longitude: -79 }))
+  })
+  it('accepts zero coordinates and rejects invalid coordinates before provider calls', async () => {
+    await getTripWeather('', '2027-01-01', undefined, { latitude: 0, longitude: 0 })
+    expect(mocks.forecast).toHaveBeenCalledWith(expect.objectContaining({ latitude: 0, longitude: 0 }))
+    mocks.forecast.mockClear()
+    expect((await getTripWeather('Park', '2027-01-01', undefined, { latitude: NaN, longitude: 0 })).error).toBeDefined()
+    expect(mocks.forecast).not.toHaveBeenCalled()
+    expect(mocks.geocode).not.toHaveBeenCalled()
+  })
   it('rejects invalid date ranges before making external requests', async () => {
     expect((await getTripWeather('Algonquin', 'invalid')).error).toBeDefined()
     expect((await getTripWeather('Algonquin', '2027-01-02', '2027-01-01')).error).toBeDefined()

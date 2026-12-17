@@ -25,27 +25,32 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
     const router = useRouter()
     const [isInviteModalOpen, setIsInviteModalOpen] = useState(false)
     const [isEditImageOpen, setIsEditImageOpen] = useState(false)
-    const [weather, setWeather] = useState<TripWeather | null>(null)
+    const weatherKey = `${trip.location}:${trip.latitude}:${trip.longitude}:${trip.startDate}:${trip.endDate}`
+    const [weatherResult, setWeatherResult] = useState<{ key: string; data: TripWeather } | null>(null)
+    const weather = weatherResult?.key === weatherKey ? weatherResult.data : null
     const startDate = new Date(trip.startDate)
     const endDate = trip.endDate ? new Date(trip.endDate) : null
     const isOrganizer = trip.organizerId === currentUserId
 
     // Fetch Weather
     useEffect(() => {
-        if (!trip.location) return
+        let active = true
+        if (!trip.location && (trip.latitude == null || trip.longitude == null)) return
 
         const fetchWeather = async () => {
             const startStr = new Date(trip.startDate).toISOString().split('T')[0]
             const endStr = trip.endDate ? new Date(trip.endDate).toISOString().split('T')[0] : startStr
 
-            const res = await getTripWeather(trip.location!, startStr, endStr)
-            if (res && !res.error) {
-                setWeather(res)
+            const coordinates = trip.latitude != null && trip.longitude != null ? { latitude: trip.latitude, longitude: trip.longitude } : undefined
+            const res = await getTripWeather(trip.location || '', startStr, endStr, coordinates)
+            if (active && res && !res.error) {
+                setWeatherResult({ key: weatherKey, data: res })
             }
         }
 
-        void fetchWeather().catch(() => setWeather({ error: 'Forecast unavailable' }))
-    }, [trip.location, trip.startDate, trip.endDate])
+        void fetchWeather().catch(() => { if (active) setWeatherResult({ key: weatherKey, data: { error: 'Forecast unavailable' } }) })
+        return () => { active = false }
+    }, [trip.location, trip.latitude, trip.longitude, trip.startDate, trip.endDate, weatherKey])
 
     const isSingleDay = !endDate || (tripDayCount(trip.startDate, trip.endDate) === 1)
 
