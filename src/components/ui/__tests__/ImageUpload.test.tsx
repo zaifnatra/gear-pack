@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { ImageUpload } from "@/components/ui/ImageUpload";
 import { ImageSaveRejectedError } from "@/lib/image-upload";
 const cleanup = vi.hoisted(() => ({ discard: vi.fn() }));
@@ -49,14 +49,93 @@ vi.mock("@/lib/supabase/client", () => ({
 }));
 
 describe("ImageUpload", () => {
+  afterEach(() => vi.useRealTimers());
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
+    authedUpload.mockReset().mockResolvedValue({ error: null });
     cleanup.discard.mockResolvedValue({ success: true });
     getUser.mockResolvedValue({
       data: { user: { id: "owner-id" } },
       error: null,
     });
+  });
+
+  it("releases a stalled auth attempt and never starts storage after its late response", async () => {
+    vi.useFakeTimers();
+    let finish!: (value: { data: { user: { id: string } }; error: null }) => void;
+    getUser.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const save = vi.fn(), loading = vi.fn();
+    render(<ImageUpload onUploadComplete={save} onUploadingChange={loading} />);
+    const input = screen.getByLabelText("Upload gear image");
+    fireEvent.change(input, { target: { files: [new File(["img"], "photo.jpg", { type: "image/jpeg" })] } });
+    expect(input).toBeDisabled();
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(input).toBeEnabled();
+    expect(loading.mock.calls.map(([value]) => value)).toEqual([true, false]);
+    await act(async () => finish({ data: { user: { id: "owner-id" } }, error: null }));
+    expect(authedUpload).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { files: [new File(["img2"], "retry.jpg", { type: "image/jpeg" })] } });
+    await act(async () => {});
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(input).toBeEnabled();
+  });
+  it("keeps a retry busy when an expired storage request finishes and guards late cleanup", async () => {
+    vi.useFakeTimers();
+    let finishOld!: (value: { error: null }) => void;
+    let finishNew!: (value: { error: null }) => void;
+    authedUpload.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+    const save = vi.fn(), loading = vi.fn(), created = vi.fn();
+    render(<ImageUpload onUploadComplete={save} onUploadingChange={loading} onUploadCreated={created} />);
+    const input = screen.getByLabelText("Upload gear image");
+    const upload = () => fireEvent.change(input, { target: { files: [new File(["img"], "photo.jpg", { type: "image/jpeg" })] } });
+    upload();
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(input).toBeEnabled();
+    const oldPath = authedUpload.mock.calls[0][0];
+    upload();
+    await act(async () => {});
+    await act(async () => finishOld({ error: null }));
+    expect(input).toBeDisabled();
+    expect(loading.mock.calls.map(([value]) => value)).toEqual([true, false, true]);
+    expect(save).not.toHaveBeenCalled();
+    expect(created).not.toHaveBeenCalled();
+    expect(cleanup.discard).toHaveBeenCalledWith([oldPath]);
+    expect(remove).not.toHaveBeenCalled();
+    await act(async () => finishNew({ error: null }));
+    expect(input).toBeEnabled();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(created).toHaveBeenCalledTimes(1);
+  });
+  it("releases a stalled save and preserves its uncertain object until a confirmed replacement", async () => {
+    vi.useFakeTimers();
+    const save = vi.fn().mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce(undefined);
+    render(<ImageUpload onUploadComplete={save} />);
+    const input = screen.getByLabelText("Upload gear image");
+    const upload = () => fireEvent.change(input, { target: { files: [new File(["img"], "photo.jpg", { type: "image/jpeg" })] } });
+    upload();
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(input).toBeEnabled();
+    expect(cleanup.discard).not.toHaveBeenCalled();
+    const uncertainPath = authedUpload.mock.calls[0][0];
+    upload();
+    await act(async () => {});
+    expect(cleanup.discard).toHaveBeenCalledWith([uncertainPath]);
+    expect(input).toBeEnabled();
+  });
+  it("releases the picker even when guarded cleanup never settles", async () => {
+    vi.useFakeTimers();
+    cleanup.discard.mockImplementationOnce(() => new Promise(() => {}));
+    render(<ImageUpload onUploadComplete={vi.fn().mockRejectedValue(new ImageSaveRejectedError("Save rejected"))} />);
+    const input = screen.getByLabelText("Upload gear image");
+    fireEvent.change(input, { target: { files: [new File(["img"], "photo.jpg", { type: "image/jpeg" })] } });
+    await act(async () => {});
+    expect(input).toBeDisabled();
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(input).toBeEnabled();
   });
   it("gives the keyboard-accessible picker a visible focus treatment", async () => {
     render(<ImageUpload onUploadComplete={vi.fn()} />);
@@ -179,13 +258,14 @@ describe("ImageUpload", () => {
   it("reports the object for cleanup but never starts a save after the form closes", async () => {
     let finish!: (value: { error: null }) => void;
     authedUpload.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    const save = vi.fn(), created = vi.fn();
-    const view = render(<ImageUpload onUploadComplete={save} onUploadCreated={created} />);
+    const save = vi.fn(), created = vi.fn(), loading = vi.fn();
+    const view = render(<ImageUpload onUploadComplete={save} onUploadCreated={created} onUploadingChange={loading} />);
     await userEvent.upload(view.container.querySelector("input")!, new File(["img"], "photo.jpg", { type: "image/jpeg" }));
     await waitFor(() => expect(authedUpload).toHaveBeenCalledTimes(1));
     view.unmount();
     await act(async () => finish({ error: null }));
-    expect(created).toHaveBeenCalledWith({ path: authedUpload.mock.calls[0][0], url: "https://example.com/authed.jpg" });
+    expect(created).not.toHaveBeenCalled();
+    expect(loading).toHaveBeenCalledExactlyOnceWith(true);
     expect(save).not.toHaveBeenCalled();
     expect(cleanup.discard).toHaveBeenCalledWith([authedUpload.mock.calls[0][0]]);
   });
