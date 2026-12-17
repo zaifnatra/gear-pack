@@ -58,6 +58,18 @@ describe("shared trip forecasts", () => {
     ]);
   });
 
+  it("compares unzoned timestamps in UTC while preserving forecast calendar days", async () => {
+    const parse = Date.parse;
+    const spy = vi.spyOn(Date, "parse").mockImplementation(value => {
+      // Simulate a host timezone that would shift a timezone-less noon to 17:00 UTC.
+      if (value === "2027-01-01T12:00") return parse("2027-01-01T17:00Z");
+      return parse(value);
+    });
+    expect(await getTripWeather("Park", "2027-01-01T12:00", "2027-01-01T13:00Z", coordinates)).toMatchObject({ tempMax: 12 });
+    expect(spy).toHaveBeenCalledWith("2027-01-01T12:00Z");
+    expect(mocks.forecast).toHaveBeenCalledWith({ latitude: 45, longitude: -79, startDate: "2027-01-01", endDate: "2027-01-01", mode: "daily" });
+  });
+
   it("isolates exact coordinates and date ranges", async () => {
     await getTripWeather("Park", "2027-01-01", undefined, coordinates);
     await getTripWeather("Park", "2027-01-01", undefined, {
