@@ -77,7 +77,7 @@ it('binds cursors to actor, search, filter and UTC day and rejects invalid optio
     await getTripPage(viewer.id, { query: 'a'.repeat(121) }),
   ]) expect(result).toMatchObject({ success: false, code: 'BAD_REQUEST' })
   const decoded = JSON.parse(Buffer.from(cursor!, 'base64url').toString('utf8')); decoded.day = '2000-01-01'
-  expect(await getTripPage(viewer.id, { cursor: Buffer.from(JSON.stringify(decoded)).toString('base64url') })).toMatchObject({ code: 'BAD_REQUEST' })
+  expect(await getTripPage(viewer.id, { cursor: Buffer.from(JSON.stringify(decoded)).toString('base64url') })).toMatchObject({ code: 'CONFLICT' })
 })
 it.each(['PENDING', 'RUNNING', 'FAILED', 'COMPLETE'] as const)('denies deleting callers in feed and invitations for %s', async status => {
   const { viewer } = await setup()
@@ -148,4 +148,22 @@ it('native invitations expose total/cursor and use stable errors', async () => {
   expect((await getInvites(new Request('http://localhost/api/v1/trips/invites?limit=51'))).status).toBe(400)
   await prisma.accountDeletionJob.create({ data: { userId: viewer.id } })
   expect((await getInvites(new Request('http://localhost/api/v1/trips/invites'))).status).toBe(403)
+})
+
+it.each([null, 'bad', 1, [], { query: null }, { query: 1 }, { cursor: 1 }, { filter: 1 }, { limit: '1' }, { extra: true }])('returns BAD_REQUEST for malformed runtime trip options %j', async options => {
+  expect(await getTripPage('actor', options as never)).toMatchObject({ success: false, code: 'BAD_REQUEST' })
+})
+it.each([null, 'bad', [], { cursor: 1 }, { limit: '1' }, { filter: 'all' }])('returns BAD_REQUEST for malformed runtime invite options %j', async options => {
+  expect(await getTripInvitePage('actor', options as never)).toMatchObject({ success: false, code: 'BAD_REQUEST' })
+})
+
+it('rejects malformed or cross-scope expired cursors before returning a refresh conflict', async () => {
+  const { viewer, make } = await setup(); await make('A', '2100-01-01'); await make('B', '2100-01-01')
+  const result = await getTripPage(viewer.id, { limit: 1 })
+  if (!result.success) throw new Error(result.error)
+  const decoded = JSON.parse(Buffer.from(result.nextCursor!, 'base64url').toString('utf8'))
+  decoded.day = '2000-01-01'; decoded.query = 'wrong'
+  expect(await getTripPage(viewer.id, { cursor: Buffer.from(JSON.stringify(decoded)).toString('base64url') })).toMatchObject({ code: 'BAD_REQUEST' })
+  decoded.query = ''; decoded.day = '2026-02-30'
+  expect(await getTripPage(viewer.id, { cursor: Buffer.from(JSON.stringify(decoded)).toString('base64url') })).toMatchObject({ code: 'BAD_REQUEST' })
 })

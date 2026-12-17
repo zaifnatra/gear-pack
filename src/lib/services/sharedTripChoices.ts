@@ -1,13 +1,19 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { z } from 'zod'
 
 export type SharedTripChoiceOptions = { cursor?: string | null; limit?: number }
 const forbidden = { success: false as const, data: undefined, error: 'This closet is not available.', code: 'FORBIDDEN' as const }
 const invalid = { success: false as const, data: undefined, error: 'Invalid shared trip page or cursor.', code: 'BAD_REQUEST' as const }
+const stale = { success: false as const, data: undefined, error: 'Shared trips changed. Refresh to continue.', code: 'CONFLICT' as const }
+const optionsSchema = z.object({ cursor: z.string().min(1).max(1000).nullable().optional(), limit: z.number().int().min(1).max(50).optional() }).strict()
 type Cursor = { v: 1; viewerId: string; ownerId: string; day: string; startDate: string; id: string }
 
 /** The closet picker only needs ongoing trips both parties have accepted. */
 export async function getSharedOngoingTripChoices(viewerId: string, ownerId: string, options: SharedTripChoiceOptions = {}) {
+  const parsed = optionsSchema.safeParse(options)
+  if (!parsed.success) return invalid
+  options = parsed.data
   const limit = options.limit ?? 30, day = new Date().toISOString().slice(0, 10)
   let cursor: Cursor | null = null
   try {
@@ -15,10 +21,13 @@ export async function getSharedOngoingTripChoices(viewerId: string, ownerId: str
     if (options.cursor) {
       if (options.cursor.length > 1000 || !/^[\w-]+$/.test(options.cursor)) return invalid
       cursor = JSON.parse(Buffer.from(options.cursor, 'base64url').toString('utf8')) as Cursor
-      if (cursor.v !== 1 || cursor.viewerId !== viewerId || cursor.ownerId !== ownerId || cursor.day !== day
+      if (cursor.v !== 1 || cursor.viewerId !== viewerId || cursor.ownerId !== ownerId || typeof cursor.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(cursor.day)
+        || !Number.isFinite(new Date(`${cursor.day}T00:00:00.000Z`).getTime())
+        || new Date(`${cursor.day}T00:00:00.000Z`).toISOString().slice(0, 10) !== cursor.day
         || typeof cursor.id !== 'string' || !cursor.id || cursor.id.length > 100
         || typeof cursor.startDate !== 'string' || !Number.isFinite(new Date(cursor.startDate).getTime())
         || new Date(cursor.startDate).toISOString() !== cursor.startDate) return invalid
+      if (cursor.day !== day) return stale
     }
   } catch { return invalid }
   try {

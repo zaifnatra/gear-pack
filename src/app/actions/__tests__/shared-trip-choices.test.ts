@@ -78,3 +78,19 @@ it('supports your own closet without a friendship record', async () => {
   const { viewer, make } = await setup(); const trip = await make('Mine')
   expect(await getSharedOngoingTripChoices(viewer.id, viewer.id)).toMatchObject({ success: true, data: [{ id: trip.id }] })
 })
+
+it.each([null, 'bad', 1, [], { cursor: 1 }, { cursor: '' }, { limit: '1' }, { extra: true }])('returns BAD_REQUEST for malformed runtime choice options %j', async options => {
+  expect(await getSharedOngoingTripChoices('actor', 'owner', options as never)).toMatchObject({ success: false, code: 'BAD_REQUEST' })
+})
+it('returns a refresh conflict only for a valid cursor whose UTC day expired', async () => {
+  const { viewer, owner, make } = await setup(); await make('A'); await make('B')
+  const result = await getSharedOngoingTripChoices(viewer.id, owner.id, { limit: 1 })
+  if (!result.success) throw new Error(result.error)
+  const decoded = JSON.parse(Buffer.from(result.nextCursor!, 'base64url').toString('utf8'))
+  decoded.day = '2000-01-01'
+  const cursor = Buffer.from(JSON.stringify(decoded)).toString('base64url')
+  expect(await getSharedOngoingTripChoices(viewer.id, owner.id, { cursor })).toMatchObject({ code: 'CONFLICT' })
+  expect(await getSharedOngoingTripChoices(owner.id, viewer.id, { cursor })).toMatchObject({ code: 'BAD_REQUEST' })
+  decoded.startDate = 'malformed'
+  expect(await getSharedOngoingTripChoices(viewer.id, owner.id, { cursor: Buffer.from(JSON.stringify(decoded)).toString('base64url') })).toMatchObject({ code: 'BAD_REQUEST' })
+})
