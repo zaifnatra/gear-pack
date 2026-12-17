@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TripGearControls } from "../TripGearControls";
@@ -105,4 +105,28 @@ describe("gear assignments and physical handoffs", () => {
     await userEvent.click(screen.getByRole("button", { name: "Confirm owner approval for Tent" }));
     expect(mocks.commitment).toHaveBeenCalledWith("tent-row", "OWNER_ACCEPT");
   });
+  it.each(["account", "pickup", "return", "assignment"])("closes a stale assignment draft after %s changes", async change => {
+    const view = render(<TripGearControls item={item} currentUserId="organizer" organizerId="organizer" members={members} />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit assignment for Tent" }));
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "8" } });
+    const next = { ...item, ...(change === "pickup" ? { handedOverAt: new Date() } : change === "return" ? { returnedAt: new Date() } : change === "assignment" ? { quantity: 3 } : {}) };
+    view.rerender(<TripGearControls item={next} currentUserId={change === "account" ? "other" : "organizer"} organizerId="organizer" members={members} />);
+    expect(screen.queryByLabelText("Quantity")).not.toBeInTheDocument();
+    expect(mocks.update).not.toHaveBeenCalled();
+    if (change === "assignment") {
+      await userEvent.click(screen.getByRole("button", { name: "Edit assignment for Tent" }));
+      expect(screen.getByLabelText("Quantity")).toHaveValue(3);
+    }
+  });
+  it.each(["account", "assignment", "unmount"])("ignores a late mutation after %s changes", async change => {
+    let finish!: (value: { success: boolean }) => void;
+    mocks.commitment.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<TripGearControls item={item} currentUserId="owner" organizerId="organizer" members={members} />);
+    await userEvent.click(screen.getByRole("button", { name: "Confirm owner approval for Tent" }));
+    if (change === "unmount") view.unmount();
+    else view.rerender(<TripGearControls item={change === "assignment" ? { ...item, quantity: 2 } : item} currentUserId={change === "account" ? "carrier" : "owner"} organizerId="organizer" members={members} />);
+    await act(async () => { finish({ success: true }); });
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+
 });
