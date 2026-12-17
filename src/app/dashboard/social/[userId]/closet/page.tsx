@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { getCurrentUser } from "@/lib/server-session";
 import { redirect, notFound } from "next/navigation";
 import { getPublicProfile } from "@/lib/services/social";
 import { getFriendClosetPage } from "@/lib/services/friendCloset";
@@ -14,11 +14,11 @@ export default async function FriendClosetPage({
   params: Promise<{ userId: string }>;
 }) {
   const { userId } = await params;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+  const user = await getCurrentUser();
+  if (!user)
+    redirect(
+      `/login?next=${encodeURIComponent(`/dashboard/social/${encodeURIComponent(userId)}/closet`)}`,
+    );
   const result = await getPublicProfile(user.id, userId);
   if (!result.success || !result.data) notFound();
   const profile = result.data;

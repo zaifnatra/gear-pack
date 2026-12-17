@@ -114,6 +114,8 @@ describe("authentication controls", () => {
       screen.getByRole("button", { name: "Create an account" }),
     );
     expect(screen.getByLabelText("Full name")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Email address"), "explorer@example.com");
+    await userEvent.type(screen.getByLabelText("Username"), "explorer");
     fireEvent.submit(screen.getByLabelText("Full name").closest("form")!);
     expect(await screen.findByRole("status")).toHaveTextContent(
       "confirm your account",
@@ -124,6 +126,7 @@ describe("authentication controls", () => {
     expect(
       screen.getByRole("heading", { name: "Welcome back" }),
     ).toBeInTheDocument();
+    expect(screen.getByLabelText("Email or username")).toHaveValue("explorer@example.com");
   });
 
   it("sends a reset link and returns to sign-in", async () => {
@@ -142,6 +145,8 @@ describe("authentication controls", () => {
       "password reset link",
     );
     expect(mocks.reset).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Back to sign in" }));
+    expect(screen.getByLabelText("Email or username")).toHaveValue("explorer@example.com");
   });
 
   it("shows rejected credentials and preserves form values", async () => {

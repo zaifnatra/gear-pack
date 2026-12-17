@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import FriendClosetPage from "@/app/dashboard/social/[userId]/closet/page";
 
 const mocks = vi.hoisted(() => ({
+  auth: vi.fn(),
   profile: vi.fn(),
   friends: vi.fn(),
   gear: vi.fn(),
@@ -12,8 +13,16 @@ vi.mock("@/lib/prisma", () => ({
 }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
-    auth: { getUser: async () => ({ data: { user: { id: "viewer" } } }) },
+    auth: { getUser: mocks.auth },
   }),
+}));
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => {
+    throw new Error(`redirect:${url}`);
+  },
+  notFound: () => {
+    throw new Error("not-found");
+  },
 }));
 vi.mock("@/lib/services/social", () => ({
   getPublicProfile: mocks.profile,
@@ -43,6 +52,7 @@ const item = {
 describe("friend closet server boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.auth.mockResolvedValue({ data: { user: { id: "viewer" } }, error: null });
     mocks.profile.mockResolvedValue({
       success: true,
       data: {
@@ -61,6 +71,17 @@ describe("friend closet server boundary", () => {
       nextCursor: "next-page",
     });
     mocks.availability.mockResolvedValue([]);
+  });
+  it.each([
+    { data: { user: null }, error: null },
+    { data: { user: { id: "viewer" } }, error: new Error("expired") },
+  ])("preserves the closet destination when authentication fails", async (response) => {
+    mocks.auth.mockResolvedValue(response);
+    await expect(
+      FriendClosetPage({ params: Promise.resolve({ userId: "friend" }) }),
+    ).rejects.toThrow("redirect:/login?next=%2Fdashboard%2Fsocial%2Ffriend%2Fcloset");
+    expect(mocks.profile).not.toHaveBeenCalled();
+    expect(mocks.gear).not.toHaveBeenCalled();
   });
   it("serializes only public closet fields into the client view", async () => {
     const page = await FriendClosetPage({

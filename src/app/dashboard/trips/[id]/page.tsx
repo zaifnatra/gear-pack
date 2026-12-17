@@ -26,7 +26,15 @@ export default async function TripDetailsPage({
     searchParams,
     getCurrentUser(),
   ]);
-  if (!user) redirect("/login");
+  if (!user) {
+    const next = new URL(
+      `/dashboard/trips/${encodeURIComponent(id)}`,
+      "https://gearpack.invalid",
+    );
+    const selectedGear = Array.isArray(query.gear) ? query.gear[0] : query.gear;
+    if (selectedGear) next.searchParams.set("gear", selectedGear);
+    redirect(`/login?next=${encodeURIComponent(next.pathname + next.search)}`);
+  }
   const result = await getTrip(id, user.id);
   if (!result || !result.success || !result.trip) notFound();
   const trip = result.trip;

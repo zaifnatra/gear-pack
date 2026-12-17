@@ -80,7 +80,7 @@ it("authenticates once and directly loads authorized participant data", async ()
 });
 it("redirects unsigned visitors before any trip queries", async () => {
   mocks.auth.mockResolvedValue({ data: { user: null }, error: null });
-  await expect(render()).rejects.toThrow("redirect:/login");
+  await expect(render()).rejects.toThrow("redirect:/login?next=%2Fdashboard%2Ftrips%2Ftrip");
   expect(mocks.visible).not.toHaveBeenCalled();
   expect(mocks.trip).not.toHaveBeenCalled();
   expect(mocks.gear).not.toHaveBeenCalled();
@@ -90,9 +90,27 @@ it("rejects an auth response that contains both a user and an error", async () =
     data: { user: { id: "viewer" } },
     error: new Error("expired"),
   });
-  await expect(render()).rejects.toThrow("redirect:/login");
+  await expect(render()).rejects.toThrow("redirect:/login?next=%2Fdashboard%2Ftrips%2Ftrip");
   expect(mocks.visible).not.toHaveBeenCalled();
+  expect(mocks.trip).not.toHaveBeenCalled();
+  expect(mocks.gear).not.toHaveBeenCalled();
 });
+it.each([{ gear: "tent & tarp" }, { gear: ["tent & tarp", "ignored"] }])(
+  "preserves the selected gear in an unsigned trip destination",
+  async ({ gear }) => {
+    mocks.auth.mockResolvedValue({ data: { user: null }, error: null });
+    await expect(
+      TripDetailsPage({
+        params: Promise.resolve({ id: "trip" }),
+        searchParams: Promise.resolve({ gear }),
+      }),
+    ).rejects.toThrow(
+      "redirect:/login?next=%2Fdashboard%2Ftrips%2Ftrip%3Fgear%3Dtent%2B%2526%2Btarp",
+    );
+    expect(mocks.trip).not.toHaveBeenCalled();
+    expect(mocks.gear).not.toHaveBeenCalled();
+  },
+);
 it("does not read packing gear when the authorized detail snapshot denies access", async () => {
   mocks.trip.mockResolvedValue({ success: true, trip: null });
   await expect(render()).rejects.toThrow("not-found");
