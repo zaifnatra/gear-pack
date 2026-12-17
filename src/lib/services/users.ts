@@ -1,5 +1,10 @@
-import { validateGearUpload } from "@/lib/services/gear-uploads";
+import {
+  lockImageAccounts,
+  validateGearUpload,
+} from "@/lib/services/gear-uploads";
 import { prisma } from "@/lib/prisma";
+import { lockProjectImage, projectImageUrl } from "@/lib/services/gear-uploads";
+import { randomUUID } from "node:crypto";
 import { createDefaultPreferenceStore } from "@/lib/ai/preferences";
 import { requestAccountDeletion } from "@/lib/services/accountDeletion";
 import { Prisma } from "@prisma/client";
@@ -52,50 +57,90 @@ function createAuthenticatedStorageClient(accessToken: string) {
   );
 }
 
+type CachedAvatar = { path: string; url: string };
+
+/** Keep tombstones after removal so a delayed upload cannot be used by a later save. */
+async function discardCachedAvatar(
+  supabase: SupabaseClient,
+  userId: string,
+  path: string,
+) {
+  try {
+    const removable = await prisma.$transaction(async (tx) => {
+      await lockProjectImage(tx, AVATAR_BUCKET, path);
+      const url = projectImageUrl(AVATAR_BUCKET, path);
+      const [user, gear, trip, listing] = await Promise.all([
+        tx.user.findFirst({ where: { avatarUrl: url }, select: { id: true } }),
+        tx.gearItem.findFirst({
+          where: { imageUrl: url },
+          select: { id: true },
+        }),
+        tx.trip.findFirst({ where: { imageUrl: url }, select: { id: true } }),
+        tx.marketplaceListing.findFirst({
+          where: { imageUrl: url },
+          select: { id: true },
+        }),
+      ]);
+      if (user || gear || trip || listing) return false;
+      await tx.discardedUpload.upsert({
+        where: { bucket_path: { bucket: AVATAR_BUCKET, path } },
+        create: { bucket: AVATAR_BUCKET, path },
+        update: {},
+      });
+      return true;
+    });
+    if (
+      removable &&
+      (await supabase.storage.from(AVATAR_BUCKET).remove([path])).error
+    )
+      console.error("Failed to remove unused provider avatar.");
+  } catch {
+    console.error("Failed to discard unused provider avatar.");
+  }
+}
+
+async function retryDiscardedAvatars(supabase: SupabaseClient, userId: string) {
+  try {
+    // Only existing objects need retry; completed tombstones cannot crowd out work.
+    const rows = await prisma.$queryRaw<{ path: string }[]>`
+      SELECT d.path FROM "DiscardedUpload" d JOIN storage.objects o
+        ON o.bucket_id = d.bucket AND o.name = d.path
+      WHERE d.bucket = 'avatars' AND o.owner_id = ${userId}
+        AND starts_with(d.path, ${`${userId}/`})
+      ORDER BY d."discardedAt", d.path LIMIT 20
+    `;
+    for (const row of rows)
+      await discardCachedAvatar(supabase, userId, row.path);
+  } catch {
+    console.error("Failed to retry unused provider avatars.");
+  }
+}
+
 async function cacheProviderAvatar(
   supabase: SupabaseClient,
   userId: string,
   avatarUrl: string | null | undefined,
-) {
-  if (!avatarUrl || !isGoogleHostedAvatar(avatarUrl)) {
-    return null;
-  }
-
+): Promise<CachedAvatar | null> {
+  if (!avatarUrl || !isGoogleHostedAvatar(avatarUrl)) return null;
+  let path: string | null = null;
   try {
     const avatarBuffer = await downloadGoogleAvatar(avatarUrl);
     const imageType = await fileTypeFromBuffer(avatarBuffer);
-
-    if (!imageType || !ALLOWED_AVATAR_MIME_TYPES.has(imageType.mime)) {
-      console.warn(
-        `Google avatar for ${userId} did not match an allowed image signature.`,
-      );
+    if (!imageType || !ALLOWED_AVATAR_MIME_TYPES.has(imageType.mime))
       return null;
-    }
-
-    const filePath = `${userId}/google-avatar.${imageType.ext}`;
-
-    const { error: uploadError } = await supabase.storage
+    // Immutable names prevent overlapping syncs from replacing a committed photo.
+    path = `${userId}/${randomUUID()}.${imageType.ext}`;
+    const { error } = await supabase.storage
       .from(AVATAR_BUCKET)
-      .upload(filePath, avatarBuffer, {
+      .upload(path, avatarBuffer, {
         contentType: imageType.mime,
-        upsert: true,
+        upsert: false,
       });
-
-    if (uploadError) {
-      console.error(
-        `Failed to upload cached avatar for ${userId}:`,
-        uploadError,
-      );
-      return null;
-    }
-
-    const { data } = supabase.storage
-      .from(AVATAR_BUCKET)
-      .getPublicUrl(filePath);
-
-    return data.publicUrl;
-  } catch (error) {
-    console.error(`Failed to cache Google avatar for ${userId}:`, error);
+    if (error) throw error;
+    return { path, url: projectImageUrl(AVATAR_BUCKET, path) };
+  } catch {
+    if (path) await discardCachedAvatar(supabase, userId, path);
+    console.error("Failed to cache provider avatar.");
     return null;
   }
 }
@@ -109,6 +154,13 @@ async function cacheProviderAvatar(
  * Tolerates missing metadata (Sign in with Apple often provides no name and
  * a private-relay email): the username falls back to the email prefix.
  */
+type AuthSyncResult = {
+  success: boolean;
+  created?: boolean;
+  data?: Prisma.UserGetPayload<{ select: typeof PUBLIC_USER_SELECT }>;
+  error?: string;
+  code?: "UNAVAILABLE";
+};
 export async function syncAuthUser(params: {
   userId: string;
   email: string | null | undefined;
@@ -116,86 +168,161 @@ export async function syncAuthUser(params: {
   avatarUrl?: string | null;
   accessToken?: string | null;
   username?: string | null;
-}) {
+}): Promise<AuthSyncResult> {
+  let cached: CachedAvatar | null = null;
+  let storage: SupabaseClient | null = null;
+  let retained = false;
   try {
-    if (await prisma.accountDeletionJob.findUnique({ where: { userId: params.userId }, select: { id: true } })) {
+    if (
+      await prisma.accountDeletionJob.findUnique({
+        where: { userId: params.userId },
+        select: { id: true },
+      })
+    )
       return { success: false, error: "This account is being deleted." };
-    }
     const dbUser = await prisma.user.findUnique({
       where: { id: params.userId },
     });
-
-    const shouldCacheAvatar =
-      !dbUser?.avatarUrl || isGoogleHostedAvatar(dbUser.avatarUrl);
-    // Only build the storage client when there is actually something to cache
-    const cachedAvatarUrl =
+    const originalAvatar = dbUser?.avatarUrl ?? null;
+    if (
       params.accessToken &&
-      shouldCacheAvatar &&
-      isGoogleHostedAvatar(params.avatarUrl)
-        ? await cacheProviderAvatar(
-            createAuthenticatedStorageClient(params.accessToken),
-            params.userId,
-            params.avatarUrl,
-          )
-        : null;
-
-    if (dbUser) {
-      if (cachedAvatarUrl) {
-        const updated = await prisma.user.update({
-          where: { id: params.userId },
-          data: { avatarUrl: cachedAvatarUrl },
-          select: PUBLIC_USER_SELECT,
-        });
-        return { success: true, created: false, data: updated };
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    ) {
+      try {
+        storage = createAuthenticatedStorageClient(params.accessToken);
+      } catch {
+        console.error("Provider avatar Storage is unavailable.");
       }
-
-      const existing = await prisma.user.findUnique({
-        where: { id: params.userId },
-        select: PUBLIC_USER_SELECT,
-      });
-      return { success: true, created: false, data: existing };
     }
-
-    if (!params.email) {
+    if (storage) {
+      await retryDiscardedAvatars(storage, params.userId);
+      if (
+        (!originalAvatar || isGoogleHostedAvatar(originalAvatar)) &&
+        isGoogleHostedAvatar(params.avatarUrl)
+      )
+        cached = await cacheProviderAvatar(
+          storage,
+          params.userId,
+          params.avatarUrl,
+        );
+    }
+    if (!dbUser && !params.email)
       return {
         success: false,
         error: "Cannot create profile without an email address",
       };
-    }
-
-    const base = params.fullName?.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() ||
-      params.email.split("@")[0]?.replace(/[^a-zA-Z0-9]/g, "") || "user";
+    const base =
+      params.fullName?.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() ||
+      params.email?.split("@")[0]?.replace(/[^a-zA-Z0-9]/g, "") ||
+      "user";
     for (let attempt = 0; attempt < (params.username ? 2 : 10); attempt++) {
-      const username = params.username ?? `${base.slice(0, 19)}${Math.floor(Math.random() * 1_000_000).toString().padStart(6, "0")}`;
+      const username =
+        params.username ??
+        `${base.slice(0, 19)}${Math.floor(Math.random() * 1_000_000)
+          .toString()
+          .padStart(6, "0")}`;
       try {
-        const result = await prisma.$transaction(async tx => {
-          // Coordinate first sync with deletion intent and other syncs for this ID.
+        const result = await prisma.$transaction(async (tx) => {
+          // Downloads and Storage calls occur outside this account lock.
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${params.userId}`}, 0))`;
-          if (await tx.accountDeletionJob.findUnique({ where: { userId: params.userId }, select: { id: true } }))
+          if (
+            await tx.accountDeletionJob.findUnique({
+              where: { userId: params.userId },
+              select: { id: true },
+            })
+          )
             return { success: false, error: "This account is being deleted." };
-          const existing = await tx.user.findUnique({ where: { id: params.userId }, select: PUBLIC_USER_SELECT });
-          if (existing) return { success: true, created: false, data: existing };
-          const taken = await tx.user.findUnique({ where: { username }, select: { id: true } });
-          if (taken) return params.username ? { success: false, error: "Username already taken" } : { retry: true as const };
-          const created = await tx.user.create({ data: {
-            id: params.userId, email: params.email!, username,
-            fullName: params.fullName ?? null, avatarUrl: cachedAvatarUrl,
-            preferences: createDefaultPreferenceStore() as unknown as Prisma.InputJsonValue,
-          }, select: PUBLIC_USER_SELECT });
+          const existing = await tx.user.findUnique({
+            where: { id: params.userId },
+            select: PUBLIC_USER_SELECT,
+          });
+          let avatar = cached;
+          if (avatar) {
+            await lockProjectImage(tx, AVATAR_BUCKET, avatar.path);
+            const discarded = await tx.discardedUpload.findUnique({
+              where: {
+                bucket_path: { bucket: AVATAR_BUCKET, path: avatar.path },
+              },
+              select: { path: true },
+            });
+            const objects = await tx.$queryRaw<
+              { present: boolean }[]
+            >`SELECT EXISTS(SELECT 1 FROM storage.objects WHERE bucket_id = 'avatars' AND name = ${avatar.path} AND owner_id = ${params.userId}) AS present`;
+            if (discarded || !objects[0]?.present) avatar = null;
+          }
+          if (existing) {
+            // Preserve a manual photo or a provider cache committed by another sync.
+            const data =
+              avatar && existing.avatarUrl === originalAvatar
+                ? await tx.user.update({
+                    where: { id: params.userId },
+                    data: { avatarUrl: avatar.url },
+                    select: PUBLIC_USER_SELECT,
+                  })
+                : existing;
+            return { success: true, created: false, data };
+          }
+          if (!params.email)
+            return {
+              success: false,
+              error: "Cannot create profile without an email address",
+            };
+          const taken = await tx.user.findUnique({
+            where: { username },
+            select: { id: true },
+          });
+          if (taken)
+            return params.username
+              ? { success: false, error: "Username already taken" }
+              : { retry: true as const };
+          const created = await tx.user.create({
+            data: {
+              id: params.userId,
+              email: params.email,
+              username,
+              fullName: params.fullName ?? null,
+              avatarUrl: avatar?.url ?? null,
+              preferences:
+                createDefaultPreferenceStore() as unknown as Prisma.InputJsonValue,
+            },
+            select: PUBLIC_USER_SELECT,
+          });
           return { success: true, created: true, data: created };
         });
-        if (!("retry" in result)) return result;
+        if (!("retry" in result)) {
+          retained = !!(
+            result.success &&
+            cached &&
+            result.data?.avatarUrl === cached.url
+          );
+          return result;
+        }
       } catch (error) {
-        // A different account can claim this name after the pre-check. Retry
-        // in a fresh transaction because PostgreSQL aborts the failed one.
-        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+        if (
+          !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+          error.code !== "P2002"
+        )
+          throw error;
       }
     }
-    return { success: false, error: params.username ? "Username already taken" : "Could not choose a username. Please try again." };
-
+    return {
+      success: false,
+      error: params.username
+        ? "Username already taken"
+        : "Could not choose a username. Please try again.",
+    };
   } catch (error) {
     console.error("Failed to sync auth user to Prisma:", error);
-    return { success: false, error: "Failed to sync user profile", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to sync user profile",
+      code: "UNAVAILABLE" as const,
+    };
+  } finally {
+    // The reference check protects a transaction that committed before a lost response.
+    if (cached && storage && !retained)
+      await discardCachedAvatar(storage, params.userId, cached.path);
   }
 }
 
@@ -213,7 +340,11 @@ export async function getMe(userId: string) {
     return { success: true, data: user };
   } catch (error) {
     console.error("Failed to fetch profile:", error);
-    return { success: false, error: "Failed to fetch profile", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      error: "Failed to fetch profile",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 
@@ -227,10 +358,32 @@ export async function updateProfile(
   },
 ) {
   try {
-    return await prisma.$transaction(async tx => {
-      const existing = await tx.user.findUnique({ where: { id: userId }, select: { avatarUrl: true } });
-      const imageError = await validateGearUpload(tx, userId, data.avatarUrl, existing?.avatarUrl, true);
-      if (imageError) return { success: false, data: undefined, error: imageError, code: "BAD_REQUEST" as const };
+    return await prisma.$transaction(async (tx) => {
+      if (!(await lockImageAccounts(tx, userId, data.avatarUrl)))
+        return {
+          success: false,
+          data: undefined,
+          error: "An account for this image is being deleted.",
+          code: "FORBIDDEN" as const,
+        };
+      const existing = await tx.user.findUnique({
+        where: { id: userId },
+        select: { avatarUrl: true },
+      });
+      const imageError = await validateGearUpload(
+        tx,
+        userId,
+        data.avatarUrl,
+        existing?.avatarUrl,
+        true,
+      );
+      if (imageError)
+        return {
+          success: false,
+          data: undefined,
+          error: imageError,
+          code: "BAD_REQUEST" as const,
+        };
       const user = await tx.user.update({
         where: { id: userId },
         data: {
@@ -252,7 +405,12 @@ export async function updateProfile(
     });
   } catch (error) {
     console.error("Failed to update profile:", error);
-    return { success: false, data: undefined, error: "Failed to update profile", code: "UNAVAILABLE" as const };
+    return {
+      success: false,
+      data: undefined,
+      error: "Failed to update profile",
+      code: "UNAVAILABLE" as const,
+    };
   }
 }
 

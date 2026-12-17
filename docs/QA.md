@@ -1,3 +1,11 @@
+## Shared photo references and provider avatar finalization
+
+New project image references acquire sorted actor/source account locks, reject deletion intent, and recheck metadata and discard tombstones under upload locks. Account cleanup clears matching foreign avatar, trip and listing photo references before removing the source owner's bytes; replacements and unrelated files remain intact. Cleanup attempt leases fence reference writes, with Storage calls outside transactions.
+
+Google avatar caches use immutable UUID paths. Finalization rechecks account deletion and the current avatar, preserving a newer manual photo or concurrent winner. Exact unused paths receive durable discard intent and bounded cleanup retries.
+
+The separate Supabase image lifecycle SQL rejects metadata inserts/updates after persisted deletion intent, including completed jobs, while preserving deletion and public reads. It requires hosted preflight and application; local tests alone do not establish hosted protection. Release-specific integrated/CI/deployment evidence is recorded on the pull request.
+
 ## Marketplace handoff and closet lifecycle
 
 Sale confirmation requires the seller's reviewed buyer, reservation deadline, and listing revision. The locked mutation rejects a replaced, renewed, expired, or missing reservation snapshot. Buyer identity remains private; public listings exclude deleting sellers before pagination. Private marketplace lists filter CAD and hide deleting counterpart identities.
