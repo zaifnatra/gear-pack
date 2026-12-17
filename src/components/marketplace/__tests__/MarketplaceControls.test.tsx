@@ -449,15 +449,36 @@ describe("Marketplace controls", () => {
       screen.getByText("This item is sold and cannot be reserved."),
     ).toBeInTheDocument();
   });
-  it("cannot confirm a sale without a seller reservation snapshot", () => {
-    render(
-      <ListingControls
-        listing={{ ...listing, status: "RESERVED" }}
-        viewerId="seller"
-      />,
-    );
+
+  it("explains a missing seller snapshot and refreshes before confirming a sale", async () => {
+    const held = { ...listing, status: "RESERVED" as const, reservedUntil: new Date(Date.now() + 60000) };
+    const view = render(<ListingControls listing={held} viewerId="seller" />);
     expect(screen.getByRole("button", { name: "Mark as sold" })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Refresh pickup status before marking this item sold.");
+    await userEvent.click(screen.getByRole("button", { name: "Refresh pickup status" }));
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.sold).not.toHaveBeenCalled();
+    view.rerender(<ListingControls listing={held} viewerId="seller" saleConfirmation={saleConfirmation} />);
+    expect(screen.queryByRole("button", { name: "Refresh pickup status" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark as sold" })).toBeEnabled();
   });
+  it("removes the seller snapshot retry when the reservation expires", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<ListingControls listing={{ ...listing, status: "RESERVED", reservedUntil: new Date(Date.now() + 1000) }} viewerId="seller" />);
+      expect(screen.getByRole("button", { name: "Refresh pickup status" })).toBeInTheDocument();
+      await act(async () => { vi.advanceTimersByTime(1001); });
+      expect(screen.getByRole("heading", { name: "Your listing is live" })).toBeInTheDocument();
+      expect(screen.queryByText("Refresh pickup status before marking this item sold.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Refresh pickup status" })).not.toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+  it("does not show a seller snapshot retry for an expired reservation projected as active", () => {
+    render(<ListingControls listing={{ ...listing, reservedUntil: new Date(Date.now() - 1000) }} viewerId="seller" />);
+    expect(screen.queryByRole("button", { name: "Refresh pickup status" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("clears confirmation when the seller reservation snapshot changes", async () => {
     const view = render(
       <ListingControls
