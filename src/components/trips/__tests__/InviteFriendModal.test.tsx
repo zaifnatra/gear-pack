@@ -62,6 +62,18 @@ describe('friend invitations', () => {
     expect(mocks.refresh).toHaveBeenCalledTimes(1)
   })
 
+  it('recovers a lost invitation response on retry', async () => {
+    mocks.invite.mockRejectedValueOnce(new Error('Lost response')).mockResolvedValueOnce({ success: true });
+    render(<InviteFriendModal {...props} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Invite Maya' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Please try again');
+    await userEvent.click(screen.getByRole('button', { name: 'Invite Maya' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Invited Maya' })).toBeDisabled());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(mocks.invite).toHaveBeenCalledTimes(2);
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps successful invitations scoped to their trip', async () => {
     const { rerender } = render(<InviteFriendModal {...props} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Invite Maya' }))

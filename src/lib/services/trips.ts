@@ -237,15 +237,18 @@ export async function inviteUserToTrip(
           error: "An account in this invitation is being removed.",
           code: "CONFLICT" as const,
         };
-      if (
-        await tx.participant.findUnique({
-          where: { userId_tripId: { userId: friendId, tripId } },
-          select: { id: true },
-        })
-      )
+      const existing = await tx.participant.findUnique({
+        where: { userId_tripId: { userId: friendId, tripId } },
+        select: { status: true },
+      });
+      // A successful delivery may have lost its response. Current authorized
+      // invitations and joined membership are safe to acknowledge without writes.
+      if (existing?.status === "INVITED" || existing?.status === "ACCEPTED")
+        return { success: true };
+      if (existing)
         return {
           success: false,
-          error: "User is already a participant or invited",
+          error: "This participant is no longer invited. Refresh the trip.",
           code: "CONFLICT" as const,
         };
       await tx.participant.create({
