@@ -686,13 +686,8 @@ export async function deleteMessage(messageId: string, userId: string) {
     const message = await prisma.message.findUnique({
       where: { id: messageId },
     });
-    if (
-      !message ||
-      message.deletedAt ||
-      message.senderId !== userId ||
-      !(await isConversationParticipant(message.conversationId, userId))
-    )
-      return { success: false, error: "Unauthorized" };
+    if (!message || message.senderId !== userId)
+      return { success: false, error: "Unauthorized", code: "FORBIDDEN" as const };
 
     return await prisma.$transaction(async (tx) => {
       if (!(await lockMessageAccess(tx, message.conversationId, userId)))
@@ -718,22 +713,13 @@ export async function reactToMessage(
   emoji: string,
 ) {
   try {
-    if (!(await canAccessMessage(messageId, userId)))
-      return { success: false, error: "Unauthorized" };
     if (!emoji.trim() || emoji.length > 32)
       return { success: false, error: "Invalid reaction" };
-    if (
-      !(await prisma.message.findFirst({
-        where: { id: messageId, deletedAt: null },
-        select: { id: true },
-      }))
-    )
-      return { success: false, error: "Message unavailable" };
     const message = await prisma.message.findUnique({
       where: { id: messageId },
       select: { conversationId: true },
     });
-    if (!message) return { success: false, error: "Message unavailable" };
+    if (!message) return { success: false, error: "Unauthorized", code: "FORBIDDEN" as const };
     return await prisma.$transaction(async (tx) => {
       if (!(await lockMessageAccess(tx, message.conversationId, userId)))
         return {
@@ -751,7 +737,7 @@ export async function reactToMessage(
           select: { id: true },
         }))
       )
-        return { success: false, error: "Message unavailable" };
+        return { success: false, error: "Message unavailable", code: "CONFLICT" as const };
       const existing = await tx.reaction.findUnique({
         where: { userId_messageId_emoji: { userId, messageId, emoji } },
       });
