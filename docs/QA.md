@@ -1,5 +1,7 @@
 ## Current verification — December 17, 2026
 
+PR #77 merged as `2cddbed` and deployed. Final verification passed 1212 client/unit tests and 827 server tests; TypeScript, lint, production build and exact-head GitHub CI passed. Production verification passed 203 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts. A live browser verified unsigned demo trip navigation, unpacking, reload persistence and the optional account-creation link.
+
 PR #76 merged as `231b364` and deployed. Final verification passed 1206 client/unit tests and 827 server tests; TypeScript, lint, production build and exact-head GitHub CI passed. Production verification passed 203 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts.
 
 PR #75 merged as `864d7d5` and deployed. Final serial verification passed 1187 client/unit tests and 827 server tests; TypeScript, lint, production build and exact-head GitHub CI passed. A concurrent local rerun encountered transaction-start timeouts under host load and was discarded; the serial rerun passed. Production verification passed 203 integration checks and 14 public paths, preserving all 60 original core records with zero temporary accounts.

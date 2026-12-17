@@ -424,6 +424,47 @@ describe("trip controls", () => {
       "owner",
     );
   });
+  it("retries transient invitations while preserving definitive errors and successful deliveries", async () => {
+    mocks.friends.mockResolvedValueOnce({ success: true, data: [
+      { id: "friend-a", username: "maya", fullName: "Maya", avatarUrl: null },
+      { id: "friend-b", username: "leo", fullName: "Leo", avatarUrl: null },
+      { id: "friend-c", username: "sam", fullName: "Sam", avatarUrl: null },
+    ] });
+    mocks.invite.mockImplementation(async (_trip: string, friend: string) => friend === "friend-a"
+      ? { success: false, code: "FORBIDDEN", error: "Friendship changed" }
+      : friend === "friend-b" ? { success: false, code: "UNAVAILABLE", error: "Provider unavailable" } : { success: true });
+    render(<CreateTripModal userId="owner" onSuccess={vi.fn()} />);
+    for (const friend of ["Maya", "Leo", "Sam"]) await userEvent.click(await screen.findByRole("checkbox", { name: new RegExp(friend) }));
+    await userEvent.click(screen.getByRole("button", { name: "Continue with 3 friends" }));
+    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Weekend" } });
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    await screen.findByText("Friendship changed");
+    mocks.invite.mockResolvedValue({ success: true });
+    await userEvent.click(screen.getByRole("button", { name: "Retry failed invitations" }));
+    await waitFor(() => expect(screen.queryByText("Provider unavailable")).not.toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent("Friendship changed");
+    expect(screen.queryByRole("button", { name: "Retry failed invitations" })).not.toBeInTheDocument();
+    expect(mocks.invite).toHaveBeenCalledTimes(4);
+    expect(mocks.invite).toHaveBeenLastCalledWith("new-trip", "friend-b", "owner");
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.push).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Open trip" }));
+    expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips/new-trip");
+  });
+  it("offers sign-in to the saved trip instead of retrying an expired invitation session", async () => {
+    mocks.invite.mockResolvedValueOnce({ success: false, code: "UNAUTHENTICATED", error: "Sign in to continue." });
+    render(<CreateTripModal userId="owner" initialFriendId="friend-a" onSuccess={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Continue with 1 friend" }));
+    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Weekend" } });
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+    expect(await screen.findByRole("link", { name: "Sign in to invite friends" })).toHaveAttribute("href", `/login?next=${encodeURIComponent("/dashboard/trips/new-trip")}`);
+    expect(screen.queryByRole("button", { name: "Retry failed invitations" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open trip" })).toBeEnabled();
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.invite).toHaveBeenCalledTimes(1);
+  });
   it("focuses saved-trip recovery and lets keyboard invitation retry complete without recreating", async () => {
     mocks.invite.mockResolvedValueOnce({ success: false, error: "Invitation unavailable" }).mockResolvedValueOnce({ success: true });
     render(<CreateTripModal userId="owner" initialFriendId="friend-a" onSuccess={vi.fn()} />);

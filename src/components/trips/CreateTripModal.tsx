@@ -46,6 +46,9 @@ const DIFFICULTIES = {
   HARD: "Hard",
   EXTREME: "Extreme",
 };
+type InvitationFailure = { id: string; error: string; code?: string };
+const retryableInvitation = (failure: InvitationFailure) =>
+  !["FORBIDDEN", "CONFLICT", "NOT_FOUND", "UNAUTHENTICATED", "BAD_REQUEST"].includes(failure.code || "");
 
 export function CreateTripModal(
   props: Parameters<typeof CreateTripSession>[0],
@@ -97,9 +100,7 @@ function CreateTripSession({
   useEffect(() => {
     if (savedTripId) savedHeading.current?.focus();
   }, [savedTripId]);
-  const [inviteErrors, setInviteErrors] = useState<
-    { id: string; error: string }[]
-  >([]);
+  const [inviteErrors, setInviteErrors] = useState<InvitationFailure[]>([]);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
@@ -182,7 +183,7 @@ function CreateTripSession({
           const result = await inviteUserToTrip(tripId, id, userId);
           return result.success
             ? null
-            : { id, error: result.error || "Invitation could not be sent." };
+            : { id, error: result.error || "Invitation could not be sent.", code: "code" in result ? String(result.code) : undefined };
         } catch {
           return {
             id,
@@ -192,11 +193,12 @@ function CreateTripSession({
       }),
     );
     const failures = results.filter(
-      (result): result is { id: string; error: string } => result !== null,
+      (result): result is InvitationFailure => result !== null,
     );
     if (!mounted.current) return;
-    setInviteErrors(failures);
-    if (!failures.length) openTrip(tripId);
+    const retained = inviteErrors.filter((failure) => !friendIds.includes(failure.id));
+    setInviteErrors([...retained, ...failures]);
+    if (!retained.length && !failures.length) openTrip(tripId);
   };
 
   const handleSubmit = (event: React.FormEvent) => {
@@ -255,6 +257,8 @@ function CreateTripSession({
     return friend?.fullName || friend?.username || "Friend";
   };
 
+  const sessionMissing = inviteErrors.some((failure) => failure.code === "UNAUTHENTICATED");
+  const retryableIds = inviteErrors.filter(retryableInvitation).map(({ id }) => id);
   if (savedTripId)
     return (
       <div className="space-y-5">
@@ -285,7 +289,8 @@ function CreateTripSession({
             </ul>
           </>
         )}
-        <button
+        {sessionMissing && <Link className="primary-button w-full" href={`/login?next=${encodeURIComponent(`/dashboard/trips/${encodeURIComponent(savedTripId)}`)}`}>Sign in to invite friends</Link>}
+        {!!retryableIds.length && !sessionMissing && <button
           type="button"
           className="primary-button w-full"
           disabled={isPending}
@@ -295,10 +300,7 @@ function CreateTripSession({
             onBusyChange?.(true);
             startTransition(async () => {
               try {
-                await sendInvitations(
-                  savedTripId,
-                  inviteErrors.map(({ id }) => id),
-                );
+                await sendInvitations(savedTripId, retryableIds);
               } finally {
                 creating.current = false;
                 if (mounted.current) onBusyChange?.(false);
@@ -307,7 +309,7 @@ function CreateTripSession({
           }}
         >
           {isPending ? "Sending invitations…" : "Retry failed invitations"}
-        </button>
+        </button>}
         <button
           type="button"
           className="secondary-button w-full"

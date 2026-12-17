@@ -149,6 +149,16 @@ function InviteFriendSession({
         </p>
         {(unavailable || (accessError && (loading || loadError || !friends.some((friend) => inviteErrors[invitationKey(friend.id)] === accessError)))) &&
           <p role="alert" className="text-sm text-red-700 dark:text-red-300">{unavailable?.error || accessError}</p>}
+        {unavailable && (
+          <Link
+            href={unavailable.code === "UNAUTHENTICATED"
+              ? `/login?next=${encodeURIComponent(`/dashboard/trips/${encodeURIComponent(tripId)}`)}`
+              : "/dashboard/trips"}
+            className="secondary-button inline-block"
+          >
+            {unavailable.code === "UNAUTHENTICATED" ? "Sign in" : "Back to trips"}
+          </Link>
+        )}
         {unavailable ? null : loading ? (
           <div role="status" className="text-center text-sm text-neutral-500">
             Loading friends…
