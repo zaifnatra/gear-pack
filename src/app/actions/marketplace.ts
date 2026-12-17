@@ -16,41 +16,41 @@ export async function createListing(
   input: CreateListingInput,
   expectedActorId?: string,
 ) {
-  if (!expectedActorId) return unauthorizedAction;
+  if (!expectedActorId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const user = await getActionUserId(expectedActorId);
-  return user ? service.createListing(user, input) : unauthorizedAction;
+  return user ? service.createListing(user, input) : { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
 }
 export async function reserveListing(id: string, expectedActorId?: string) {
-  if (!expectedActorId) return unauthorizedAction;
+  if (!expectedActorId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const user = await getActionUserId(expectedActorId);
-  return user ? service.reserveListing(user, id) : unauthorizedAction;
+  return user ? service.reserveListing(user, id) : { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
 }
 export async function cancelReservation(id: string, expectedActorId?: string) {
-  if (!expectedActorId) return unauthorizedAction;
+  if (!expectedActorId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const user = await getActionUserId(expectedActorId);
-  return user ? service.cancelReservation(user, id) : unauthorizedAction;
+  return user ? service.cancelReservation(user, id) : { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
 }
 export async function withdrawListing(id: string, expectedActorId?: string) {
-  if (!expectedActorId) return unauthorizedAction;
+  if (!expectedActorId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const user = await getActionUserId(expectedActorId);
-  return user ? service.withdrawListing(user, id) : unauthorizedAction;
+  return user ? service.withdrawListing(user, id) : { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
 }
 export async function markSold(
   id: string,
   confirmation?: unknown,
   expectedActorId?: string,
 ) {
-  if (!expectedActorId) return unauthorizedAction;
+  if (!expectedActorId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const user = await getActionUserId(expectedActorId);
-  return user ? service.markSold(user, id, confirmation) : unauthorizedAction;
+  return user ? service.markSold(user, id, confirmation) : { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
 }
 export async function openListingConversation(
   id: string,
   expectedActorId?: string,
 ) {
-  if (!expectedActorId) return unauthorizedAction;
+  if (!expectedActorId) return { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
   const user = await getActionUserId(expectedActorId);
-  return user ? service.openListingConversation(user, id) : unauthorizedAction;
+  return user ? service.openListingConversation(user, id) : { ...unauthorizedAction, code: "UNAUTHENTICATED" as const };
 }
 export async function getMyListings(
   input: PrivateListingsPageInput = {},
