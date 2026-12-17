@@ -1,4 +1,4 @@
-import { visibleTripsWhere } from "./tripAccess";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
 export type SearchResult = {
@@ -25,104 +25,63 @@ export async function searchGlobal(
   }
 
   try {
-    if (
-      await prisma.accountDeletionJob.findUnique({
-        where: { userId: currentUserId },
-        select: { id: true },
-      })
-    )
-      return {
-        success: false,
-        error: "This account is being removed.",
-        code: "FORBIDDEN" as const,
-      };
-    const visibleTrips = visibleTripsWhere(currentUserId);
-    const [users, trips, gear] = await Promise.all([
-      // Search Users
-      prisma.user.findMany({
-        where: {
-          OR: [
-            { username: { contains: query, mode: "insensitive" } },
-            { fullName: { contains: query, mode: "insensitive" } },
-          ],
-          NOT: { id: currentUserId },
-          AND: [
-            {
-              NOT: {
-                sentRequests: {
-                  some: { friendId: currentUserId, status: "BLOCKED" },
-                },
-              },
-            },
-            {
-              NOT: {
-                receivedRequests: {
-                  some: { userId: currentUserId, status: "BLOCKED" },
-                },
-              },
-            },
-          ],
-        },
-        take: 5,
-        orderBy: [{ username: "asc" }, { id: "asc" }],
-        select: { id: true, username: true, fullName: true, avatarUrl: true },
-      }),
-      // Search Trips (Public or Friend's)
-      prisma.trip.findMany({
-        where: {
-          name: { contains: query, mode: "insensitive" },
-          AND: [visibleTrips],
-        },
-        take: 5,
-        orderBy: [{ name: "asc" }, { id: "asc" }],
-        select: {
-          id: true,
-          name: true,
-          location: true,
-          type: true,
-          organizerId: true,
-        },
-      }),
-      prisma.gearItem.findMany({
-        where: {
-          userId: currentUserId,
-          OR: [
-            { name: { contains: query, mode: "insensitive" } },
-            { brand: { contains: query, mode: "insensitive" } },
-          ],
-        },
-        take: 5,
-        orderBy: [{ name: "asc" }, { id: "asc" }],
-        select: { id: true, name: true, brand: true, imageUrl: true },
-      }),
-    ]);
+    return await prisma.$transaction(async (tx) => {
+      const [deletion, actor] = await Promise.all([
+        tx.accountDeletionJob.findUnique({ where: { userId: currentUserId }, select: { id: true } }),
+        tx.user.findUnique({ where: { id: currentUserId }, select: { id: true } }),
+      ]);
+      if (deletion || !actor)
+        return { success: false, error: "This account is unavailable.", code: "FORBIDDEN" as const };
+      const [users, trips, gear] = await Promise.all([
+        tx.$queryRaw<{ id: string; username: string; fullName: string | null; avatarUrl: string | null }[]>(Prisma.sql`
+          SELECT u.id, u.username, u."fullName", u."avatarUrl" FROM "User" u
+          WHERE u.id <> ${currentUserId}
+            AND (position(lower(${query}) in lower(u.username)) > 0
+              OR position(lower(${query}) in lower(coalesce(u."fullName", ''))) > 0)
+            AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" d WHERE d."userId" = u.id)
+            AND NOT EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'BLOCKED'
+              AND ((f."userId" = u.id AND f."friendId" = ${currentUserId})
+                OR (f."friendId" = u.id AND f."userId" = ${currentUserId})))
+          ORDER BY u.username ASC, u.id ASC LIMIT 5`),
+        tx.$queryRaw<{ id: string; name: string; location: string | null }[]>(Prisma.sql`
+          SELECT t.id, t.name, t.location FROM "Trip" t
+          WHERE position(lower(${query}) in lower(t.name)) > 0
+            AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" d WHERE d."userId" = t."organizerId")
+            AND (t."organizerId" = ${currentUserId}
+              OR EXISTS (SELECT 1 FROM "Participant" p WHERE p."tripId" = t.id
+                AND p."userId" = ${currentUserId} AND p.status IN ('ACCEPTED', 'INVITED'))
+              OR (NOT EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'BLOCKED'
+                AND ((f."userId" = t."organizerId" AND f."friendId" = ${currentUserId})
+                  OR (f."friendId" = t."organizerId" AND f."userId" = ${currentUserId})))
+                AND (t.visibility = 'PUBLIC' OR (t.visibility = 'FRIENDS_ONLY'
+                  AND EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'ACCEPTED'
+                    AND ((f."userId" = t."organizerId" AND f."friendId" = ${currentUserId})
+                      OR (f."friendId" = t."organizerId" AND f."userId" = ${currentUserId})))))))
+          ORDER BY t.name ASC, t.id ASC LIMIT 5`),
+        tx.gearItem.findMany({
+          where: {
+            userId: currentUserId,
+            OR: [
+              { name: { contains: query, mode: "insensitive" } },
+              { brand: { contains: query, mode: "insensitive" } },
+            ],
+          },
+          take: 5,
+          orderBy: [{ name: "asc" }, { id: "asc" }],
+          select: { id: true, name: true, brand: true, imageUrl: true },
+        }),
+      ]);
 
-    const candidateIds = [
-      ...new Set([
-        ...users.map((user) => user.id),
-        ...trips.map((trip) => trip.organizerId),
-      ]),
-    ];
-    const deleting = candidateIds.length
-      ? await prisma.accountDeletionJob.findMany({
-          where: { userId: { in: candidateIds } },
-          select: { userId: true },
-        })
-      : [];
-    const hidden = new Set(deleting.map((job) => job.userId));
-
-    const results: SearchResult[] = [
-      ...gear.map((item) => ({
-        type: "gear" as const,
-        id: item.id,
-        title: item.name,
-        subtitle: item.brand,
-        image: item.imageUrl,
-        url: "/dashboard/gear",
-      })),
-      ...users
-        .filter((user) => !hidden.has(user.id))
-        .map((u) => ({
+      const results: SearchResult[] = [
+        ...gear.map((item) => ({
+          type: "gear" as const,
+          id: item.id,
+          title: item.name,
+          subtitle: item.brand,
+          image: item.imageUrl,
+          url: "/dashboard/gear",
+        })),
+        ...users.map((u) => ({
           type: "user" as const,
           id: u.id,
           title: u.fullName || u.username,
@@ -130,9 +89,7 @@ export async function searchGlobal(
           image: u.avatarUrl,
           url: `/dashboard/social/${u.id}/closet`,
         })),
-      ...trips
-        .filter((trip) => !hidden.has(trip.organizerId))
-        .map((t) => ({
+        ...trips.map((t) => ({
           type: "trip" as const,
           id: t.id,
           title: t.name,
@@ -140,9 +97,10 @@ export async function searchGlobal(
           image: null,
           url: `/dashboard/trips/${t.id}`,
         })),
-    ];
+      ];
 
-    return { success: true, results };
+      return { success: true, results };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   } catch (error) {
     console.error("Search failed:", error);
     return { success: false, error: "Search failed" };
