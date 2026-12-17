@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isCalendarDay } from "./calendar-date";
 
 export const GUEST_STORAGE_KEY = "gearpack:guest-plans:v1";
 const EntrySchema = z.object({
@@ -18,10 +19,7 @@ const TripSchema = z
     startDate: z
       .string()
       .refine(
-        (value) =>
-          value === "" ||
-          (/^\d{4}-\d{2}-\d{2}$/.test(value) &&
-            Number.isFinite(Date.parse(value))),
+        (value) => value === "" || isCalendarDay(value),
         "Enter a valid date.",
       ),
     entries: z.array(EntrySchema).max(500),

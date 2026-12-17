@@ -3,7 +3,7 @@
 import { publicAsset } from "@/lib/public-assets";
 import Image from "next/image";
 import Link from "next/link";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { signIn, signUp, resetPassword } from "@/app/actions/auth";
@@ -12,17 +12,38 @@ import { getAppOrigin } from "@/lib/urls";
 
 type View = "login" | "signup" | "forgot";
 
-export function AuthForm({
-  initialView = "login",
-  nextPath = "/dashboard",
-  authError,
-  demoTrip = false,
-}: {
+type AuthFormProps = {
   initialView?: View;
   nextPath?: string;
   authError?: string;
   demoTrip?: boolean;
-}) {
+};
+export function AuthForm(props: AuthFormProps) {
+  return (
+    <AuthFormSession
+      key={JSON.stringify([
+        props.initialView,
+        props.nextPath,
+        props.authError,
+        props.demoTrip,
+      ])}
+      {...props}
+    />
+  );
+}
+function AuthFormSession({
+  initialView = "login",
+  nextPath = "/dashboard",
+  authError,
+  demoTrip = false,
+}: AuthFormProps) {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [fields, setFields] = useState({
     login: "",
     email: "",
@@ -71,6 +92,7 @@ export function AuthForm({
             : view === "signup"
               ? await signUp(formData)
               : await resetPassword(formData);
+        if (!mounted.current) return;
         if (!result.success) {
           setStatus({
             type: "error",
@@ -94,11 +116,14 @@ export function AuthForm({
           router.refresh();
         }
       } catch {
+        if (!mounted.current) return;
         setStatus({
           type: "error",
           text: "We couldn’t complete your request. Please try again.",
         });
-      } finally { submitting.current = false; }
+      } finally {
+        submitting.current = false;
+      }
     });
   };
 
@@ -124,12 +149,14 @@ export function AuthForm({
         provider: "google",
         options: { redirectTo: callback.toString() },
       });
+      if (!mounted.current) return;
       if (error) {
         setStatus({ type: "error", text: error.message });
         setOauthPending(false);
         submitting.current = false;
       }
     } catch {
+      if (!mounted.current) return;
       setStatus({
         type: "error",
         text: "Google sign-in is unavailable. Please try again.",
@@ -422,7 +449,10 @@ export function AuthForm({
               </p>
             </>
           )}
-          <Link href={demoTrip ? "/try?view=trips&trip=custom" : "/try"} className="mt-6 block border-t border-neutral-200 pt-5 text-center text-sm font-medium text-[#36523b]">
+          <Link
+            href={demoTrip ? "/try?view=trips&trip=custom" : "/try"}
+            className="mt-6 block border-t border-neutral-200 pt-5 text-center text-sm font-medium text-[#36523b]"
+          >
             {demoTrip ? "Back to your demo trip" : "Use without an account"}
           </Link>
           {!configured && (

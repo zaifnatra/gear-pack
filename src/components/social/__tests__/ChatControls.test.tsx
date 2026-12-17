@@ -690,51 +690,59 @@ describe("chat controls", () => {
   });
 
   it("uses one delta request per idle refresh without rereading 300 loaded historical messages", async () => {
-    const row = (id: string, sequence: number) => ({
-      id,
-      sequence,
-      content: id,
-      senderId: "owner",
-      sender: {
-        id: "owner",
-        username: "Owner",
-        fullName: null,
-        avatarUrl: null,
-      },
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      reactions: [],
-    });
-    mocks.sync
-      .mockResolvedValueOnce({
+    // Control interval ticks while keeping user-event and waitFor timers real.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const row = (id: string, sequence: number) => ({
+        id,
+        sequence,
+        content: id,
+        senderId: "owner",
+        sender: {
+          id: "owner",
+          username: "Owner",
+          fullName: null,
+          avatarUrl: null,
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        reactions: [],
+      });
+      mocks.sync
+        .mockResolvedValueOnce({
+          success: true,
+          data: [row("latest", 301)],
+          nextCursor: "history",
+          cursor: "301",
+        })
+        .mockResolvedValue({ success: true, data: [], cursor: "301" });
+      mocks.messages.mockResolvedValue({
         success: true,
-        data: [row("latest", 301)],
-        nextCursor: "history",
-        cursor: "301",
-      })
-      .mockResolvedValue({ success: true, data: [], cursor: "301" });
-    mocks.messages.mockResolvedValue({
-      success: true,
-      data: Array.from({ length: 300 }, (_, i) => row(`history-${i}`, i + 1)),
-      nextCursor: null,
-    });
-    render(
-      <ChatInterface currentUserId="owner" initialConversationId="chat" />,
-    );
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Load older messages" }),
-    );
-    await screen.findByText("history-0");
-    expect(mocks.messages).toHaveBeenCalledTimes(1);
-    for (let tick = 0; tick < 3; tick++) {
-      fireEvent(document, new Event("visibilitychange"));
-      await waitFor(() => expect(mocks.sync).toHaveBeenCalledTimes(tick + 2));
+        data: Array.from({ length: 300 }, (_, i) => row(`history-${i}`, i + 1)),
+        nextCursor: null,
+      });
+      render(
+        <ChatInterface currentUserId="owner" initialConversationId="chat" />,
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Load older messages" }),
+      );
+      await screen.findByText("history-0");
+      expect(mocks.messages).toHaveBeenCalledTimes(1);
+      for (let tick = 0; tick < 3; tick++) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3000);
+        });
+        expect(mocks.sync).toHaveBeenCalledTimes(tick + 2);
+      }
+      expect(mocks.messages).toHaveBeenCalledTimes(1);
+      expect(
+        mocks.sync.mock.calls.slice(1).every((call) => call[1] === "301"),
+      ).toBe(true);
+      expect(screen.getByText("history-0")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
     }
-    expect(mocks.messages).toHaveBeenCalledTimes(1);
-    expect(
-      mocks.sync.mock.calls.slice(1).every((call) => call[1] === "301"),
-    ).toBe(true);
-    expect(screen.getByText("history-0")).toBeInTheDocument();
   });
 
   it("resets expired history and resolves a conversation beyond the first sidebar page", async () => {

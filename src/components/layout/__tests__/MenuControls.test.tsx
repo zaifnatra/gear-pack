@@ -336,21 +336,24 @@ describe("header menu controls", () => {
     );
     expect(screen.getByText(/· Read/)).toBeInTheDocument();
   });
-  it("clears loaded notification bodies and badge after authentication expires", async () => {
-    render(<NotificationDropdown userId="owner" />);
-    await userEvent.click(
-      screen.getByRole("button", { name: /^Notifications/ }),
-    );
-    await screen.findByText("Trip invitation");
-    mocks.notifications.mockResolvedValue({
-      success: false,
-      code: "UNAUTHENTICATED",
-    });
-    fireEvent(document, new Event("visibilitychange"));
-    await screen.findByRole("alert");
-    expect(screen.queryByText("Trip invitation")).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Notifications" }),
-    ).toBeInTheDocument();
-  });
+  it.each(["UNAUTHENTICATED", "FORBIDDEN"])(
+    "clears loaded notification bodies and badge after %s",
+    async (code) => {
+      render(<NotificationDropdown userId="owner" />);
+      await userEvent.click(
+        screen.getByRole("button", { name: /^Notifications/ }),
+      );
+      await screen.findByText("Trip invitation");
+      mocks.notifications.mockResolvedValue({
+        success: false,
+        code,
+      });
+      fireEvent(document, new Event("visibilitychange"));
+      await screen.findByRole("alert");
+      expect(screen.queryByText("Trip invitation")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Notifications" }),
+      ).toBeInTheDocument();
+    },
+  );
 });

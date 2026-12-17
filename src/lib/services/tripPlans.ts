@@ -189,6 +189,7 @@ export async function getTripPlanContext(
         });
         return {
           success: true as const,
+          actorId: userId,
           mode: "kit" as const,
           source: { id: trip.id, name: trip.name },
           friends,
@@ -235,6 +236,7 @@ export async function getTripPlanContext(
         });
         return {
           success: true as const,
+          actorId: userId,
           mode: "reuse" as const,
           source: source.source,
           friends: friends.filter((friend) => crewIds.has(friend.id)),
@@ -256,6 +258,7 @@ export async function getTripPlanContext(
       });
       return {
         success: true as const,
+        actorId: userId,
         mode: "demo" as const,
         source: null,
         friends,

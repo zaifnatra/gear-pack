@@ -1,13 +1,39 @@
 import { prisma } from "@/lib/prisma";
-import { NotificationType } from "@prisma/client";
+import { NotificationType, type Prisma } from "@prisma/client";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { lockFriendshipPair } from "./friendship-lock";
+
+async function lockActiveAccounts(tx: Prisma.TransactionClient, ids: string[]) {
+  for (const userId of [...new Set(ids)].sort())
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-delete:${userId}`}, 0))`;
+  return !(await tx.accountDeletionJob.findFirst({
+    where: { userId: { in: ids } },
+    select: { id: true },
+  }));
+}
+const lifecycleDenied = {
+  success: false as const,
+  error: "An account in this request is being removed.",
+  code: "FORBIDDEN" as const,
+};
 
 export async function searchUsers(query: string, currentUserId: string) {
   query = query.trim();
   if (query.length < 2) return { success: true, data: [] };
 
   try {
+    if (
+      await prisma.accountDeletionJob.findUnique({
+        where: { userId: currentUserId },
+        select: { id: true },
+      })
+    )
+      return {
+        success: false,
+        data: undefined,
+        error: "This account is being removed.",
+        code: "FORBIDDEN" as const,
+      };
     const users = await prisma.user.findMany({
       where: {
         AND: [
@@ -80,6 +106,8 @@ export async function sendFriendRequest(senderId: string, receiverId: string) {
     }
 
     return await prisma.$transaction(async (tx) => {
+      if (!(await lockActiveAccounts(tx, [senderId, receiverId])))
+        return lifecycleDenied;
       await lockFriendshipPair(tx, senderId, receiverId);
       const existing = await tx.friendship.findFirst({
         where: {
@@ -138,7 +166,12 @@ export async function respondToFriendRequest(
     });
     if (!pending || pending.status !== "PENDING")
       return { success: false, error: "Request is no longer pending." };
-    await prisma.$transaction(async (tx) => {
+    return await prisma.$transaction(async (tx) => {
+      if (
+        status === "ACCEPTED" &&
+        !(await lockActiveAccounts(tx, [pending.userId, pending.friendId]))
+      )
+        return lifecycleDenied;
       await lockFriendshipPair(tx, pending.userId, pending.friendId);
       const request = await tx.friendship.findUniqueOrThrow({
         where: { id: requestId },
@@ -187,9 +220,8 @@ export async function respondToFriendRequest(
         },
         data: { isRead: true },
       });
+      return { success: true, error: undefined };
     });
-
-    return { success: true };
   } catch (error) {
     console.error("Respond request error:", error);
     return {
@@ -202,46 +234,41 @@ export async function respondToFriendRequest(
 
 export async function getFriends(userId: string) {
   try {
-    const friendships = await prisma.friendship.findMany({
-      where: {
-        AND: [
-          { status: { in: ["ACCEPTED", "BLOCKED"] } },
-          {
-            OR: [{ userId: userId }, { friendId: userId }],
-          },
-        ],
-      },
-      include: {
-        user: {
-          select: { id: true, username: true, fullName: true, avatarUrl: true },
-        },
-        friend: {
-          select: { id: true, username: true, fullName: true, avatarUrl: true },
-        },
-      },
-    });
-
-    // Map to just the OTHER user
-    const blocked = new Set(
-      friendships
-        .filter((f) => f.status === "BLOCKED")
-        .map((f) => (f.userId === userId ? f.friendId : f.userId)),
-    );
-    const friends = Array.from(
-      new Map(
-        friendships
-          .filter((f) => f.status === "ACCEPTED")
-          .map((f) => (f.userId === userId ? f.friend : f.user))
-          .filter((friend) => !blocked.has(friend.id))
-          .map((friend) => [friend.id, friend]),
-      ).values(),
-    );
-
+    if (
+      await prisma.accountDeletionJob.findUnique({
+        where: { userId },
+        select: { id: true },
+      })
+    )
+      return {
+        success: false,
+        data: undefined,
+        error: "This account is being removed.",
+        code: "FORBIDDEN" as const,
+      };
+    const friends = await prisma.$queryRaw<
+      {
+        id: string;
+        username: string;
+        fullName: string | null;
+        avatarUrl: string | null;
+      }[]
+    >`
+      SELECT u.id, u.username, u."fullName", u."avatarUrl" FROM "User" u
+      WHERE u.id <> ${userId}
+        AND NOT EXISTS (SELECT 1 FROM "AccountDeletionJob" d WHERE d."userId" = u.id)
+        AND EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'ACCEPTED'
+          AND ((f."userId" = ${userId} AND f."friendId" = u.id) OR (f."friendId" = ${userId} AND f."userId" = u.id)))
+        AND NOT EXISTS (SELECT 1 FROM "Friendship" f WHERE f.status = 'BLOCKED'
+          AND ((f."userId" = ${userId} AND f."friendId" = u.id) OR (f."friendId" = ${userId} AND f."userId" = u.id)))
+      ORDER BY u.username, u.id
+    `;
     return { success: true, data: friends };
   } catch (error) {
     console.error("Get friends error:", error);
     return {
       success: false,
+      data: undefined,
       error: "Failed to get friends",
       code: "UNAVAILABLE" as const,
     };
@@ -250,24 +277,47 @@ export async function getFriends(userId: string) {
 
 export async function getPendingRequests(userId: string) {
   try {
-    // Requests sent TO the user (where user is friendId)
-    const requests = await prisma.friendship.findMany({
-      where: {
-        friendId: userId,
-        status: "PENDING",
-      },
-      include: {
-        user: {
-          select: { id: true, username: true, fullName: true, avatarUrl: true },
-        }, // The SENDER
-      },
-    });
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return { ...lifecycleDenied, data: undefined };
+        const deleting = await tx.$queryRaw<{ userId: string }[]>`
+      SELECT d."userId" FROM "AccountDeletionJob" d WHERE EXISTS (SELECT 1 FROM "Friendship" f
+        WHERE f.status = 'PENDING' AND f."friendId" = ${userId} AND f."userId" = d."userId")
+    `;
+        // Requests sent TO the user (where user is friendId)
+        const requests = await tx.friendship.findMany({
+          where: {
+            friendId: userId,
+            status: "PENDING",
+            userId: { notIn: deleting.map((job) => job.userId) },
+          },
+          include: {
+            user: {
+              select: {
+                id: true,
+                username: true,
+                fullName: true,
+                avatarUrl: true,
+              },
+            }, // The SENDER
+          },
+        });
 
-    return { success: true, data: requests };
+        return { success: true, data: requests };
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch (error) {
     console.error("Get requests error:", error);
     return {
       success: false,
+      data: undefined,
       error: "Failed to get requests",
       code: "UNAVAILABLE" as const,
     };
@@ -276,24 +326,47 @@ export async function getPendingRequests(userId: string) {
 
 export async function getSentRequests(userId: string) {
   try {
-    // Requests sent BY the user (where user is userId)
-    const requests = await prisma.friendship.findMany({
-      where: {
-        userId: userId,
-        status: "PENDING",
-      },
-      include: {
-        friend: {
-          select: { id: true, username: true, fullName: true, avatarUrl: true },
-        }, // The RECEIVER
-      },
-    });
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          await tx.accountDeletionJob.findUnique({
+            where: { userId },
+            select: { id: true },
+          })
+        )
+          return { ...lifecycleDenied, data: undefined };
+        const deleting = await tx.$queryRaw<{ userId: string }[]>`
+      SELECT d."userId" FROM "AccountDeletionJob" d WHERE EXISTS (SELECT 1 FROM "Friendship" f
+        WHERE f.status = 'PENDING' AND f."userId" = ${userId} AND f."friendId" = d."userId")
+    `;
+        // Requests sent BY the user (where user is userId)
+        const requests = await tx.friendship.findMany({
+          where: {
+            userId: userId,
+            status: "PENDING",
+            friendId: { notIn: deleting.map((job) => job.userId) },
+          },
+          include: {
+            friend: {
+              select: {
+                id: true,
+                username: true,
+                fullName: true,
+                avatarUrl: true,
+              },
+            }, // The RECEIVER
+          },
+        });
 
-    return { success: true, data: requests };
+        return { success: true, data: requests };
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
   } catch (error) {
     console.error("Get sent requests error:", error);
     return {
       success: false,
+      data: undefined,
       error: "Failed to get sent requests",
       code: "UNAVAILABLE" as const,
     };

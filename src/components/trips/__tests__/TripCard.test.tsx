@@ -125,6 +125,39 @@ describe("TripCard", () => {
       { latitude: 43, longitude: -79 },
     );
   });
+  it("reuses forecasts for equivalent Date objects and refetches for a changed day", async () => {
+    const getWeather = vi.mocked(getTripWeather);
+    getWeather.mockClear().mockResolvedValue({ tempMin: 2, tempMax: 12 });
+    const view = render(<TripCard trip={baseTrip} currentUserId="user-1" />);
+    expect(await screen.findByText("2° - 12°C")).toBeInTheDocument();
+    view.rerender(
+      <TripCard
+        trip={{
+          ...baseTrip,
+          startDate: new Date("2026-08-01T12:00:00Z"),
+          endDate: new Date("2026-08-05T12:00:00Z"),
+        }}
+        currentUserId="user-1"
+      />,
+    );
+    expect(getWeather).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("2° - 12°C")).toBeInTheDocument();
+    view.rerender(
+      <TripCard
+        trip={{ ...baseTrip, endDate: new Date("2026-08-06") }}
+        currentUserId="user-1"
+      />,
+    );
+    expect(getWeather).toHaveBeenCalledTimes(2);
+    expect(getWeather).toHaveBeenLastCalledWith(
+      "Sierra Nevada",
+      "2026-08-01",
+      "2026-08-06",
+      undefined,
+    );
+    expect(await screen.findByText("2° - 12°C")).toBeInTheDocument();
+    getWeather.mockResolvedValue({});
+  });
   it("hides old forecasts while a new destination is loading and ignores late results", async () => {
     let finish!: (value: { tempMin: number; tempMax: number }) => void;
     const getWeather = vi.mocked(getTripWeather);

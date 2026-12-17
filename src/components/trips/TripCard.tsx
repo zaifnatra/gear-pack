@@ -26,7 +26,17 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [isEditImageOpen, setIsEditImageOpen] = useState(false);
   const [failedImage, setFailedImage] = useState<string | null>(null);
-  const weatherKey = `${trip.location}:${trip.latitude}:${trip.longitude}:${trip.startDate}:${trip.endDate}`;
+  const startDay = new Date(trip.startDate).toISOString().slice(0, 10);
+  const endDay = trip.endDate
+    ? new Date(trip.endDate).toISOString().slice(0, 10)
+    : startDay;
+  const weatherKey = JSON.stringify([
+    trip.location,
+    trip.latitude,
+    trip.longitude,
+    startDay,
+    endDay,
+  ]);
   const [weatherResult, setWeatherResult] = useState<{
     key: string;
     data: TripWeather;
@@ -43,19 +53,14 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
       return;
 
     const fetchWeather = async () => {
-      const startStr = new Date(trip.startDate).toISOString().split("T")[0];
-      const endStr = trip.endDate
-        ? new Date(trip.endDate).toISOString().split("T")[0]
-        : startStr;
-
       const coordinates =
         trip.latitude != null && trip.longitude != null
           ? { latitude: trip.latitude, longitude: trip.longitude }
           : undefined;
       const res = await getTripWeather(
         trip.location || "",
-        startStr,
-        endStr,
+        startDay,
+        endDay,
         coordinates,
       );
       if (active && res && !res.error) {
@@ -77,8 +82,8 @@ export function TripCard({ trip, currentUserId }: TripCardProps) {
     trip.location,
     trip.latitude,
     trip.longitude,
-    trip.startDate,
-    trip.endDate,
+    startDay,
+    endDay,
     weatherKey,
   ]);
 

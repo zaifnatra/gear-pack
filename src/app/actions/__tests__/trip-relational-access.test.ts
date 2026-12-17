@@ -223,7 +223,7 @@ describe("relational trip search and participant privacy", () => {
     const querySpy = vi.spyOn(Client.prototype, "query");
     try {
       expect((await searchGlobal("Trail", viewer.id)).success).toBe(true);
-      expect(querySpy).toHaveBeenCalledTimes(4);
+      expect(querySpy).toHaveBeenCalledTimes(5);
       querySpy.mockClear();
       expect(await canViewTrip(trip.id, viewer.id)).toBe(true);
       expect(querySpy).toHaveBeenCalledTimes(1);
