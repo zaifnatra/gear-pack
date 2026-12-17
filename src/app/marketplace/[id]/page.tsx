@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import {
   getListing,
   getMyReservation,
@@ -19,7 +19,7 @@ export default async function ListingPage({
   const { id } = await params;
   const [result, viewerId] = await Promise.all([
     getListing(id),
-    getActionUserId(),
+    getActionUserId().catch(error => { unstable_rethrow(error); return undefined; }),
   ]);
   if (!result.success)
     return (
@@ -38,10 +38,10 @@ export default async function ListingPage({
   const listing = result.data;
   const ownReservation =
     viewerId && viewerId !== listing.seller.id
-      ? await getMyReservation(id)
+      ? await getMyReservation(id).catch(error => { unstable_rethrow(error); return { success: false as const, data: null }; })
       : null;
   const sale =
-    viewerId === listing.seller.id ? await getSaleConfirmation(id) : null;
+    viewerId === listing.seller.id ? await getSaleConfirmation(id).catch(error => { unstable_rethrow(error); return { success: false as const, data: null }; }) : null;
   const saleConfirmation =
     sale?.data &&
     sale.data.updatedAt === listing.updatedAt.toISOString() &&
@@ -98,7 +98,9 @@ export default async function ListingPage({
                 </dd>
               </div>
             </dl>
-            {ownReservation && !ownReservation.success ? (
+            {viewerId === undefined || (sale && !sale.success) ? (
+              <p role="alert" className="mb-4 text-sm text-neutral-500">Account options couldn’t load. <Link href={`/marketplace/${encodeURIComponent(id)}`} className="underline">Try again</Link></p>
+            ) : ownReservation && !ownReservation.success ? (
               <p role="alert" className="mb-4 text-sm text-red-700">
                 We couldn’t check your reservation. Refresh before reserving
                 again.

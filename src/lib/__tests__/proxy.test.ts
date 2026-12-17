@@ -53,7 +53,7 @@ describe('session proxy destinations', () => {
     expect(response.headers.get('x-middleware-next')).toBe('1')
   })
   it.each(['/login?next=%2Fdashboard%2Fprofile', '/dashboard/profile'])('rejects a user accompanied by an auth error on %s', async path => {
-    mocks.getUser.mockResolvedValueOnce({ data: { user: { id: 'synthetic-user' } }, error: new Error('expired') })
+    mocks.getUser.mockResolvedValueOnce({ data: { user: { id: 'synthetic-user' } }, error: { name: 'AuthApiError', status: 401 } })
     const response = await proxy(request(path))
     if (path.startsWith('/login')) {
       expect(response.headers.get('location')).toBeNull()
@@ -64,7 +64,7 @@ describe('session proxy destinations', () => {
       expect(destination.searchParams.get('next')).toBe('/dashboard/profile')
     }
   })
-  it.each(['signed-out', 'unconfigured', 'provider-failure'])('preserves protected path and query while redirecting %s visitors to login', async mode => {
+  it.each(['signed-out'])('preserves protected path and query while redirecting %s visitors to login', async mode => {
     if (mode === 'unconfigured') vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', '')
     else if (mode === 'provider-failure') mocks.getUser.mockRejectedValueOnce(new Error('offline'))
     else mocks.getUser.mockResolvedValueOnce({ data: { user: null } })
@@ -73,4 +73,13 @@ describe('session proxy destinations', () => {
     expect(destination.pathname).toBe('/login')
     expect(destination.searchParams.get('next')).toBe('/dashboard/trips/import?source=synthetic')
   })
+})
+
+it.each(['unconfigured', 'provider-failure', 'constructor-failure'])('defers uncertain %s authentication to the protected layout', async mode => {
+  if (mode === 'unconfigured') vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', '')
+  if (mode === 'provider-failure') mocks.getUser.mockRejectedValueOnce(new Error('offline'))
+  if (mode === 'constructor-failure') mocks.createClient.mockImplementationOnce(() => { throw new Error('config') })
+  const response = await proxy(request('/dashboard/trips?filter=past'))
+  expect(response.headers.get('location')).toBeNull()
+  expect(response.headers.get('x-middleware-next')).toBe('1')
 })

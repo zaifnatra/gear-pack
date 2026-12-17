@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { browseListings } from "@/app/actions/marketplace";
 import { getActionUserId } from "@/lib/action-auth";
 import { ListingCard } from "@/components/marketplace/ListingCard";
@@ -19,7 +20,7 @@ export default async function MarketplacePage({
       category: filters.category,
       cursor: filters.cursor,
     }),
-    getActionUserId(),
+    getActionUserId().catch(error => { unstable_rethrow(error); return undefined; }),
   ]);
   const next = new URLSearchParams();
   if (filters.q) next.set("q", filters.q);
@@ -43,6 +44,7 @@ export default async function MarketplacePage({
               Sell an item
             </Link>
           )}
+          {viewer === undefined && <p role="status" className="text-sm text-neutral-500">Account options couldn’t load. <Link href="/marketplace" className="underline">Try again</Link></p>}
         </div>
         <form
           action="/marketplace"
@@ -116,7 +118,7 @@ export default async function MarketplacePage({
                 ? "Try another search."
                 : "Have something you no longer use?"}
             </p>
-            <Link
+            {viewer === undefined && !filtered ? <Link href="/marketplace" className="secondary-button mt-5">Retry account options</Link> : <Link
               href={
                 filtered
                   ? "/marketplace"
@@ -127,7 +129,7 @@ export default async function MarketplacePage({
               className="primary-button mt-5"
             >
               {filtered ? "Clear filters" : "Sell an item"}
-            </Link>
+            </Link>}
           </div>
         )}
       </div>
