@@ -20,15 +20,16 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/app/actions/notifications", () => ({
   getNotifications: mocks.notifications,
-  getNotificationInbox: async () => {
+  getNotificationInbox: async (userId: string, input?: { cursor?: string }) => {
     const [notes, count] = await Promise.all([
-      mocks.notifications(),
+      mocks.notifications(userId, input),
       mocks.count(),
     ]);
     return {
       success: notes.success && count.success,
       data: notes.data || [],
       count: count.count || 0,
+      nextCursor: notes.nextCursor || null,
       ...(notes.code ? { code: notes.code } : {}),
     };
   },
@@ -101,6 +102,84 @@ describe("header menu controls", () => {
     isRead: false,
     createdAt: new Date(),
   };
+
+  it("loads older notifications once, deduplicates, and retries the same cursor", async () => {
+    mocks.notifications.mockResolvedValueOnce({ success: true, data: [note], nextCursor: "page" })
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce({ success: true, data: [note, { ...note, id: "older", message: "Older notification", isRead: true }], nextCursor: null });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load older notifications" }));
+    expect(await screen.findByText("Could not load older notifications. Try again.")).toBeInTheDocument();
+    expect(screen.getByText("Trip invitation")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Load older notifications" }));
+    expect(await screen.findByText("Older notification")).toBeInTheDocument();
+    expect(screen.getAllByText("Trip invitation")).toHaveLength(1);
+    expect(mocks.notifications.mock.calls.slice(1).map(call => call[1])).toEqual([{ cursor: "page" }, { cursor: "page" }]);
+  });
+  it("retains older history during polling but resets on inbox changes and reopening", async () => {
+    mocks.notifications.mockResolvedValueOnce({ success: true, data: [note], nextCursor: "page" })
+      .mockResolvedValueOnce({ success: true, data: [{ ...note, id: "older", message: "Older notification", isRead: true }], nextCursor: null });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load older notifications" }));
+    await screen.findByText("Older notification");
+    const calls = mocks.notifications.mock.calls.length;
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(mocks.count.mock.calls.length).toBeGreaterThan(2));
+    expect(mocks.notifications).toHaveBeenCalledTimes(calls);
+    expect(screen.getByText("Older notification")).toBeInTheDocument();
+    fireEvent(window, new Event("gearpack:inbox-changed"));
+    await waitFor(() => expect(screen.queryByText("Older notification")).not.toBeInTheDocument());
+    expect(mocks.notifications).toHaveBeenCalledTimes(calls + 1);
+  });
+  it("reloads the first page after an ordering cursor becomes stale", async () => {
+    mocks.notifications.mockResolvedValueOnce({ success: true, data: [note], nextCursor: "page" })
+      .mockResolvedValueOnce({ success: false, code: "CONFLICT" })
+      .mockResolvedValueOnce({ success: true, data: [{ ...note, message: "Newest notification" }], nextCursor: "fresh" });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load older notifications" }));
+    expect(await screen.findByText("Newest notification")).toBeInTheDocument();
+    expect(screen.getByText("Notifications changed. Showing the latest page.")).toBeInTheDocument();
+    expect(mocks.notifications.mock.calls[2][1]).toBeUndefined();
+  });
+  it("ignores older page completion after an account switch", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.notifications.mockResolvedValueOnce({ success: true, data: [note], nextCursor: "page" })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load older notifications" }));
+    view.rerender(<NotificationDropdown userId="other" />);
+    await act(async () => { finish({ success: true, data: [{ ...note, message: "Old account notification" }], nextCursor: null }); });
+    expect(screen.queryByText("Old account notification")).not.toBeInTheDocument();
+  });
+  it("clears paged private notifications on authorization denial", async () => {
+    mocks.notifications.mockResolvedValueOnce({ success: true, data: [note], nextCursor: "page" })
+      .mockResolvedValueOnce({ success: false, code: "FORBIDDEN" });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load older notifications" }));
+    expect(screen.queryByText("Trip invitation")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load older notifications" })).not.toBeInTheDocument();
+  });
+
+  it("fences a pending older page when mark-all changes notification ordering", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.notifications.mockResolvedValueOnce({ success: true, data: [{ ...note, link: null }], nextCursor: "page" })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    const older = await screen.findByRole("button", { name: "Load older notifications" });
+    act(() => { fireEvent.click(older); fireEvent.click(older); });
+    expect(mocks.notifications).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument());
+    await act(async () => { finish({ success: true, data: [{ ...note, id: "late", message: "Stale older page" }], nextCursor: null }); });
+    expect(screen.queryByText("Stale older page")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load older notifications" })).not.toBeInTheDocument();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.notifications.mockResolvedValue({ success: true, data: [note] });
