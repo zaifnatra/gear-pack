@@ -424,6 +424,27 @@ describe("trip controls", () => {
       "owner",
     );
   });
+  it("focuses saved-trip recovery and lets keyboard invitation retry complete without recreating", async () => {
+    mocks.invite.mockResolvedValueOnce({ success: false, error: "Invitation unavailable" }).mockResolvedValueOnce({ success: true });
+    render(<CreateTripModal userId="owner" initialFriendId="friend-a" onSuccess={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Continue with 1 friend" }));
+    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Weekend" } });
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    screen.getByRole("button", { name: "Create Trip" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("alert");
+    expect(screen.getByRole("heading", { name: "Your trip is created" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Retry failed invitations" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Open trip" })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips/new-trip"));
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.invite).toHaveBeenCalledTimes(2);
+    expect(mocks.invite).toHaveBeenLastCalledWith("new-trip", "friend-a", "owner");
+  });
 
   it("can open a saved trip while an invitation remains unsuccessful", async () => {
     mocks.invite.mockRejectedValue(new Error("offline"));

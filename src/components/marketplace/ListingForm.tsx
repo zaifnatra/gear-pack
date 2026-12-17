@@ -102,7 +102,7 @@ function ListingFormSession({
     } catch {
       if (active.current)
         setError(
-          "Connection interrupted. Your listing could not be confirmed. Check My listings before trying again.",
+          "Connection interrupted. Your draft is still here. Retry with the same details to confirm your listing, or check My listings.",
         );
     } finally {
       busy.current = false;

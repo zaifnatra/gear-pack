@@ -226,6 +226,22 @@ describe("chat controls", () => {
     fireEvent.submit(screen.getByLabelText("Message").closest("form")!);
     expect(mocks.send).toHaveBeenCalledTimes(operation === "send" ? 1 : 0);
   });
+  it("refreshes a rejected tombstone reaction while preserving the compose draft", async () => {
+    const row = { id: "stale", content: "Stale message", senderId: "owner", sender: { id: "owner", username: "Owner", fullName: null, avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), reactions: [] };
+    mocks.sync.mockResolvedValueOnce({ success: true, data: [row], cursor: "1" });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    await screen.findByText("Stale message");
+    await userEvent.type(screen.getByLabelText("Message"), "Keep compose draft");
+    mocks.react.mockResolvedValueOnce({ success: false, code: "CONFLICT", error: "Message unavailable" });
+    mocks.sync.mockResolvedValueOnce({ success: true, data: [{ ...row, deletedAt: new Date(), content: "This message was deleted" }], createdIds: [], cursor: "2" });
+    fireEvent.click(screen.getByLabelText("Message options"));
+    await userEvent.click(screen.getByRole("button", { name: "React" }));
+    expect(await screen.findByText("This message was deleted")).toBeInTheDocument();
+    expect(screen.queryByText("Stale message")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toHaveValue("Keep compose draft");
+    expect(screen.getByLabelText("Message")).toBeEnabled();
+    expect(mocks.react).toHaveBeenCalledTimes(1);
+  });
   it.each(["success", "reject"])("ignores a late mutation %s after switching chats", async outcome => {
     let finish!: (value: { success: boolean }) => void;
     let reject!: (reason: Error) => void;

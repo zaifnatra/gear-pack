@@ -894,7 +894,10 @@ function ConversationPane({
       if (!result.success) {
         if (["FORBIDDEN", "UNAUTHENTICATED"].includes(result.code || ""))
           clearPrivateMessages(result.error || "This conversation is unavailable.");
-        else toast.error(result.error || "Could not update message.");
+        else {
+          toast.error(result.error || "Could not update message.");
+          if (result.code === "CONFLICT") await refresh();
+        }
         return;
       }
       await refresh();
