@@ -276,6 +276,30 @@ describe("header menu controls", () => {
     );
     expect(screen.getByRole("button", { name: /Mark all/i })).toBeEnabled();
   });
+  it("shows a pending individual read and re-enables other mutations after failure", async () => {
+    const other = { ...note, id: "other", message: "Other notification", link: null };
+    mocks.notifications.mockResolvedValue({ success: true, data: [{ ...note, link: null }, other], nextCursor: "page" });
+    let finish!: (result: { success: boolean; error: string }) => void;
+    mocks.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue({ success: true });
+    render(<NotificationDropdown userId="owner" />);
+    await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    const first = await screen.findByRole("button", { name: /Trip invitation/ });
+    await userEvent.click(first);
+    expect(screen.getByRole("status")).toHaveTextContent("Marking notification read");
+    const otherButton = screen.getByRole("button", { name: /Other notification/ });
+    expect(otherButton).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Mark all read" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Load older notifications" })).toBeDisabled();
+    fireEvent.click(first); fireEvent.click(otherButton);
+    expect(mocks.read).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ success: false, error: "Try again" }));
+    await waitFor(() => expect(otherButton).toBeEnabled());
+    expect(mocks.error).toHaveBeenCalledWith("Try again");
+    await userEvent.click(otherButton);
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2));
+    expect(mocks.read).toHaveBeenLastCalledWith("other");
+  });
+
   it("marks an individual notification read and exposes its destination", async () => {
     render(<NotificationDropdown userId="owner" />);
     await userEvent.click(

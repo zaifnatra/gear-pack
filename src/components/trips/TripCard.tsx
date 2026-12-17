@@ -370,6 +370,7 @@ function WeatherBadge({ weather }: { weather: TripWeather | null }) {
         {Math.round(weather.tempMin || 0)}° - {Math.round(weather.tempMax || 0)}
         °C
       </span>
+      {weather.forecastWindow && <span>{weather.forecastWindow}</span>}
 
       {weather.precipProb && weather.precipProb > 20 && (
         <span className="text-blue-600 dark:text-blue-400 flex items-center">

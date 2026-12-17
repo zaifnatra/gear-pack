@@ -238,3 +238,9 @@ describe("TripCard", () => {
     expect(screen.getByText("EASY")).toBeInTheDocument();
   });
 });
+
+it('labels partial forecast aggregates with the covered trip dates', async () => {
+  vi.mocked(getTripWeather).mockResolvedValueOnce({ tempMax: 12, tempMin: 2, forecastWindow: 'Forecast covers 2026-12-17 to 2027-01-01 only; other trip days are unavailable.' });
+  render(<TripCard trip={{ ...baseTrip, location: 'Park' }} currentUserId="user-1" />);
+  expect(await screen.findByText('Forecast covers 2026-12-17 to 2027-01-01 only; other trip days are unavailable.')).toBeInTheDocument();
+});

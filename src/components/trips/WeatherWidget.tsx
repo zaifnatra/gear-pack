@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { isCalendarDay } from "@/lib/calendar-date";
+import { forecastWindow } from "@/lib/forecast-window";
 
 interface WeatherWidgetProps {
   latitude?: number;
@@ -34,8 +35,10 @@ export function WeatherWidget({
   startDate,
   endDate,
 }: WeatherWidgetProps) {
-  const startStr = startDate.toISOString().split("T")[0];
-  const endStr = (endDate || startDate).toISOString().split("T")[0];
+  const day = (date: Date) => Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : "";
+  const forecastRange = forecastWindow(day(startDate), day(endDate || startDate));
+  const startStr = forecastRange.available ? forecastRange.startDate : "";
+  const endStr = forecastRange.available ? forecastRange.endDate : "";
   const requestKey = `${latitude}:${longitude}:${startStr}:${endStr}`;
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{
@@ -49,7 +52,7 @@ export function WeatherWidget({
   const error = current?.error;
 
   useEffect(() => {
-    if (latitude == null || longitude == null) return;
+    if (latitude == null || longitude == null || !startStr || !endStr) return;
     let active = true;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
@@ -119,6 +122,7 @@ export function WeatherWidget({
   }, [latitude, longitude, startStr, endStr, requestKey, attempt]);
 
   if (latitude == null || longitude == null) return null;
+  if (!forecastRange.available) return <section className="surface p-6"><h2 className="font-semibold">Weather Forecast</h2><p role="status" className="mt-3 text-sm text-neutral-500">{forecastRange.message}</p></section>;
 
   return (
     <div className="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
@@ -128,6 +132,7 @@ export function WeatherWidget({
           {latitude.toFixed(2)}, {longitude.toFixed(2)}
         </span>
       </h2>
+      {forecastRange.notice && <p className="mb-3 text-sm text-neutral-500">{forecastRange.notice}</p>}
 
       {loading && (
         <div role="status" className="text-sm text-neutral-500 animate-pulse">

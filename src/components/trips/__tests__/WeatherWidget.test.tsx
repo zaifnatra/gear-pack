@@ -11,13 +11,13 @@ import { WeatherWidget } from "@/components/trips/WeatherWidget";
 const props = {
   latitude: 45,
   longitude: -79,
-  startDate: new Date("2020-06-01T12:00:00Z"),
+  startDate: new Date("2026-12-18T12:00:00Z"),
 };
 const response = (temperature = 20) => ({
   ok: true,
   json: async () => ({
     daily: {
-      time: ["2020-06-01"],
+      time: ["2026-12-18"],
       temperature_2m_max: [temperature],
       temperature_2m_min: [10],
       precipitation_probability_max: [25],
@@ -28,11 +28,15 @@ const response = (temperature = 20) => ({
 describe("trip weather request changes", () => {
   const fetchWeather = vi.fn();
   beforeEach(() => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-17T12:00:00Z"));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-17T12:00:00Z"));
     fetchWeather.mockReset();
     vi.stubGlobal("fetch", fetchWeather);
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -104,7 +108,7 @@ describe("trip weather request changes", () => {
     fetchWeather
       .mockRejectedValueOnce(new Error("Offline"))
       .mockResolvedValueOnce(response(28));
-    render(<WeatherWidget {...props} startDate={new Date("2030-06-01")} />);
+    render(<WeatherWidget {...props} startDate={new Date("2026-12-18")} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Weather data could not be loaded.",
     );
@@ -161,3 +165,27 @@ describe("trip weather request changes", () => {
     );
   });
 });
+
+describe('forecast availability', () => {
+  const fetchWeather = vi.fn()
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-17T12:00:00Z'))
+    fetchWeather.mockReset(); vi.stubGlobal('fetch', fetchWeather)
+  })
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+  it.each([['2026-06-28', 'Forecast unavailable for past trips.'], ['2027-03-01', 'Forecast available within 16 days of your trip.']])('avoids futile fetching and retry for %s', (date, message) => {
+    render(<WeatherWidget {...props} startDate={new Date(date)} />)
+    expect(screen.getByRole('status')).toHaveTextContent(message)
+    expect(fetchWeather).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Retry forecast' })).not.toBeInTheDocument()
+  })
+  it('fetches and labels only the remaining available days of a long ongoing trip', async () => {
+    fetchWeather.mockResolvedValue(response())
+    render(<WeatherWidget {...props} startDate={new Date('2026-12-10')} endDate={new Date('2027-01-10')} />)
+    await screen.findByText('20° / 10°')
+    const url = new URL(fetchWeather.mock.calls[0][0])
+    expect(url.searchParams.get('start_date')).toBe('2026-12-17')
+    expect(url.searchParams.get('end_date')).toBe('2027-01-01')
+    expect(screen.getByText('Forecast covers 2026-12-17 to 2027-01-01 only; other trip days are unavailable.')).toBeInTheDocument()
+  })
+})

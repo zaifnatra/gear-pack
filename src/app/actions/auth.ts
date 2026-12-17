@@ -1,7 +1,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
-import { redirect } from 'next/navigation'
+import { redirect, unstable_rethrow } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { getAppOrigin, safeRedirectPath } from '@/lib/urls'
 import { LoginSchema, RegistrationSchema, ResetSchema } from '@/lib/auth-schemas'
@@ -26,10 +26,11 @@ export async function signIn(formData: FormData) {
       : (await prisma.user.findUnique({ where: { username: login }, select: { email: true } }))
           ?.email
     if (!email) return { success: false, error: 'Invalid login credentials' }
-    const supabase = await createClient()
+    const supabase = await createClient({ timeoutMs: 8_000 })
     const { error } = await supabase.auth.signInWithPassword({ email, password })
     return error ? { success: false, error: error.message } : { success: true }
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error)
     return { success: false, error: 'Could not sign in. Please try again.' }
   }
 }
@@ -52,7 +53,7 @@ export async function signUp(formData: FormData) {
             ? 'Username already taken'
             : 'Email already registered. Try signing in.',
       }
-    const supabase = await createClient()
+    const supabase = await createClient({ timeoutMs: 8_000 })
     const callback = new URL('/auth/callback', getAppOrigin())
     const next = safeRedirectPath(typeof formData.get('next') === 'string' ? formData.get('next') as string : null)
     if (next !== '/dashboard') callback.searchParams.set('next', next)
@@ -70,24 +71,29 @@ export async function signUp(formData: FormData) {
     if (!profile.success)
       return { success: false, error: profile.error || 'Could not create your profile.' }
     return { success: true, checkEmail: !data.session }
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error)
     return { success: false, error: 'Could not create your account. Please try again.' }
   }
 }
 
 export async function signOut() {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  const { error } = await supabase.auth.signOut()
-  if (error) return { success: false, error: 'Could not sign out. Please try again.' }
-  if (user) {
-    try {
-      await prisma.user.update({ where: { id: user.id }, data: { backboardThreadId: null } })
-    } catch {
-      /* Signing out can succeed even when clearing optional AI state fails. */
+  try {
+    const supabase = await createClient({ timeoutMs: 8_000 })
+    const { data: { user } } = await supabase.auth.getUser()
+    const { error } = await supabase.auth.signOut()
+    if (error) return { success: false, error: 'Could not sign out. Please try again.' }
+    if (user) {
+      try {
+        await prisma.user.update({ where: { id: user.id }, data: { backboardThreadId: null } })
+      } catch (error) {
+        unstable_rethrow(error)
+        /* Signing out can succeed even when clearing optional AI state fails. */
+      }
     }
+  } catch (error) {
+    unstable_rethrow(error)
+    return { success: false, error: 'Could not sign out. Please try again.' }
   }
   redirect('/login')
 }
@@ -97,12 +103,13 @@ export async function resetPassword(formData: FormData) {
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message }
   try {
     if (!await allowAuthAction('reset', 5)) return { success: false, error: 'Please wait before requesting another reset link.' }
-    const supabase = await createClient()
+    const supabase = await createClient({ timeoutMs: 8_000 })
     const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email, {
       redirectTo: `${getAppOrigin()}/auth/callback?next=/dashboard/profile`,
     })
     return error ? { success: false, error: error.message } : { success: true }
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error)
     return { success: false, error: 'Could not send the reset link. Please try again.' }
   }
 }

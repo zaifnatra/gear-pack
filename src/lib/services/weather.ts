@@ -1,5 +1,6 @@
 import { fetchWeatherForecast, geocodeLocationName } from "@/lib/ai/open-meteo";
 import { isCalendarDateOrTimestamp, normalizeCalendarTimestamp } from "@/lib/calendar-date";
+import { forecastWindow } from "@/lib/forecast-window";
 
 export interface TripWeather {
   tempMax?: number;
@@ -8,6 +9,7 @@ export interface TripWeather {
   condition?: string;
   summary?: string;
   error?: string;
+  forecastWindow?: string;
 }
 
 const FORECAST_TTL_MS = 60_000;
@@ -95,6 +97,8 @@ export async function getTripWeather(
     const end = Date.parse(normalizeCalendarTimestamp(lastDate));
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
       return { error: "Choose a valid date range." };
+    const window = forecastWindow(startDate.slice(0, 10), lastDate.slice(0, 10));
+    if (!window.available) return { error: window.message };
     // 1. Geocode
     const candidates = coordinates
       ? [coordinates]
@@ -104,12 +108,13 @@ export async function getTripWeather(
     }
     const { latitude, longitude } = candidates[0];
 
-    return await sharedForecast(
+    const result = await sharedForecast(
       latitude,
       longitude,
-      startDate.slice(0, 10),
-      lastDate.slice(0, 10),
+      window.startDate,
+      window.endDate,
     );
+    return window.notice ? { ...result, forecastWindow: window.notice } : result;
   } catch (e) {
     console.error("Weather Fetch Error:", e);
     return { error: "Failed to load weather" };

@@ -43,6 +43,7 @@ function NotificationInbox({ userId }: { userId: string }) {
   const [error, setError] = useState("");
   const [countError, setCountError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [reading, setReading] = useState(false);
   const [marking, setMarking] = useState(false);
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -214,6 +215,7 @@ function NotificationInbox({ userId }: { userId: string }) {
     if (!notification.isRead) {
       pending.current.add(notification.id);
       mutationBusy.current = true;
+      setReading(true);
       const owner = identity.current;
       revision.current++;
       try {
@@ -239,6 +241,7 @@ function NotificationInbox({ userId }: { userId: string }) {
         mutationBusy.current = false;
         revision.current++;
         if (owner === identity.current) {
+          setReading(false);
           setLoading(false);
           refreshInbox();
         }
@@ -308,7 +311,7 @@ function NotificationInbox({ userId }: { userId: string }) {
             <h2 className="font-heading font-semibold">Notifications</h2>
             {unreadCount > 0 && (
               <button
-                disabled={marking}
+                disabled={marking || reading}
                 onClick={readAll}
                 className="text-xs font-medium text-emerald-700 dark:text-emerald-400"
               >
@@ -330,7 +333,8 @@ function NotificationInbox({ userId }: { userId: string }) {
               </button>
             </div>
           )}
-          <div className="max-h-[60vh] overflow-y-auto p-2" aria-busy={loading}>
+          {reading && <p role="status" className="px-4 py-2 text-sm text-neutral-500">Marking notification read…</p>}
+          <div className="max-h-[60vh] overflow-y-auto p-2" aria-busy={loading || reading || marking}>
             {!notifications.length && !error && (
               <p
                 role="status"
@@ -373,6 +377,7 @@ function NotificationInbox({ userId }: { userId: string }) {
                       </Link>
                     ) : (
                       <button
+                        disabled={reading || marking}
                         onClick={() => void read(note)}
                         className={classes}
                       >
@@ -388,7 +393,7 @@ function NotificationInbox({ userId }: { userId: string }) {
             {nextCursor && (
               <button
                 type="button"
-                disabled={loadingMore || marking || loading}
+                disabled={loadingMore || marking || reading || loading}
                 onClick={() => void loadMore()}
                 className="secondary-button mt-2 w-full"
               >
