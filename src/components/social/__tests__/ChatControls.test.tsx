@@ -1348,6 +1348,34 @@ describe("chat controls", () => {
     },
   );
 
+  it("allows only one pending toggle for a reaction and permits retry after failure", async () => {
+    const target = { id: "target", content: "React here", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [{ emoji: "👍", user: { id: "friend", username: "friend" } }] };
+    mocks.messages.mockResolvedValue({ success: true, data: [target] });
+    let reject!: (error: Error) => void;
+    mocks.react.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; })).mockResolvedValue({ success: true });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    const reaction = await screen.findByRole("button", { name: "👍 1" });
+    act(() => { fireEvent.click(reaction); fireEvent.click(reaction); });
+    expect(mocks.react).toHaveBeenCalledTimes(1);
+    expect(mocks.react).toHaveBeenCalledWith("target", "owner", "👍");
+    await act(async () => reject(new Error("offline")));
+    expect(mocks.error).toHaveBeenCalledWith("Could not update message.");
+    const before = mocks.messages.mock.calls.length;
+    await userEvent.click(reaction);
+    await waitFor(() => expect(mocks.react).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.messages.mock.calls.length).toBeGreaterThan(before));
+  });
+  it("allows different reaction toggles while one reaction is pending", async () => {
+    const target = { id: "target", content: "React here", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: ["👍", "❤️"].map(emoji => ({ emoji, user: { id: "friend", username: "friend" } })) };
+    mocks.messages.mockResolvedValue({ success: true, data: [target] });
+    let finish!: (result: { success: boolean }) => void;
+    mocks.react.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue({ success: true });
+    render(<ChatInterface currentUserId="owner" initialConversationId="chat" />);
+    fireEvent.click(await screen.findByRole("button", { name: "👍 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "❤️ 1" }));
+    expect(mocks.react).toHaveBeenCalledTimes(2);
+    await act(async () => finish({ success: true }));
+  });
   it("retains an exact pending reply across conversation switches and leaves other chats independent", async () => {
     const target = { id: "target", content: "Target", senderId: "owner", sender: { id: "owner", username: "owner", fullName: "Owner", avatarUrl: null }, createdAt: new Date(), updatedAt: new Date(), deletedAt: null, reactions: [] };
     const other = { ...conversation, id: "other", name: "Other crew" };

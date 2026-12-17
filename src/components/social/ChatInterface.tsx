@@ -862,10 +862,13 @@ function ConversationPane({
       if (mounted.current) setSending(false);
     }
   };
+  const mutations = useRef(new Set<string>());
   const mutate = async (
+    key: string,
     operation: () => Promise<{ success: boolean; error?: string; code?: string }>,
   ) => {
-    if (!mounted.current || denied.current) return;
+    if (!mounted.current || denied.current || mutations.current.has(key)) return;
+    mutations.current.add(key);
     const generation = operationGeneration.current;
     try {
       const result = await operation();
@@ -880,6 +883,8 @@ function ConversationPane({
       if (mounted.current && !denied.current && generation === operationGeneration.current) refreshInbox();
     } catch {
       if (mounted.current && !denied.current && generation === operationGeneration.current) toast.error("Could not update message.");
+    } finally {
+      mutations.current.delete(key);
     }
   };
   const meta = conversationMeta(conversation, currentUserId);
@@ -1009,10 +1014,10 @@ function ConversationPane({
               inputRef.current?.focus();
             }}
             onDelete={(value) =>
-              void mutate(() => deleteMessage(value.id, currentUserId))
+              void mutate(`delete:${value.id}`, () => deleteMessage(value.id, currentUserId))
             }
             onReact={(id, emoji) =>
-              void mutate(() => reactToMessage(id, currentUserId, emoji))
+              void mutate(JSON.stringify(["reaction", id, emoji]), () => reactToMessage(id, currentUserId, emoji))
             }
             onReport={setReportingMessage}
           />
