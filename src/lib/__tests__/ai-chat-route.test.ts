@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-const mocks = vi.hoisted(() => ({ send: vi.fn(), limit: vi.fn(), auth: vi.fn(), RateError: class extends Error {}, BusyError: class extends Error {} }))
-vi.mock('@/lib/services/aiChat', () => ({ sendAIMessage: mocks.send, AIRateLimitError: mocks.RateError, AITurnBusyError: mocks.BusyError }))
+const mocks = vi.hoisted(() => ({ send: vi.fn(), limit: vi.fn(), auth: vi.fn(), UnavailableError: class extends Error {}, RateError: class extends Error {}, BusyError: class extends Error {} }))
+vi.mock('@/lib/services/aiChat', () => ({ sendAIMessage: mocks.send, AIAccountUnavailableError: mocks.UnavailableError, AIRateLimitError: mocks.RateError, AITurnBusyError: mocks.BusyError }))
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: mocks.limit }))
 vi.mock('@/lib/supabase/api', () => ({ getApiUser: mocks.auth }))
 import { POST } from '@/app/api/v1/ai/chat/route'
@@ -26,4 +26,10 @@ it('returns a retryable conflict while another turn is active', async () => {
   const response = await POST(request())
   expect(response.status).toBe(409)
   expect(await response.json()).toMatchObject({ code: 'CONFLICT', error: expect.stringContaining('send this message again') })
+})
+
+it('maps account deletion to forbidden without a provider error', async () => {
+  mocks.send.mockRejectedValue(new mocks.UnavailableError('This account is being removed.'))
+  const response = await POST(request())
+  expect(response.status).toBe(403)
 })
