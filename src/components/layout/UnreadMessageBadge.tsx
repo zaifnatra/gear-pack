@@ -30,7 +30,7 @@ export function UnreadMessageBadge({ userId }: { userId: string }) {
     <Link
       href="/dashboard/messages"
       aria-label={`Messages${unreadCount ? `, ${unreadCount} unread conversations` : ""}`}
-      className="relative rounded-full p-2 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+      className="relative flex size-11 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
     >
       <MessageCircle size={20} />
       {unreadCount > 0 && (

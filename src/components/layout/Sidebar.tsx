@@ -2,7 +2,6 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bot } from "lucide-react";
 import { navigation, settingsLink, isNavigationActive } from "./navigation";
 
 export function Sidebar({ preview = false }: { preview?: boolean }) {
@@ -49,17 +48,6 @@ export function Sidebar({ preview = false }: { preview?: boolean }) {
         })}
       </nav>
       <div className="mt-auto space-y-1 border-t border-neutral-200 pt-4 dark:border-neutral-800">
-        {!preview && (
-          <Link
-            href="?chat=open"
-            aria-label="AI Assistant"
-            title="PackBot"
-            className="flex min-h-11 items-center justify-center gap-3 rounded-md px-3 py-2.5 text-sm lg:justify-start text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
-          >
-            <Bot size={18} />
-            <span className="sr-only lg:not-sr-only">PackBot</span>
-          </Link>
-        )}
         <Link
           href={preview ? "/login" : settingsLink.href}
           aria-label={preview ? "Sign in" : "Settings"}
@@ -70,7 +58,9 @@ export function Sidebar({ preview = false }: { preview?: boolean }) {
           className="flex min-h-11 items-center justify-center gap-3 rounded-md px-3 py-2.5 text-sm lg:justify-start text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
         >
           <settingsLink.icon size={18} />
-          <span className="sr-only lg:not-sr-only">{preview ? "Sign in" : "Settings"}</span>
+          <span className="sr-only lg:not-sr-only">
+            {preview ? "Sign in" : "Settings"}
+          </span>
         </Link>
       </div>
     </aside>

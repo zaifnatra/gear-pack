@@ -2,7 +2,7 @@
 
 import { refreshInbox } from "@/lib/hooks/use-visible-polling";
 
-import { useState, useTransition, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { TripCard } from "@/components/trips/TripCard";
 import { Map, Plus } from "lucide-react";
@@ -12,6 +12,7 @@ import { SocialAvatar } from "@/components/social/SocialAvatar";
 import { CreateTripModal } from "@/components/trips/CreateTripModal";
 import { respondToTripInvite } from "@/app/actions/trips";
 import { toast } from "sonner";
+import Link from "next/link";
 
 interface TripDashboardViewProps {
   initialTrips: TripSummary[];
@@ -29,6 +30,117 @@ interface TripDashboardViewProps {
   initialFriendId?: string;
 }
 
+function TripInvitation({
+  trip,
+  userId,
+}: {
+  trip: TripDashboardViewProps["invites"][number];
+  userId: string;
+}) {
+  const router = useRouter();
+  const busy = useRef(false);
+  const mounted = useRef(true);
+  const [pending, setPending] = useState<"ACCEPTED" | "DECLINED" | null>(null);
+  const [answer, setAnswer] = useState<"ACCEPTED" | "DECLINED" | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const respond = async (status: "ACCEPTED" | "DECLINED") => {
+    if (busy.current || answer) return;
+    busy.current = true;
+    setPending(status);
+    setError("");
+    try {
+      const result = await respondToTripInvite(trip.id, userId, status);
+      if (!mounted.current) return;
+      if (!result.success) {
+        setError(result.error || "Could not respond. Try again.");
+        return;
+      }
+      setAnswer(status);
+      refreshInbox();
+      toast.success(
+        status === "ACCEPTED" ? "Joined trip" : "Invitation declined",
+      );
+      router.refresh();
+      if (status === "ACCEPTED") router.push(`/dashboard/trips/${trip.id}`);
+    } catch {
+      if (mounted.current)
+        setError("Could not respond. Check your connection and try again.");
+    } finally {
+      busy.current = false;
+      if (mounted.current) setPending(null);
+    }
+  };
+
+  return (
+    <article aria-label={`Invitation to ${trip.name}`} className="surface p-4">
+      <h3 className="font-semibold text-neutral-900 dark:text-neutral-100">
+        {trip.name}
+      </h3>
+      <div className="mt-2 flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
+        <span aria-hidden="true">
+          <SocialAvatar
+            src={trip.organizer.avatarUrl}
+            name={trip.organizer.fullName || trip.organizer.username}
+            size="sm"
+          />
+        </span>
+        <span>
+          {trip.organizer.fullName || trip.organizer.username} invited you
+        </span>
+      </div>
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-300">
+          {error}
+        </p>
+      )}
+      {answer ? (
+        <div className="mt-4">
+          <p
+            role="status"
+            className="text-sm text-neutral-600 dark:text-neutral-400"
+          >
+            {answer === "ACCEPTED" ? "You’re in." : "Invitation declined."}
+          </p>
+          {answer === "ACCEPTED" && (
+            <Link
+              href={`/dashboard/trips/${trip.id}`}
+              className="primary-button mt-3 min-h-10 text-sm"
+            >
+              Open trip
+            </Link>
+          )}
+        </div>
+      ) : (
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={!!pending}
+            onClick={() => respond("ACCEPTED")}
+            className="primary-button min-h-10 flex-1 text-sm"
+          >
+            {pending === "ACCEPTED" ? "Joining…" : "Join trip"}
+          </button>
+          <button
+            type="button"
+            disabled={!!pending}
+            onClick={() => respond("DECLINED")}
+            className="secondary-button min-h-10 text-sm"
+          >
+            {pending === "DECLINED" ? "Declining…" : "Decline"}
+          </button>
+        </div>
+      )}
+    </article>
+  );
+}
+
 export function TripDashboardView({
   initialTrips,
   invites,
@@ -37,7 +149,6 @@ export function TripDashboardView({
   initialFriendId,
 }: TripDashboardViewProps) {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(initialCreateOpen);
-  const [isPending, startTransition] = useTransition();
   const router = useRouter();
   const creationBusy = useRef(false);
   const [query, setQuery] = useState("");
@@ -51,32 +162,12 @@ export function TripDashboardView({
     router.refresh();
   };
 
-  const handleInviteResponse = (
-    tripId: string,
-    status: "ACCEPTED" | "DECLINED",
-  ) => {
-    startTransition(async () => {
-      try {
-        const res = await respondToTripInvite(tripId, userId, status);
-        if (res.success) {
-          refreshInbox();
-          toast.success(
-            status === "ACCEPTED" ? "Joined trip!" : "Declined invitation",
-          );
-          router.refresh();
-        } else {
-          toast.error(res.error || "Failed to respond");
-        }
-      } catch {
-        toast.error("Could not complete this request. Please try again.");
-      }
-    });
-  };
-
   return (
     <div className="min-w-0 space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-heading text-3xl font-semibold tracking-tight">Trips</h1>
+        <h1 className="font-heading text-3xl font-semibold tracking-tight">
+          Trips
+        </h1>
         <button
           onClick={() => setIsCreateModalOpen(true)}
           className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-md bg-emerald-800 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-900 dark:bg-emerald-700 dark:hover:bg-emerald-600"
@@ -124,45 +215,11 @@ export function TripDashboardView({
           </h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {invites.map((trip) => (
-              <div
-                key={trip.id}
-                className="surface p-4"
-              >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h3 className="font-semibold text-neutral-900 dark:text-neutral-100">
-                      {trip.name}
-                    </h3>
-                    <div className="mt-1 flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
-                      <SocialAvatar src={trip.organizer.avatarUrl} name={trip.organizer.fullName || trip.organizer.username} size="sm" className="h-5 w-5 text-[10px]" />
-                      <span>
-                        Invited by{" "}
-                        {trip.organizer.fullName || trip.organizer.username}
-                      </span>
-                    </div>
-                  </div>
-                  <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
-                    Invited
-                  </span>
-                </div>
-
-                <div className="mt-4 flex gap-2">
-                  <button
-                    onClick={() => handleInviteResponse(trip.id, "ACCEPTED")}
-                    disabled={isPending}
-                    className="primary-button min-h-10 flex-1 text-sm"
-                  >
-                    Accept
-                  </button>
-                  <button
-                    onClick={() => handleInviteResponse(trip.id, "DECLINED")}
-                    disabled={isPending}
-                    className="secondary-button min-h-10 flex-1 text-sm"
-                  >
-                    Decline
-                  </button>
-                </div>
-              </div>
+              <TripInvitation
+                key={`${userId}:${trip.id}`}
+                trip={trip}
+                userId={userId}
+              />
             ))}
           </div>
         </div>
@@ -214,10 +271,19 @@ export function TripDashboardView({
 
       <Modal
         isOpen={isCreateModalOpen}
-        onClose={() => { if (!creationBusy.current) setIsCreateModalOpen(false); }}
+        onClose={() => {
+          if (!creationBusy.current) setIsCreateModalOpen(false);
+        }}
         title="Create a trip"
       >
-        <CreateTripModal userId={userId} onSuccess={handleSuccess} initialFriendId={initialFriendId} onBusyChange={busy => { creationBusy.current = busy; }} />
+        <CreateTripModal
+          userId={userId}
+          onSuccess={handleSuccess}
+          initialFriendId={initialFriendId}
+          onBusyChange={(busy) => {
+            creationBusy.current = busy;
+          }}
+        />
       </Modal>
     </div>
   );

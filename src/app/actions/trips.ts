@@ -8,7 +8,12 @@ import { revalidatePath } from "next/cache";
 
 export async function createTrip(userId: string, data: TripInput) {
   if (!(await getActionUserId(userId))) return unauthorizedAction;
-  return tripsService.createTrip(userId, data);
+  const result = await tripsService.createTrip(userId, data);
+  if (result.success) {
+    revalidatePath("/dashboard");
+    revalidatePath("/dashboard/trips");
+  }
+  return result;
 }
 
 export async function inviteUserToTrip(
@@ -62,7 +67,12 @@ export async function getTrip(tripId: string) {
 
 export async function deleteTrip(tripId: string, userId: string) {
   if (!(await getActionUserId(userId))) return unauthorizedAction;
-  return tripsService.deleteTrip(tripId, userId);
+  const result = await tripsService.deleteTrip(tripId, userId);
+  if (result.success) {
+    revalidatePath("/dashboard");
+    revalidatePath("/dashboard/trips");
+  }
+  return result;
 }
 
 export async function getFriendTrips(userId: string) {
@@ -77,6 +87,9 @@ export async function updateTripImage(
 ) {
   if (!(await getActionUserId(userId))) return unauthorizedAction;
   const result = await tripsService.updateTripImage(tripId, imageUrl, userId);
-  if (result.success) revalidatePath("/dashboard/trips");
+  if (result.success) {
+    revalidatePath("/dashboard/trips");
+    revalidatePath("/dashboard");
+  }
   return result;
 }

@@ -1,34 +1,465 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
-import { GearGrid } from "@/components/gear/GearGrid";
-import { filterGear, type ClosetItem } from "@/lib/gear";
+import { filterGear, formatWeight, type ClosetItem } from "@/lib/gear";
+import { canOptimizeImage } from "@/lib/images";
+import { getCategoryDefaultImage } from "@/lib/constants/category-images";
 import { SocialAvatar } from "./SocialAvatar";
+import { ClosetTripPicker } from "./ClosetTripPicker";
 import { UserSafetyControls } from "@/components/safety/UserSafetyControls";
 import { ReportDialog } from "@/components/safety/ReportDialog";
 
-export function FriendClosetView({ profile, items }: {
-  profile: { id?: string; username: string; fullName: string | null; avatarUrl: string | null };
-  items: ClosetItem[];
-}) {
+type FriendClosetItem = ClosetItem & {
+  marketplaceStatus?: "ACTIVE" | "RESERVED" | "SOLD" | "WITHDRAWN" | null;
+};
+const canPack = (item: FriendClosetItem) =>
+  item.condition !== "RETIRED" &&
+  (!item.marketplaceStatus || item.marketplaceStatus === "WITHDRAWN");
+
+type Props = {
+  profile: {
+    id?: string;
+    username: string;
+    fullName: string | null;
+    avatarUrl: string | null;
+  };
+  items: FriendClosetItem[];
+  viewerId?: string;
+};
+
+export function FriendClosetView(props: Props) {
+  return (
+    <FriendClosetSession
+      key={JSON.stringify([
+        props.profile.id || props.profile.username,
+        props.viewerId,
+      ])}
+      {...props}
+    />
+  );
+}
+
+function FriendClosetSession({ profile, items, viewerId }: Props) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [choosingTrip, setChoosingTrip] = useState(false);
+  const [added, setAdded] = useState<{
+    id: string;
+    name: string;
+    count: number;
+  } | null>(null);
   const [reportingGear, setReportingGear] = useState<ClosetItem | null>(null);
+  const [failedImages, setFailedImages] = useState<Set<string>>(
+    () => new Set(),
+  );
   const name = profile.fullName || profile.username;
-  const categories = Array.from(new Map(items.map(item => [item.category?.id || 'uncategorized', item.category?.name || 'Uncategorized'])).entries()).sort((a, b) => a[1].localeCompare(b[1]));
-  const visible = filterGear(items, query, category, 'name');
+  const canChoose = !!viewerId && !!profile.id && viewerId !== profile.id;
+  const categories = Array.from(
+    new Map(
+      items.map((item) => [
+        item.category?.id || "uncategorized",
+        item.category?.name || "Uncategorized",
+      ]),
+    ).entries(),
+  ).sort((a, b) => a[1].localeCompare(b[1]));
+  const searched = filterGear(items, query, "", "name");
+  const visible: FriendClosetItem[] = filterGear(
+    items,
+    query,
+    category,
+    "name",
+  );
+  const selected = items.filter(
+    (item) => selectedIds.includes(item.id) && canPack(item),
+  );
+  const pickerVisible = choosingTrip && canChoose && selected.length > 0;
+  const measuredWeight = selected.reduce(
+    (sum, item) => sum + (item.weightGrams ?? 0),
+    0,
+  );
+  const missingWeights = selected.filter(
+    (item) => item.weightGrams === null,
+  ).length;
+  const planHref = profile.id
+    ? `/dashboard/trips?create=true&friend=${encodeURIComponent(profile.id)}`
+    : "/dashboard/trips";
 
-  return <div className="space-y-7">
-    <Link href="/dashboard/social" className="inline-block py-2 text-sm text-neutral-500 hover:text-emerald-700">Friends</Link>
-    <header className="flex flex-wrap items-center gap-4">
-      <SocialAvatar src={profile.avatarUrl} name={name} size="lg" className="h-12 w-12" />
-      <div className="min-w-0 flex-1"><h1 className="font-heading text-2xl font-semibold">{name}’s closet</h1><p className="mt-1 text-sm text-neutral-500">{items.length} {items.length === 1 ? 'item' : 'items'}</p></div>
-      <Link href={profile.id ? `/dashboard/trips?create=true&friend=${encodeURIComponent(profile.id)}` : "/dashboard/trips"} className="primary-button">Choose a trip</Link>
-    </header>
-    {profile.id && <UserSafetyControls key={profile.id} userId={profile.id} name={name} />}
-    {items.length > 0 && <div className="flex flex-wrap items-center gap-3 border-b border-neutral-200 pb-5 dark:border-neutral-800"><label className="min-w-48 flex-1 sm:max-w-sm"><span className="sr-only">Search closet</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search gear" className="field" /></label><label><span className="sr-only">Filter closet by category</span><select className="field w-auto" value={category} onChange={event => setCategory(event.target.value)}><option value="">All categories</option>{categories.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label></div>}
-    {!items.length ? <p className="py-10 text-sm text-neutral-500">{name} hasn’t added gear yet.</p> : !visible.length ? <div className="py-10"><p className="text-sm text-neutral-500">No matching gear.</p><button type="button" onClick={() => { setQuery(''); setCategory(''); }} className="mt-3 min-h-10 text-sm font-medium text-emerald-700">Clear filters</button></div> : <GearGrid items={visible} showWeight readOnly onReport={setReportingGear} />}
-    {reportingGear && <ReportDialog key={reportingGear.id} open onClose={() => setReportingGear(null)} targetType="GEAR_ITEM" targetId={reportingGear.id} targetLabel={reportingGear.name} />}
-  </div>;
+  function toggle(itemId: string) {
+    if (
+      !canChoose ||
+      pickerVisible ||
+      !items.some((item) => item.id === itemId && canPack(item))
+    )
+      return;
+    setChoosingTrip(false);
+    setAdded(null);
+    setSelectedIds((previous) =>
+      previous.includes(itemId)
+        ? previous.filter((id) => id !== itemId)
+        : selected.length < 100
+          ? [...previous, itemId]
+          : previous,
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-7 pb-8">
+      <Link
+        href="/dashboard/social"
+        className="inline-block py-2 text-sm text-neutral-500 hover:text-emerald-700"
+      >
+        Friends’ closets
+      </Link>
+      <header className="flex flex-wrap items-center gap-4 border-b border-neutral-200 pb-7 dark:border-neutral-800">
+        <SocialAvatar
+          src={profile.avatarUrl}
+          name={name}
+          size="lg"
+          className="h-16 w-16 text-lg"
+        />
+        <div className="min-w-0 flex-1">
+          <p className="mb-1 text-xs text-neutral-500">@{profile.username}</p>
+          <h1 className="font-heading text-3xl font-medium tracking-tight">
+            {name}’s closet
+          </h1>
+          <p className="mt-2 text-sm text-neutral-500">
+            {items.length} {items.length === 1 ? "item" : "items"}
+            {categories.length
+              ? ` · ${categories.length} ${categories.length === 1 ? "category" : "categories"}`
+              : ""}
+          </p>
+        </div>
+        <Link href={planHref} className="secondary-button">
+          Plan a trip together
+        </Link>
+      </header>
+
+      {added && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-emerald-50 p-4 text-sm dark:bg-emerald-950"
+        >
+          <p>
+            {added.count === 0
+              ? "Your selected gear is already on"
+              : `${added.count} ${added.count === 1 ? "item added" : "items added"} to`}{" "}
+            {added.name}.
+          </p>
+          <Link
+            href={`/dashboard/trips/${added.id}`}
+            className="font-medium text-emerald-800 underline dark:text-emerald-300"
+          >
+            Open trip
+          </Link>
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <section aria-label="Browse closet" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="w-full sm:max-w-sm">
+              <span className="sr-only">Search closet</span>
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search gear, brands or categories"
+                className="field"
+              />
+            </label>
+            <p className="text-xs text-neutral-500" aria-live="polite">
+              {visible.length} {visible.length === 1 ? "item" : "items"}
+              {query || category ? " found" : ""}
+            </p>
+          </div>
+          <div
+            aria-label="Filter closet by category"
+            className="flex gap-2 overflow-x-auto pb-2"
+          >
+            {[["", "All gear"], ...categories].map(([id, label]) => {
+              const count = id
+                ? searched.filter(
+                    (item) => (item.category?.id || "uncategorized") === id,
+                  ).length
+                : searched.length;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={category === id}
+                  onClick={() => setCategory(id)}
+                  className={`min-h-11 shrink-0 rounded-full border px-4 text-sm ${category === id ? "border-emerald-900 bg-emerald-900 text-white dark:border-emerald-700 dark:bg-emerald-800" : "border-neutral-200 text-neutral-600 hover:border-emerald-700 dark:border-neutral-700 dark:text-neutral-300"}`}
+                >
+                  {label}
+                  <span className="ml-2 text-xs opacity-70">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+          {canChoose && (
+            <p className="text-xs text-neutral-500">
+              Select gear for a trip you’ve both joined. {name} confirms what
+              they can bring.
+            </p>
+          )}
+        </section>
+      )}
+
+      {!items.length ? (
+        <div className="rounded-2xl bg-[#f1f3ed] px-6 py-12 dark:bg-neutral-900">
+          <h2 className="font-heading text-xl font-medium">
+            The closet is still empty.
+          </h2>
+          <p className="mt-2 text-sm text-neutral-500">
+            {name} hasn’t added gear yet. You can still plan a trip together.
+          </p>
+        </div>
+      ) : !visible.length ? (
+        <div className="py-10">
+          <p className="text-sm text-neutral-500">No matching gear.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setQuery("");
+              setCategory("");
+            }}
+            className="mt-3 min-h-11 text-sm font-medium text-emerald-800 dark:text-emerald-400"
+          >
+            Clear filters
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-x-4 gap-y-7 md:grid-cols-3 xl:grid-cols-4">
+          {visible.map((item) => {
+            const unavailable = !canPack(item);
+            const checked = selected.some(
+              (selectedItem) => selectedItem.id === item.id,
+            );
+            const uploadedImage =
+              item.imageUrl && !failedImages.has(item.imageUrl)
+                ? item.imageUrl
+                : null;
+            const categoryImage = getCategoryDefaultImage(item.category?.name);
+            const exampleImage =
+              categoryImage === getCategoryDefaultImage()
+                ? getCategoryDefaultImage(item.name)
+                : categoryImage;
+            const image = uploadedImage || exampleImage;
+            const contents = (
+              <>
+                <div
+                  className={`relative aspect-square overflow-hidden rounded-xl bg-[#f1f3ed] ring-2 ring-offset-2 transition-shadow dark:bg-neutral-900 dark:ring-offset-neutral-950 ${checked ? "ring-emerald-700" : "ring-transparent"}`}
+                >
+                  <Image
+                    src={image}
+                    alt={
+                      uploadedImage
+                        ? item.name
+                        : `${item.category?.name || "Gear"} example image`
+                    }
+                    width={600}
+                    height={600}
+                    unoptimized={!canOptimizeImage(image)}
+                    onError={() => {
+                      if (uploadedImage)
+                        setFailedImages(
+                          (previous) => new Set([...previous, uploadedImage]),
+                        );
+                    }}
+                    className={`h-full w-full ${uploadedImage ? "object-cover" : "object-contain p-4"}`}
+                  />
+                  {!uploadedImage && (
+                    <span className="absolute bottom-2 left-2 rounded bg-white/90 px-2 py-1 text-[10px] text-neutral-600">
+                      Category image
+                    </span>
+                  )}
+                  {canChoose && (
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${item.name}`}
+                      checked={checked}
+                      disabled={
+                        pickerVisible ||
+                        unavailable ||
+                        (!checked && selected.length >= 100)
+                      }
+                      onChange={() => toggle(item.id)}
+                      className="absolute right-3 top-3 h-5 w-5 accent-emerald-800"
+                    />
+                  )}
+                </div>
+                <div className="pt-4">
+                  <h2 className="text-sm font-semibold leading-5">
+                    {item.name}
+                  </h2>
+                  {item.brand && (
+                    <p className="mt-1 text-xs text-neutral-500">
+                      {item.brand}
+                    </p>
+                  )}
+                  <p className="mt-2 text-xs text-neutral-500">
+                    {item.weightGrams === null
+                      ? "Weight not listed"
+                      : formatWeight(item.weightGrams)}{" "}
+                    · {item.condition.toLowerCase().replaceAll("_", " ")}
+                  </p>
+                  {item.marketplaceStatus &&
+                    item.marketplaceStatus !== "WITHDRAWN" && (
+                      <p className="mt-2 text-xs text-neutral-500">
+                        {item.marketplaceStatus === "SOLD"
+                          ? "Sold"
+                          : item.marketplaceStatus === "RESERVED"
+                            ? "Reserved in marketplace"
+                            : "Listed for sale"}{" "}
+                        · unavailable for trips
+                      </p>
+                    )}
+                </div>
+              </>
+            );
+            return (
+              <article key={item.id} className="min-w-0">
+                {canChoose ? (
+                  <label
+                    className={`block ${unavailable ? "cursor-default" : "cursor-pointer"}`}
+                  >
+                    {contents}
+                  </label>
+                ) : (
+                  contents
+                )}
+                <details className="mt-2 text-xs text-neutral-500">
+                  <summary
+                    aria-label={`Options for ${item.name}`}
+                    className="min-h-10 cursor-pointer py-2"
+                  >
+                    Options
+                  </summary>
+                  <button
+                    type="button"
+                    className="min-h-11 text-neutral-600 dark:text-neutral-300"
+                    onClick={(event) => {
+                      setReportingGear(item);
+                      event.currentTarget
+                        .closest("details")
+                        ?.removeAttribute("open");
+                    }}
+                  >
+                    Report gear
+                  </button>
+                </details>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {!!selected.length && canChoose && (
+        <section
+          aria-label="Selected gear"
+          className="sticky bottom-24 z-20 space-y-3 rounded-xl border border-neutral-200 bg-white p-4 shadow-lg dark:border-neutral-700 dark:bg-neutral-900 md:bottom-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold">
+                {selected.length} {selected.length === 1 ? "item" : "items"}{" "}
+                selected
+              </p>
+              <p className="mt-1 text-xs text-neutral-500">
+                {missingWeights === selected.length
+                  ? "Weights not listed"
+                  : `${formatWeight(measuredWeight)}${missingWeights ? " known weight" : " total"}`}
+                {missingWeights && missingWeights < selected.length
+                  ? ` · ${missingWeights} ${missingWeights === 1 ? "weight" : "weights"} missing`
+                  : ""}
+              </p>
+            </div>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                className="min-h-11 text-sm text-neutral-500"
+                onClick={() => setSelectedIds([])}
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => setChoosingTrip(true)}
+                className="primary-button"
+              >
+                Add to a trip
+              </button>
+            </div>
+          </div>
+          <details className="border-t border-neutral-100 pt-2 dark:border-neutral-800">
+            <summary className="min-h-10 cursor-pointer py-2 text-xs text-neutral-500">
+              Review selected gear
+            </summary>
+            <ul className="max-h-52 divide-y divide-neutral-100 overflow-y-auto dark:divide-neutral-800">
+              {selected.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex items-center justify-between gap-3 py-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{item.name}</p>
+                    <p className="mt-1 text-xs text-neutral-500">
+                      {item.weightGrams === null
+                        ? "Weight not listed"
+                        : formatWeight(item.weightGrams)}{" "}
+                      · {item.condition.toLowerCase().replaceAll("_", " ")}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.name} from selection`}
+                    onClick={() => toggle(item.id)}
+                    className="min-h-11 text-xs text-neutral-500"
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+          {selected.length >= 100 && (
+            <p className="text-xs text-neutral-500">
+              Add up to 100 items at a time.
+            </p>
+          )}
+        </section>
+      )}
+
+      {profile.id && (
+        <UserSafetyControls key={profile.id} userId={profile.id} name={name} />
+      )}
+      {reportingGear && (
+        <ReportDialog
+          key={reportingGear.id}
+          open
+          onClose={() => setReportingGear(null)}
+          targetType="GEAR_ITEM"
+          targetId={reportingGear.id}
+          targetLabel={reportingGear.name}
+        />
+      )}
+      {pickerVisible && (
+        <ClosetTripPicker
+          viewerId={viewerId!}
+          ownerId={profile.id!}
+          ownerName={name}
+          gearIds={selected.map((item) => item.id)}
+          onClose={() => setChoosingTrip(false)}
+          onAdded={(result) => {
+            setChoosingTrip(false);
+            setSelectedIds([]);
+            setAdded(result);
+          }}
+        />
+      )}
+    </div>
+  );
 }

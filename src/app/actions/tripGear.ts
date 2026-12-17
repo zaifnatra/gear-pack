@@ -1,15 +1,16 @@
-'use server'
+"use server";
 
-import { getActionUserId, unauthorizedAction } from '@/lib/action-auth'
-import { isTripParticipant } from '@/lib/services/trips'
+import { getActionUserId, unauthorizedAction } from "@/lib/action-auth";
+import { isTripParticipant } from "@/lib/services/trips";
 
-import * as tripGearService from '@/lib/services/tripGear'
-import { revalidatePath } from 'next/cache'
+import * as tripGearService from "@/lib/services/tripGear";
+import { revalidatePath } from "next/cache";
 
 export async function getTripGear(tripId: string) {
-  const callerId = await getActionUserId()
-  if (!callerId || !(await isTripParticipant(tripId, callerId))) return unauthorizedAction
-  return tripGearService.getTripGear(tripId, callerId)
+  const callerId = await getActionUserId();
+  if (!callerId || !(await isTripParticipant(tripId, callerId)))
+    return unauthorizedAction;
+  return tripGearService.getTripGear(tripId, callerId);
 }
 
 export async function addGearToTrip(
@@ -18,31 +19,57 @@ export async function addGearToTrip(
   userId: string,
   isShared: boolean = false,
 ) {
-  const callerId = await getActionUserId(userId)
-  if (!callerId || !(await isTripParticipant(tripId, callerId))) return unauthorizedAction
-  const result = await tripGearService.addGearToTrip(tripId, gearId, userId, isShared)
-  if (result.success) revalidatePath(`/dashboard/trips/${tripId}`)
-  return result
+  const callerId = await getActionUserId(userId);
+  if (!callerId || !(await isTripParticipant(tripId, callerId)))
+    return unauthorizedAction;
+  const result = await tripGearService.addGearToTrip(
+    tripId,
+    gearId,
+    userId,
+    isShared,
+  );
+  if (result.success) {
+    revalidatePath(`/dashboard/trips/${tripId}`);
+    revalidatePath("/dashboard");
+  }
+  return result;
 }
 
 export async function togglePacked(tripGearId: string, isPacked: boolean) {
-  const callerId = await getActionUserId()
-  if (!callerId || !(await tripGearService.isTripGearAccessible(tripGearId, callerId)))
-    return unauthorizedAction
-  const result = await tripGearService.togglePacked(tripGearId, isPacked, callerId)
-  if (result.success && result.tripId) revalidatePath(`/dashboard/trips/${result.tripId}`)
-  return result
+  const callerId = await getActionUserId();
+  if (
+    !callerId ||
+    !(await tripGearService.isTripGearAccessible(tripGearId, callerId))
+  )
+    return unauthorizedAction;
+  const result = await tripGearService.togglePacked(
+    tripGearId,
+    isPacked,
+    callerId,
+  );
+  if (result.success && result.tripId) {
+    revalidatePath(`/dashboard/trips/${result.tripId}`);
+    revalidatePath("/dashboard");
+  }
+  return result;
 }
 
 export async function removeGearFromTrip(tripGearId: string) {
-  const callerId = await getActionUserId()
-  if (!callerId || !(await tripGearService.isTripGearAccessible(tripGearId, callerId)))
-    return unauthorizedAction
-  const result = await tripGearService.removeGearFromTrip(tripGearId, callerId)
+  const callerId = await getActionUserId();
+  if (
+    !callerId ||
+    !(await tripGearService.isTripGearAccessible(tripGearId, callerId))
+  )
+    return unauthorizedAction;
+  const result = await tripGearService.removeGearFromTrip(tripGearId, callerId);
   if (result.success && result.tripId) {
-    revalidatePath(`/dashboard/trips/${result.tripId}`)
+    revalidatePath(`/dashboard/trips/${result.tripId}`);
+    revalidatePath("/dashboard");
   }
-  return { success: result.success, ...(result.error ? { error: result.error } : {}) }
+  return {
+    success: result.success,
+    ...(result.error ? { error: result.error } : {}),
+  };
 }
 
 export async function addMultipleGearToTrip(
@@ -51,37 +78,63 @@ export async function addMultipleGearToTrip(
   userId: string,
   isShared: boolean = false,
 ) {
-  const callerId = await getActionUserId(userId)
-  if (!callerId || !(await isTripParticipant(tripId, callerId))) return unauthorizedAction
-  const result = await tripGearService.addMultipleGearToTrip(tripId, gearIds, userId, isShared)
-  if (result.success) revalidatePath(`/dashboard/trips/${tripId}`)
-  return result
-}
-
-export async function getTripClosetGear(tripId: string, isShared: boolean = true) {
-  const callerId = await getActionUserId()
-  if (!callerId) return unauthorizedAction
-  return tripGearService.getTripClosetGear(tripId, callerId, isShared)
-}
-
-export async function updateTripGear(tripGearId: string, input: tripGearService.TripGearUpdate) {
-  const callerId = await getActionUserId()
-  if (!callerId) return unauthorizedAction
-  const result = await tripGearService.updateTripGear(tripGearId, callerId, input)
-  if (result.success && result.tripId) {
-    revalidatePath(`/dashboard/trips/${result.tripId}`)
-    revalidatePath('/dashboard')
+  const callerId = await getActionUserId(userId);
+  if (!callerId || !(await isTripParticipant(tripId, callerId)))
+    return unauthorizedAction;
+  const result = await tripGearService.addMultipleGearToTrip(
+    tripId,
+    gearIds,
+    userId,
+    isShared,
+  );
+  if (result.success) {
+    revalidatePath(`/dashboard/trips/${tripId}`);
+    revalidatePath("/dashboard");
   }
-  return result
+  return result;
 }
 
-export async function setGearCommitment(tripGearId: string, action: tripGearService.GearCommitmentAction) {
-  const callerId = await getActionUserId()
-  if (!callerId) return unauthorizedAction
-  const result = await tripGearService.setGearCommitment(tripGearId, callerId, action)
+export async function getTripClosetGear(
+  tripId: string,
+  isShared: boolean = true,
+) {
+  const callerId = await getActionUserId();
+  if (!callerId) return unauthorizedAction;
+  return tripGearService.getTripClosetGear(tripId, callerId, isShared);
+}
+
+export async function updateTripGear(
+  tripGearId: string,
+  input: tripGearService.TripGearUpdate,
+) {
+  const callerId = await getActionUserId();
+  if (!callerId) return unauthorizedAction;
+  const result = await tripGearService.updateTripGear(
+    tripGearId,
+    callerId,
+    input,
+  );
   if (result.success && result.tripId) {
-    revalidatePath(`/dashboard/trips/${result.tripId}`)
-    revalidatePath('/dashboard')
+    revalidatePath(`/dashboard/trips/${result.tripId}`);
+    revalidatePath("/dashboard");
   }
-  return result
+  return result;
+}
+
+export async function setGearCommitment(
+  tripGearId: string,
+  action: tripGearService.GearCommitmentAction,
+) {
+  const callerId = await getActionUserId();
+  if (!callerId) return unauthorizedAction;
+  const result = await tripGearService.setGearCommitment(
+    tripGearId,
+    callerId,
+    action,
+  );
+  if (result.success && result.tripId) {
+    revalidatePath(`/dashboard/trips/${result.tripId}`);
+    revalidatePath("/dashboard");
+  }
+  return result;
 }

@@ -1,34 +1,29 @@
-# GearPack revamp
+# GearPack product overhaul
 
-## Product changes
+The product follows one loop: browse friends’ closets, choose a crew, propose their gear, confirm commitments, then record pickup and return. The app uses the original outdoor photography, cream and forest colors, concise labels, and progressive disclosure. Decorative arrows, packing-list downloads, and browser restore menus are excluded.
 
-The original image-led visual direction is retained: the same hiking photo and split-screen welcome layout, white sign-in panel, emerald actions, and photography across dashboard banners. Spacing, typography, form labels, and mobile behavior are refined without changing the app’s identity. The root and login routes share one auth form. Inter and Outfit are self-hosted.
+## Basecamp
 
-Basecamp now prioritizes the user’s next trip, upcoming plans, inventory weight, and invitations. Empty accounts get useful next steps rather than claims that their gear is already packed. Data queries run concurrently. Ongoing trips remain on the upcoming list; only accepted participants are counted as joined trips.
+Friends’ closets provide visual entry points. A personal action inbox replaces the passive activity feed with invitations, lending decisions, carrying commitments, pickup, packing, and return work. Each action opens the relevant trip and focuses its gear row. Tasks come from recorded state, not a readiness score. The next-trip card uses the saved trip image when available.
 
-The gear closet supports name/brand/category search, category filtering, and weight sorting. Unknown weights stay last and are disclosed in totals. CSV exports include the current filtered inventory, escape multiline fields, and neutralize spreadsheet formulas.
+Candidate queries and response lists are bounded. Membership, blocked relationships, and account-deletion state filter available tasks. Actual physical loans retain a narrowly scoped return path even when the two people are blocked. Mutation services repeat authorization checks.
 
-Trips support Upcoming, Past, and All views plus name/location/type search. Calendar-day helpers handle same-day trips and daylight-saving transitions. The whole-page five-second polling loop is removed; PackBot already refreshes after changes.
+## Closets and planning
 
-## Maintenance and reliability
+Friend closets use photo collections, category filters, and a selection review. Selected items show measured weight and disclose missing values. A shared-trip picker offers trips both people have joined; it retains selections after failures. Adding equipment preserves ownership and creates the same consent requirements as the trip packing list.
 
-- Consistent desktop/mobile navigation, active-link indicators, keyboard search, accessible modal dialogs, focus outlines, reduced-motion support, and mobile safe-area padding.
-- One auth form, explicit signup links, surfaced OAuth errors, safe local return paths, and a real destination for expired auth links.
-- Next.js Proxy convention scoped to dashboard/login, with refreshed cookies copied to redirects. Public pages work without Supabase credentials.
-- Dashboard loading and retry states. Failed gear/trip queries reach the error boundary rather than pretending there is no data.
-- Prisma clients no longer allocate extra pools on each hot reload. CLI config reads `.env.local`; direct and shadow connections have distinct purposes.
-- Typed social, gear, trip, notification, and messaging data replaces explicit `any` usage. Async effects and avatar fallback state were cleaned up.
-- Removed disconnected gallery components, their GSAP dependencies, and the deprecated Supabase auth helpers package.
-- Updated Next.js, Prisma, and compatible dependencies. Happy DOM was upgraded to its patched release; an Effect override addresses the remaining Prisma-tooling advisory. Keep that override until Prisma’s dependency range includes a patched version.
-- One Docker app container, Node 24 version file, complete setup instructions, and CI for types, lint, client/unit tests, server tests, build, and audit.
+Trip creation starts with friends, then essential trip details. Optional route details remain collapsed. The crew gear picker supports owner filtering, selection review, and known-weight totals. Pending requests prevent duplicate submission and accidental dismissal.
 
-## Security-update references
+Retired equipment is excluded from packing choices. The server checks retirement after acquiring the same item lock used by closet edits and marketplace changes. Acceptance and packing cannot bypass that check; return handling remains available for recorded loans.
 
-- [Next.js upstream security update](https://nextjs.org/blog/nextjs-security-update-october-14-2026)
-- [Supabase migration to SSR](https://supabase.com/docs/guides/auth/server-side/migrating-to-ssr-from-auth-helpers)
-- [Effect patched version](https://github.com/advisories/GHSA-7589-6fvf-x4pw)
-- [Happy DOM patched version](https://github.com/advisories/GHSA-834v-8h66-3h79)
+## Demo and navigation
 
-## Follow-up work
+The unsigned demo opens with sample closets, a working trip, and a concrete next action. Saved demo trips take priority on Basecamp. Both sample overnight and day trips have independent working packing lists. Navigation updates the URL so refreshing a section does not silently return to an old trip.
 
-Production credentials and hosting configuration still need to be validated in the deployment environment. Storage currently uses a public bucket and root-level image paths; per-user paths and ownership-aware cleanup are needed before inviting users. The in-memory rate limiter resets on restart and is per-instance; a shared store is needed for consistent limits across replicas. A committed migration baseline is now available for new databases; existing databases need schema comparison before baselining. There is no billing integration yet. Older remote-image components still use plain `img` elements and produce non-blocking Next.js performance warnings. See [product direction](PRODUCT_STRATEGY.md) and [deployment instructions](DEPLOYMENT.md).
+Desktop and mobile keep the same core destinations. Mobile uses five primary tabs, with used gear accessible separately. Signed-in marketplace branding returns to the real Basecamp. PackBot remains deferred and is removed from the app shell.
+
+## Validation
+
+Meaningful tests cover personal-action permissions, exact item links, closet selection and failure recovery, trip invitation concurrency, day-trip isolation, route retention, and real PostgreSQL retirement races. Release-specific CI and production verification are recorded on the pull request. No schema migration is required for this overhaul.
+
+Production uses Vercel and Supabase. Custom SMTP, PackBot credentials, live AllTrails data, and user research with actual hiking crews remain separate work; this release does not claim those are complete. See [deployment](DEPLOYMENT.md), [hike planning](HIKE_PLANNING.md), and [database security](DATABASE_SECURITY.md).

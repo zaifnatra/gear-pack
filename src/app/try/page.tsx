@@ -10,14 +10,26 @@ export default async function TryPage({
 }) {
   const { view, trip } = await searchParams;
   const initialView =
-    view === "friends" ? "Friends" : view === "trips"
-      ? "Trips"
-      : view === "gear"
-        ? "Gear closet"
-        : view === "messages"
-          ? "Messages"
-          : view === "marketplace"
-            ? "Used gear"
-            : "Basecamp";
-  return <DemoApp initialView={initialView} resumeTrip={trip === "custom"} />;
+    view === "friends"
+      ? "Friends"
+      : view === "trips"
+        ? "Trips"
+        : view === "gear"
+          ? "Gear closet"
+          : view === "messages"
+            ? "Messages"
+            : view === "marketplace"
+              ? "Used gear"
+              : "Basecamp";
+  return (
+    <DemoApp
+      initialView={initialView}
+      resumeTrip={view === "trips" && trip === "custom"}
+      initialTrip={
+        view === "trips" && (trip === "algonquin" || trip === "bruce")
+          ? trip
+          : undefined
+      }
+    />
+  );
 }

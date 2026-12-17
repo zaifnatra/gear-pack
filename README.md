@@ -15,7 +15,7 @@ GearPack lets hiking friends browse each other’s gear closets and build trips 
 | Data           | PostgreSQL, Prisma 7, `pg` adapter          | Users, equipment, trips, packing lists, friendships, messages, notifications, and marketplace reservations.                                                           |
 | Images         | Supabase Storage                            | Uploaded gear, trip, and profile images. Site photography can be published from `public/` to a versioned public bucket; the app resolves its URLs from configuration. |
 | Validation     | Zod                                         | Validates form and API inputs before writing data.                                                                                                                    |
-| Assistant      | Backboard                                   | PackBot threads, conversation history, and tool calls for outdoor planning. Access is gated by the user's `isPaid` field.                                             |
+| Assistant      | Backboard                                   | Deferred integration. PackBot is hidden from the app shell while provider access is unavailable; stored service code retains its account gate.                                             |
 | Weather        | Open-Meteo                                  | Forecast data for trip coordinates and dates.                                                                                                                         |
 | Destinations   | GeoNames / Open-Meteo, GPX, Scrapling       | Canadian place search and local route measurements; Scrapling parses authorized GPX exports in the offline Python importer. |
 | Testing        | Vitest, Testing Library, Happy DOM          | Database-backed service/API tests, interactive component tests, and unit tests.                                                                                       |
@@ -44,7 +44,7 @@ flowchart TD
     Browser --> Photos[Versioned public site-photo URLs]
     Photos --> AssetBucket[Supabase Storage · site-assets]
     Services --> Weather[Open-Meteo · weather]
-    Services --> AI[Backboard · PackBot]
+    Services -. deferred .-> AI[Backboard · PackBot]
 ```
 
 Adding gear to a trip verifies accepted membership. Shared gear can come from the caller or an accepted friend who has joined the trip; personal gear must belong to the caller. Ownership stays with the closet owner.
@@ -69,6 +69,10 @@ sequenceDiagram
 
 Borrowing tracks consent and possession separately. Owners approve lending, carriers accept carrying, and the owner confirms pickup. The carrier requests return; the owner confirms receipt. Outstanding physical loans prevent overlapping use or deletion of the gear, trip, or affected account.
 
+Basecamp projects a personal action inbox from current invitations and gear commitments: approvals, pickup, packing, and returns. Bounded database queries recheck membership, blocking, and deleting accounts; actual outstanding returns remain available to the parties involved. Actions link to the exact trip and gear row.
+
+Friends’ closets support photo browsing, category filters, and a reviewable selection with known weight totals. The trip picker offers only ongoing or upcoming trips both people have joined. Adding selected gear creates proposals; the server still checks current membership and friendship, and the owner confirms the commitment. Retired or listed gear cannot be newly packed, including when a closet update races with selection.
+
 Each trip shows a next action based on the current user's role and recorded gear state. Its link opens the correct packing view and focuses the relevant item. After a trip, recorded returns take priority. Crew details remain available behind a disclosure; progress describes the listed gear rather than a trail-readiness score.
 
 ## Hikes and places
@@ -87,6 +91,8 @@ flowchart LR
 ```
 
 GPX track points stay on the device; only trip details are saved. Separate track segments remain separate when measuring distance and gain. Place search uses GeoNames via Open-Meteo, not an AllTrails trail catalog. GPX measurements are estimates; difficulty, walking time, closures, and access conditions are not inferred. See [hike import setup](docs/HIKE_PLANNING.md) for the pinned Scrapling importer and data-source limits.
+
+The demo prioritizes an existing saved plan on Basecamp, supports working overnight and day-hike packing lists, and keeps navigation URLs aligned with the selected section. Five primary destinations stay visible on mobile; used gear remains a secondary destination.
 
 Guests can also add a destination to their demo trip. Route details survive packing changes and appear in the account import review, alongside a fresh date and explicit mapping to real friends and gear. Review retry identifiers and choices stay available in memory when browser storage writes fail.
 

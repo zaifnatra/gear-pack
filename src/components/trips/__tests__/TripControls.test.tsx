@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CreateTripModal } from "@/components/trips/CreateTripModal";
 import { TripGearList } from "@/components/trips/TripGearList";
@@ -11,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   friends: vi.fn(),
   invite: vi.fn(),
+  respond: vi.fn(),
   packed: vi.fn(),
   remove: vi.fn(),
 }));
@@ -21,7 +29,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/app/actions/trips", () => ({
   createTrip: mocks.create,
   inviteUserToTrip: mocks.invite,
-  respondToTripInvite: vi.fn(),
+  respondToTripInvite: mocks.respond,
 }));
 vi.mock("@/app/actions/social", () => ({ getFriends: mocks.friends }));
 vi.mock("@/app/actions/tripGear", () => ({
@@ -52,19 +60,42 @@ vi.mock("@/components/layout/PageBanner", () => ({
 describe("trip controls", () => {
   it("prevents duplicate creation and modal dismissal while saving, then retains the failed draft", async () => {
     let finish!: (value: unknown) => void;
-    mocks.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    render(<TripDashboardView userId="owner" initialTrips={[]} invites={[]} initialCreateOpen />);
-    await userEvent.click(await screen.findByRole("button", { name: "Continue on my own" }));
+    mocks.create.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <TripDashboardView
+        userId="owner"
+        initialTrips={[]}
+        invites={[]}
+        initialCreateOpen
+      />,
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Continue on my own" }),
+    );
     const name = screen.getByLabelText("Trip Name");
     await userEvent.type(name, "Unsent trip");
-    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
-    act(() => { fireEvent.submit(name.closest("form")!); fireEvent.submit(name.closest("form")!); });
+    fireEvent.change(screen.getByLabelText("Start Date"), {
+      target: { value: "2027-01-01" },
+    });
+    act(() => {
+      fireEvent.submit(name.closest("form")!);
+      fireEvent.submit(name.closest("form")!);
+    });
     expect(mocks.create).toHaveBeenCalledTimes(1);
     expect(name).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.getByLabelText("Trip Name")).toHaveValue("Unsent trip");
-    await act(async () => finish({ success: false, error: "Try saving again." }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Try saving again.");
+    await act(async () =>
+      finish({ success: false, error: "Try saving again." }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Try saving again.",
+    );
     expect(name).toBeEnabled();
     expect(name).toHaveValue("Unsent trip");
     expect(mocks.push).not.toHaveBeenCalled();
@@ -72,7 +103,13 @@ describe("trip controls", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.create.mockResolvedValue({ success: true, data: { id: "new-trip" } });
-    mocks.friends.mockResolvedValue({ success: true, data: [{ id: "friend-a", username: "maya", fullName: "Maya", avatarUrl: null }, { id: "friend-b", username: "leo", fullName: "Leo", avatarUrl: null }] });
+    mocks.friends.mockResolvedValue({
+      success: true,
+      data: [
+        { id: "friend-a", username: "maya", fullName: "Maya", avatarUrl: null },
+        { id: "friend-b", username: "leo", fullName: "Leo", avatarUrl: null },
+      ],
+    });
     mocks.invite.mockResolvedValue({ success: true });
     mocks.packed.mockResolvedValue({ success: true });
     mocks.remove.mockResolvedValue({ success: true });
@@ -92,9 +129,14 @@ describe("trip controls", () => {
     const success = vi.fn();
     render(<CreateTripModal userId="owner" onSuccess={success} />);
     expect(screen.queryByLabelText("Trip Name")).not.toBeInTheDocument();
-    await userEvent.click(await screen.findByRole("checkbox", { name: /Maya/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Continue with 1 friend" }));
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Maya/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 friend" }),
+    );
     await userEvent.type(screen.getByLabelText("Trip Name"), "Trail weekend");
+    await userEvent.click(screen.getByText("Add a hike or place"));
     await userEvent.type(screen.getByLabelText(/Location/), "Algonquin");
     fireEvent.change(screen.getByLabelText("Start Date"), {
       target: { value: "2027-01-01" },
@@ -119,14 +161,30 @@ describe("trip controls", () => {
   });
 
   it("retains the closet friend as the initial invitation choice", async () => {
-    render(<CreateTripModal userId="owner" initialFriendId="friend-a" onSuccess={vi.fn()} />);
+    render(
+      <CreateTripModal
+        userId="owner"
+        initialFriendId="friend-a"
+        onSuccess={vi.fn()}
+      />,
+    );
     expect(await screen.findByRole("checkbox", { name: /Maya/ })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: /Leo/ })).not.toBeChecked();
-    await userEvent.click(screen.getByRole("button", { name: "Continue with 1 friend" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 friend" }),
+    );
     await userEvent.type(screen.getByLabelText("Trip Name"), "Closet trip");
-    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    fireEvent.change(screen.getByLabelText("Start Date"), {
+      target: { value: "2027-01-01" },
+    });
     await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
-    await waitFor(() => expect(mocks.invite).toHaveBeenCalledWith("new-trip", "friend-a", "owner"));
+    await waitFor(() =>
+      expect(mocks.invite).toHaveBeenCalledWith(
+        "new-trip",
+        "friend-a",
+        "owner",
+      ),
+    );
   });
   it("keeps entered data and shows backend errors when creation fails", async () => {
     mocks.create.mockResolvedValue({
@@ -134,7 +192,9 @@ describe("trip controls", () => {
       error: "End date must be on or after the start date.",
     });
     render(<CreateTripModal userId="owner" onSuccess={vi.fn()} />);
-    await userEvent.click(screen.getByRole("button", { name: "Continue on my own" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue on my own" }),
+    );
     fireEvent.change(screen.getByLabelText("Trip Name"), {
       target: { value: "My trip" },
     });
@@ -146,19 +206,29 @@ describe("trip controls", () => {
   it("shows a recoverable error if the request rejects", async () => {
     mocks.create.mockRejectedValue(new Error("offline"));
     render(<CreateTripModal userId="owner" onSuccess={vi.fn()} />);
-    await userEvent.click(screen.getByRole("button", { name: "Continue on my own" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue on my own" }),
+    );
     fireEvent.submit(screen.getByLabelText("Trip Name").closest("form")!);
     expect(await screen.findByRole("alert")).toHaveTextContent("try again");
   });
 
   it("preserves chosen friends and entered details when changing the group", async () => {
     render(<CreateTripModal userId="owner" onSuccess={vi.fn()} />);
-    await userEvent.click(await screen.findByRole("checkbox", { name: /Maya/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Continue with 1 friend" }));
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Maya/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 friend" }),
+    );
     await userEvent.type(screen.getByLabelText("Trip Name"), "Weekend");
-    await userEvent.click(screen.getByRole("button", { name: "Change friends" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Change friends" }),
+    );
     expect(screen.getByRole("checkbox", { name: /Maya/ })).toBeChecked();
-    await userEvent.click(screen.getByRole("button", { name: "Continue with 1 friend" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 friend" }),
+    );
     expect(screen.getByLabelText("Trip Name")).toHaveValue("Weekend");
     expect(mocks.create).not.toHaveBeenCalled();
   });
@@ -166,7 +236,9 @@ describe("trip controls", () => {
   it("keeps route details optional and opens the created packing plan", async () => {
     mocks.create.mockResolvedValue({ success: true, data: { id: "new-trip" } });
     render(<CreateTripModal userId="owner" onSuccess={vi.fn()} />);
-    await userEvent.click(screen.getByRole("button", { name: "Continue on my own" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue on my own" }),
+    );
     const details = screen
       .getByText("Route details (optional)")
       .closest("details")!;
@@ -194,47 +266,89 @@ describe("trip controls", () => {
   });
 
   it("retries only failed invitations without creating another trip", async () => {
-    mocks.invite.mockImplementation(async (_trip: string, friend: string) => friend === "friend-b" ? { success: false, error: "Invitation unavailable" } : { success: true });
+    mocks.invite.mockImplementation(async (_trip: string, friend: string) =>
+      friend === "friend-b"
+        ? { success: false, error: "Invitation unavailable" }
+        : { success: true },
+    );
     const success = vi.fn();
     render(<CreateTripModal userId="owner" onSuccess={success} />);
-    await userEvent.click(await screen.findByRole("checkbox", { name: /Maya/ }));
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Maya/ }),
+    );
     await userEvent.click(screen.getByRole("checkbox", { name: /Leo/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Continue with 2 friends" }));
-    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Weekend" } });
-    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue with 2 friends" }),
+    );
+    fireEvent.change(screen.getByLabelText("Trip Name"), {
+      target: { value: "Weekend" },
+    });
+    fireEvent.change(screen.getByLabelText("Start Date"), {
+      target: { value: "2027-01-01" },
+    });
     await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Invitation unavailable");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Invitation unavailable",
+    );
     expect(success).not.toHaveBeenCalled();
     expect(mocks.push).not.toHaveBeenCalled();
     mocks.invite.mockResolvedValue({ success: true });
-    await userEvent.click(screen.getByRole("button", { name: "Retry failed invitations" }));
-    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips/new-trip"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Retry failed invitations" }),
+    );
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips/new-trip"),
+    );
     expect(mocks.create).toHaveBeenCalledTimes(1);
     expect(mocks.invite).toHaveBeenCalledTimes(3);
-    expect(mocks.invite).toHaveBeenLastCalledWith("new-trip", "friend-b", "owner");
+    expect(mocks.invite).toHaveBeenLastCalledWith(
+      "new-trip",
+      "friend-b",
+      "owner",
+    );
   });
 
   it("can open a saved trip while an invitation remains unsuccessful", async () => {
     mocks.invite.mockRejectedValue(new Error("offline"));
     render(<CreateTripModal userId="owner" onSuccess={vi.fn()} />);
-    await userEvent.click(await screen.findByRole("checkbox", { name: /Maya/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Continue with 1 friend" }));
-    fireEvent.change(screen.getByLabelText("Trip Name"), { target: { value: "Weekend" } });
-    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2027-01-01" } });
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Maya/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 friend" }),
+    );
+    fireEvent.change(screen.getByLabelText("Trip Name"), {
+      target: { value: "Weekend" },
+    });
+    fireEvent.change(screen.getByLabelText("Start Date"), {
+      target: { value: "2027-01-01" },
+    });
     await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Please try again");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Please try again",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Open trip" }));
     expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips/new-trip");
     expect(mocks.create).toHaveBeenCalledTimes(1);
   });
 
   it("recovers from friend loading failure and allows a solo trip", async () => {
-    mocks.friends.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ success: true, data: [] });
+    mocks.friends
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ success: true, data: [] });
     render(<CreateTripModal userId="owner" onSuccess={vi.fn()} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load");
-    await userEvent.click(screen.getByRole("button", { name: "Retry loading friends" }));
-    expect(await screen.findByRole("link", { name: "Add friends" })).toHaveAttribute("href", "/dashboard/social");
-    await userEvent.click(screen.getByRole("button", { name: "Continue on my own" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not load",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Retry loading friends" }),
+    );
+    expect(
+      await screen.findByRole("link", { name: "Add friends" }),
+    ).toHaveAttribute("href", "/dashboard/social");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue on my own" }),
+    );
     expect(screen.getByLabelText("Trip Name")).toBeInTheDocument();
   });
 
@@ -405,4 +519,146 @@ describe("trip controls", () => {
     expect(screen.getByText("Future hike")).toBeInTheDocument();
     expect(screen.getByText("Past hike")).toBeInTheDocument();
   });
+});
+
+describe("crew invitation recovery", () => {
+  const invites = [
+    {
+      id: "trip-a",
+      name: "Ravine weekend",
+      organizer: { username: "maya", fullName: "Maya", avatarUrl: null },
+    },
+    {
+      id: "trip-b",
+      name: "Lake loop",
+      organizer: { username: "leo", fullName: "Leo", avatarUrl: null },
+    },
+  ];
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.respond.mockResolvedValue({ success: true });
+  });
+
+  it("locks only the responding invitation, suppresses duplicate clicks and opens the joined trip", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.respond.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <TripDashboardView userId="owner" initialTrips={[]} invites={invites} />,
+    );
+    const first = within(
+      screen.getByRole("article", { name: "Invitation to Ravine weekend" }),
+    );
+    const second = within(
+      screen.getByRole("article", { name: "Invitation to Lake loop" }),
+    );
+    const join = first.getByRole("button", { name: "Join trip" });
+    act(() => {
+      fireEvent.click(join);
+      fireEvent.click(join);
+    });
+    expect(mocks.respond).toHaveBeenCalledTimes(1);
+    expect(first.getByRole("button", { name: "Decline" })).toBeDisabled();
+    expect(second.getByRole("button", { name: "Join trip" })).toBeEnabled();
+    await act(async () => finish({ success: true }));
+    expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips/trip-a");
+    expect(first.getByRole("link", { name: "Open trip" })).toHaveAttribute(
+      "href",
+      "/dashboard/trips/trip-a",
+    );
+    expect(
+      first.queryByRole("button", { name: "Join trip" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps failed responses visible for retry and declines without navigation", async () => {
+    mocks.respond.mockRejectedValueOnce(new Error("offline"));
+    render(
+      <TripDashboardView
+        userId="owner"
+        initialTrips={[]}
+        invites={[invites[0]]}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Check your connection",
+    );
+    expect(mocks.push).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Invitation declined",
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(mocks.respond).toHaveBeenLastCalledWith(
+      "trip-a",
+      "owner",
+      "DECLINED",
+    );
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+
+  it("ignores a pending response after the invitation is removed", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.respond.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const view = render(
+      <TripDashboardView
+        userId="owner"
+        initialTrips={[]}
+        invites={[invites[0]]}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Join trip" }));
+    view.rerender(
+      <TripDashboardView userId="owner" initialTrips={[]} invites={[]} />,
+    );
+    await act(async () => finish({ success: true }));
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+});
+
+it("allows a solo plan after friends fail without inviting an unverified initial friend", async () => {
+  vi.clearAllMocks();
+  mocks.friends.mockResolvedValueOnce({
+    success: false,
+    error: "Friends unavailable",
+  });
+  mocks.create.mockResolvedValueOnce({ success: true, data: { id: "solo" } });
+  render(
+    <CreateTripModal
+      userId="owner"
+      initialFriendId="friend-a"
+      onSuccess={vi.fn()}
+    />,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Friends unavailable",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Continue on my own" }),
+  );
+  expect(screen.getByText("Solo trip")).toBeInTheDocument();
+  expect(
+    screen.getByRole("heading", { name: "Make it a plan." }),
+  ).toHaveFocus();
+  expect(
+    screen.getByText("Add a hike or place").closest("details"),
+  ).not.toHaveAttribute("open");
+  await userEvent.type(screen.getByLabelText("Trip Name"), "Solo weekend");
+  fireEvent.change(screen.getByLabelText("Start Date"), {
+    target: { value: "2027-01-01" },
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Create Trip" }));
+  expect(mocks.invite).not.toHaveBeenCalled();
+  expect(mocks.push).toHaveBeenCalledWith("/dashboard/trips/solo");
 });

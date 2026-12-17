@@ -41,7 +41,7 @@ export function PublicAppShell({
     <div className="flex min-h-dvh bg-[#fafbf8] text-neutral-800 dark:bg-neutral-950 dark:text-neutral-200 md:h-dvh md:overflow-hidden">
       <aside className="hidden w-56 shrink-0 flex-col border-r border-neutral-200/80 bg-[#f4f6f0] p-5 dark:border-neutral-800 dark:bg-neutral-900 md:flex">
         <Link
-          href="/try"
+          href={signedIn ? "/dashboard" : "/try"}
           className="mb-12 mt-1 flex items-center gap-2.5 font-heading text-xl font-semibold"
         >
           <Image
@@ -86,7 +86,7 @@ export function PublicAppShell({
         <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-neutral-200/80 bg-white px-5 dark:border-neutral-800 dark:bg-neutral-900 lg:px-9">
           <div className="flex items-center gap-3 text-sm">
             <Link
-              href="/try"
+              href={signedIn ? "/dashboard" : "/try"}
               className="font-heading text-lg font-semibold md:hidden"
             >
               GearPack
@@ -107,17 +107,19 @@ export function PublicAppShell({
           aria-label="Mobile app navigation"
           className="fixed inset-x-0 bottom-0 z-30 flex border-t border-neutral-200 bg-white pb-safe dark:border-neutral-800 dark:bg-neutral-900 md:hidden"
         >
-          {sections.map(({ name, href, icon: Icon }) => (
-            <Link
-              key={name}
-              href={destination(name, href)}
-              aria-current={active === name ? "page" : undefined}
-              className={`flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[10px] ${active === name ? "text-emerald-800 dark:text-emerald-400" : "text-neutral-500"}`}
-            >
-              <Icon size={18} />
-              {name}
-            </Link>
-          ))}
+          {sections
+            .filter((item) => item.name !== "Used gear")
+            .map(({ name, href, icon: Icon }) => (
+              <Link
+                key={name}
+                href={destination(name, href)}
+                aria-current={active === name ? "page" : undefined}
+                className={`flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[10px] ${active === name ? "text-emerald-800 dark:text-emerald-400" : "text-neutral-500"}`}
+              >
+                <Icon size={18} />
+                {name}
+              </Link>
+            ))}
         </nav>
       </div>
     </div>
