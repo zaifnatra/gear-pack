@@ -192,13 +192,27 @@ it('keeps a public listing and disables actions while authentication is uncertai
   expect(screen.getByRole('alert')).toHaveTextContent('Account options couldn’t load');
   expect(screen.getByRole('link', { name: 'Try again' })).toHaveAttribute('href', '/marketplace/listing');
 });
-it('keeps a public listing when a verified buyer reservation check throws', async () => {
+it.each(['throws', 'fails'] as const)('keeps buyer actions unavailable until a reservation check that %s recovers', async (failure) => {
+  const id = 'listing/with ?#';
   mocks.viewer.mockResolvedValue('buyer');
   mocks.listing.mockResolvedValue({ success: true, data: listing });
-  mocks.ownReservation.mockRejectedValue(new Error('private provider failure'));
-  render(await ListingPage({ params: Promise.resolve({ id: 'listing' }) }));
+  mocks.ownReservation.mockResolvedValue({ success: true, data: null });
+  if (failure === 'throws') {
+    mocks.ownReservation.mockRejectedValueOnce(new Error('private provider failure'));
+  } else {
+    mocks.ownReservation.mockResolvedValueOnce({ success: false, data: null });
+  }
+  const { rerender } = render(await ListingPage({ params: Promise.resolve({ id }) }));
   expect(screen.getByRole('heading', { name: 'Trail tent' })).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('couldn’t check your reservation');
+  expect(screen.getByRole('link', { name: 'Try again' })).toHaveAttribute('href', '/marketplace/listing%2Fwith%20%3F%23');
+  expect(screen.queryByRole('button', { name: 'Reserve for 24 hours' })).not.toBeInTheDocument();
+
+  rerender(await ListingPage({ params: Promise.resolve({ id }) }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Try again' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Reserve for 24 hours' })).toBeInTheDocument();
+  expect(mocks.ownReservation).toHaveBeenLastCalledWith(id);
 });
 
 
