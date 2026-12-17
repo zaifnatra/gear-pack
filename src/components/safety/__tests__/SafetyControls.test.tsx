@@ -386,7 +386,7 @@ describe("moderation queue and unblock destinations", () => {
     ).rejects.toThrow("not found");
     expect(mocks.queue).not.toHaveBeenCalled();
   });
-  it("sanitizes queue filters and queries only after moderator authorization", async () => {
+  it("normalizes queue status and forwards opaque cursors only after moderator authorization", async () => {
     mocks.moderator.mockResolvedValue(true);
     mocks.queue.mockResolvedValue({
       success: true,
@@ -399,7 +399,15 @@ describe("moderation queue and unblock destinations", () => {
         cursor: "x".repeat(101),
       }),
     });
-    expect(mocks.queue).toHaveBeenCalledWith("OPEN", undefined);
+    expect(mocks.queue).toHaveBeenCalledWith("OPEN", "x".repeat(101));
+  });
+  it("shows a refresh link preserving queue status after cursor validation fails", async () => {
+    mocks.moderator.mockResolvedValue(true);
+    mocks.queue.mockResolvedValue({ success: false, code: "CONFLICT", error: "The review queue changed. Refresh to continue." });
+    render(await ModerationPage({ searchParams: Promise.resolve({ status: "REVIEWED", cursor: "deleted-anchor" }) }));
+    expect(mocks.queue).toHaveBeenCalledWith("REVIEWED", "deleted-anchor");
+    expect(screen.getByRole("alert")).toHaveTextContent("The review queue changed");
+    expect(screen.getByRole("link", { name: "Refresh queue" })).toHaveAttribute("href", "/dashboard/moderation?status=REVIEWED");
   });
   it("keeps report status unchanged on failure and excludes external target links", async () => {
     mocks.update
