@@ -1,4 +1,6 @@
 import { beforeEach, afterAll, describe, it, expect, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { Client } from "pg";
 import { prisma } from "@/lib/prisma";
 import { cleanDatabase, createTestUser, createTestCategory } from "@/test/db";
 import * as service from "@/lib/services/marketplace";
@@ -212,9 +214,70 @@ describe("marketplace security and lifecycle", () => {
     });
     expect((await service.getListing(row.id)).data?.status).toBe("ACTIVE");
     expect((await service.getMyReservations(buyer.id)).data).toHaveLength(0);
+    expect((await service.getMyListings(seller.id)).data?.[0]).toMatchObject({
+      status: "ACTIVE", reservedBy: null, conversationId: null,
+    });
     expect((await service.reserveListing(stranger.id, row.id)).success).toBe(
       true,
     );
+  });
+  it("does not publish gear while its owner has an unfinished account deletion", async () => {
+    await prisma.accountDeletionJob.create({ data: { userId: seller.id, status: "FAILED" } });
+    expect((await service.createListing(seller.id, input())).success).toBe(false);
+    expect(await prisma.marketplaceListing.count()).toBe(0);
+  });
+  it.each(["seller", "buyer"] as const)("prevents new reservations and inquiries when the %s is being removed", async (account) => {
+    const row = await listing();
+    await prisma.accountDeletionJob.create({ data: { userId: account === "seller" ? seller.id : buyer.id } });
+    expect((await service.reserveListing(buyer.id, row.id)).success).toBe(false);
+    expect((await service.openListingConversation(buyer.id, row.id)).success).toBe(false);
+    expect(await prisma.marketplaceListing.findUnique({ where: { id: row.id } })).toMatchObject({ status: "ACTIVE", reservedById: null });
+    expect(await prisma.conversation.count()).toBe(0);
+    expect(await prisma.notification.count()).toBe(0);
+  });
+  it("does not reopen the reserved buyer's chat while that buyer is being removed", async () => {
+    const row = await listing();
+    const held = await service.reserveListing(buyer.id, row.id);
+    expect(held.success).toBe(true);
+    await prisma.conversationParticipant.updateMany({ data: { isArchived: true } });
+    await prisma.accountDeletionJob.create({ data: { userId: buyer.id } });
+    expect((await service.openListingConversation(seller.id, row.id)).success).toBe(false);
+    expect(await prisma.conversationParticipant.count({ where: { isArchived: false } })).toBe(0);
+  });
+  it.each(["deletion", "block"] as const)("waits for an in-flight %s before creating a reservation", async (change) => {
+    const row = await listing();
+    const control = new Client({ connectionString: process.env.DATABASE_URL });
+    await control.connect();
+    let reservation: ReturnType<typeof service.reserveListing> | undefined;
+    try {
+      await control.query("BEGIN");
+      const key = change === "deletion" ? `account-delete:${seller.id}` : `friendship:${JSON.stringify([seller.id, buyer.id].sort())}`;
+      await control.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
+      if (change === "deletion")
+        await control.query('INSERT INTO "AccountDeletionJob" (id, "userId") VALUES ($1, $2)', [randomUUID(), seller.id]);
+      else
+        await control.query('INSERT INTO "Friendship" (id, "userId", "friendId", status, "updatedAt") VALUES ($1, $2, $3, \'BLOCKED\', now())', [randomUUID(), seller.id, buyer.id]);
+      const { rows: [{ pid }] } = await control.query("SELECT pg_backend_pid() AS pid");
+      let settled = false;
+      reservation = service.reserveListing(buyer.id, row.id).finally(() => { settled = true; });
+      let waiting = false;
+      const deadline = Date.now() + 2000;
+      while (!settled && !waiting && Date.now() < deadline) {
+        const result = await control.query("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'gearpack' AND $1 = ANY(pg_blocking_pids(pid))) AS waiting", [pid]);
+        waiting = result.rows[0].waiting;
+        if (!waiting) await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      expect(waiting).toBe(true);
+      await control.query("COMMIT");
+      expect((await reservation).success).toBe(false);
+      expect(await prisma.marketplaceListing.findUnique({ where: { id: row.id } })).toMatchObject({ status: "ACTIVE", reservedById: null });
+      expect(await prisma.conversation.count()).toBe(0);
+      expect(await prisma.notification.count()).toBe(0);
+    } finally {
+      await control.query("ROLLBACK");
+      await control.end();
+      await reservation;
+    }
   });
   it("rejects deletion while live, retains withdrawn history when gear is deleted", async () => {
     const row = await listing();
